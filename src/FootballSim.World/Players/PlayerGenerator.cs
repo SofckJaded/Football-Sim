@@ -84,10 +84,11 @@ public static class PlayerGenerator
     // ---------------------------------------------------------------------------------------------
 
     /// <summary>
-    /// NPC talent anchor per tier, indexed by tier. The plan's target mean overall: Tier 1 ≈ 80 down to
-    /// Tier 6 ≈ 38. Index 0 is unused so the array reads naturally as <c>[tier]</c>.
+    /// NPC talent anchor per tier, indexed by tier. Calibrated so that after age-runway realization and the
+    /// low outfielder goalkeeping roll, Tier 1 squads average ~75-80 OVR down to Tier 6 ~34-39 OVR. Index 0 is
+    /// unused so the array reads naturally as <c>[tier]</c>.
     /// </summary>
-    private static readonly float[] NpcTierAnchor = { 0f, 80f, 70f, 62f, 54f, 46f, 38f };
+    private static readonly float[] NpcTierAnchor = { 0f, 95f, 83f, 72f, 61f, 50f, 38f };
 
     private const float NpcTierAnchorStdDev = 7f;
     private const float NpcHiddenGemProbability = 0.07f;
@@ -241,8 +242,10 @@ public static class PlayerGenerator
         // Picked from a separate identity stream, so the choice consumes no talent draws at all.
         BackstoryKind backstory = PickNpcBackstory(seed, tier);
 
-        return BuildPlayer(
+        WorldPlayer player = BuildPlayer(
             rng, aptitudes, age, backstory, preferGoalkeeper, id, firstName, lastName, preferredFootOverride: null);
+        ApplyNpcRoleTilt(player, targetRole);
+        return player;
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -312,6 +315,85 @@ public static class PlayerGenerator
                 OutfieldGoalkeepingMinimum, OutfieldGoalkeepingMaximum);
 
         return new LatentAptitudes(athleticism, technical, mental, goalkeeping);
+    }
+
+    /// <summary>
+    /// Applies a zero-sum role shaping tilt to generated outfield NPCs so squads actually reflect their
+    /// intended positional composition (strikers finish, centre-backs tackle, wingers dribble) without shifting
+    /// overall tier strength. No RNG is consumed.
+    /// </summary>
+    private static void ApplyNpcRoleTilt(WorldPlayer player, TacticalRole targetRole)
+    {
+        switch (targetRole)
+        {
+            case TacticalRole.CenterBack:
+                Shift(player, AttributeId.Tackling, 5f);
+                Shift(player, AttributeId.Positioning, 5f);
+                Shift(player, AttributeId.Strength, 3f);
+                Shift(player, AttributeId.NaturalReach, 2f);
+                Shift(player, AttributeId.Finishing, -5f);
+                Shift(player, AttributeId.OffTheBall, -5f);
+                Shift(player, AttributeId.Dribbling, -5f);
+                break;
+
+            case TacticalRole.FullBack:
+                Shift(player, AttributeId.Tackling, 4f);
+                Shift(player, AttributeId.Stamina, 4f);
+                Shift(player, AttributeId.TopSpeed, 3f);
+                Shift(player, AttributeId.Positioning, 3f);
+                Shift(player, AttributeId.Finishing, -5f);
+                Shift(player, AttributeId.ShotPower, -5f);
+                Shift(player, AttributeId.Strength, -4f);
+                break;
+
+            case TacticalRole.DefensiveMidfielder:
+                Shift(player, AttributeId.Tackling, 5f);
+                Shift(player, AttributeId.Positioning, 4f);
+                Shift(player, AttributeId.Passing, 4f);
+                Shift(player, AttributeId.Stamina, 2f);
+                Shift(player, AttributeId.Finishing, -5f);
+                Shift(player, AttributeId.OffTheBall, -5f);
+                Shift(player, AttributeId.Dribbling, -5f);
+                break;
+
+            case TacticalRole.CentralMidfielder:
+                Shift(player, AttributeId.Passing, 5f);
+                Shift(player, AttributeId.Vision, 5f);
+                Shift(player, AttributeId.FirstTouch, 3f);
+                Shift(player, AttributeId.Stamina, 2f);
+                Shift(player, AttributeId.Finishing, -5f);
+                Shift(player, AttributeId.Strength, -5f);
+                Shift(player, AttributeId.NaturalReach, -5f);
+                break;
+
+            case TacticalRole.Winger:
+                Shift(player, AttributeId.Dribbling, 5f);
+                Shift(player, AttributeId.TopSpeed, 4f);
+                Shift(player, AttributeId.Acceleration, 3f);
+                Shift(player, AttributeId.OffTheBall, 3f);
+                Shift(player, AttributeId.Tackling, -6f);
+                Shift(player, AttributeId.Strength, -5f);
+                Shift(player, AttributeId.Positioning, -4f);
+                break;
+
+            case TacticalRole.Striker:
+                Shift(player, AttributeId.Finishing, 6f);
+                Shift(player, AttributeId.OffTheBall, 5f);
+                Shift(player, AttributeId.ShotPower, 4f);
+                Shift(player, AttributeId.Tackling, -6f);
+                Shift(player, AttributeId.Positioning, -5f);
+                Shift(player, AttributeId.Passing, -4f);
+                break;
+        }
+
+        static void Shift(WorldPlayer player, AttributeId id, float delta)
+        {
+            PlayerAttributeSet attrs = player.Attributes;
+            float newCeiling = Math.Clamp(attrs.Ceiling(id) + delta, AttributeMetadata.MinimumCeiling, AttributeMetadata.MaximumCeiling);
+            float newCurrent = Math.Clamp(attrs.Current(id) + delta, MinimumStartingCurrent, newCeiling);
+            attrs.SetCeiling(id, newCeiling);
+            attrs.SetCurrent(id, newCurrent);
+        }
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -467,8 +549,8 @@ public static class PlayerGenerator
     private static float RealizationRatio(AttributeCategory category, int age) => category switch
     {
         AttributeCategory.Innate => InterpolateAnchor(0.86f, 0.97f, 16, 21, age),
-        AttributeCategory.BodyTrainable => InterpolateAnchor(0.58f, 0.84f, 16, 22, age),
-        AttributeCategory.SkillAndMind => InterpolateAnchor(0.48f, 0.78f, 16, 22, age),
+        AttributeCategory.BodyTrainable => InterpolateAnchor(0.58f, 0.86f, 16, 22, age),
+        AttributeCategory.SkillAndMind => InterpolateAnchor(0.48f, 0.82f, 16, 22, age),
         _ => throw new ArgumentOutOfRangeException(
             nameof(category), category, "Unknown attribute category.")
     };

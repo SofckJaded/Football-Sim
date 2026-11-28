@@ -37,7 +37,7 @@ public sealed record ManagerCarouselResult(
 /// <para><b>Expectation model.</b> A club's expectation has two halves, exactly as the plan states: its points
 /// per game against the division's mid-table expectation (<see cref="ExpectedPointsPerGame"/>), and its final
 /// position against the position its reputation predicts inside the division it played in (1 = strongest
-/// reputation). The two halves are weighted 0.5 each around the neutral confidence 0.35 and clamped to
+/// reputation). The two halves are weighted 0.5 each around the neutral confidence 0.55 and clamped to
 /// 0.05..0.95, so a board can never be at a literal 0 or 1.</para>
 ///
 /// <para><b>Determinism.</b> Clubs are processed in club-id order (the registry's stable order). The
@@ -54,10 +54,10 @@ public static class ManagerCarousel
 
     /// <summary>
     /// The division's mid-table expectation, in points per game, indexed by tier (index 0 unused):
-    /// Tier 1 1.45 down to Tier 6 1.15. A mid-table side in a stronger division is expected to collect
-    /// slightly more points, because the weaker clubs in it are still relatively strong.
+    /// Tier 1 1.35 down to Tier 6 1.15. Centered near realistic league-average PPG (~1.37) so ordinary
+    /// mid-table finishes do not trigger mass sackings.
     /// </summary>
-    private static readonly float[] ExpectedPointsPerGameByTier = { 0f, 1.45f, 1.35f, 1.30f, 1.25f, 1.20f, 1.15f };
+    private static readonly float[] ExpectedPointsPerGameByTier = { 0f, 1.35f, 1.32f, 1.28f, 1.24f, 1.20f, 1.15f };
 
     /// <summary>Manager reputation bands per tier, inclusive: a Tier-1 board hires 55..85, Tier 6 hires 12..35.</summary>
     private static readonly int[] ManagerReputationMinimumByTier = { 0, 55, 45, 35, 25, 18, 12 };
@@ -75,7 +75,7 @@ public static class ManagerCarousel
     // ---------------------------------------------------------------------------------------------
 
     /// <summary>Neutral board confidence a club performing exactly to expectation starts from.</summary>
-    private const float NeutralBoardConfidence = 0.35f;
+    private const float NeutralBoardConfidence = 0.55f;
 
     /// <summary>Board confidence is clamped into this band so no manager is literally safe or doomed.</summary>
     private const float MinimumBoardConfidence = 0.05f;
@@ -96,7 +96,7 @@ public static class ManagerCarousel
     // ---------------------------------------------------------------------------------------------
 
     /// <summary>A board confidence below this dismisses the manager outright.</summary>
-    private const float SackConfidenceThreshold = 0.30f;
+    private const float SackConfidenceThreshold = 0.25f;
 
     /// <summary>Finishing this many places below expectation always dismisses a struggling club's manager.</summary>
     private const int CatastrophicPositionGap = 6;
@@ -129,8 +129,8 @@ public static class ManagerCarousel
     // ---------------------------------------------------------------------------------------------
 
     /// <summary>
-    /// The division's mid-table points-per-game expectation: Tier 1 1.45, Tier 2 1.35, Tier 3 1.30,
-    /// Tier 4 1.25, Tier 5 1.20, Tier 6 1.15.
+    /// The division's mid-table points-per-game expectation: Tier 1 1.35, Tier 2 1.32, Tier 3 1.28,
+    /// Tier 4 1.24, Tier 5 1.20, Tier 6 1.15.
     /// </summary>
     /// <param name="tier">Division tier 1..6.</param>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="tier"/> is outside 1..6.</exception>
@@ -149,7 +149,7 @@ public static class ManagerCarousel
     /// End-of-season board review. For every club, in club-id order: reads the final row/position from
     /// <paramref name="outcome"/>, computes the expectation (division points-per-game target and the position
     /// its reputation predicts inside its division), sets
-    /// <c>manager.BoardConfidence01 = clamp(0.35 + delta, 0.05, 0.95)</c> and increments
+    /// <c>manager.BoardConfidence01 = clamp(0.55 + delta, 0.05, 0.95)</c> and increments
     /// <c>manager.SeasonsAtClub</c>. Managers are never sacked here — that is <see cref="Process"/>.
     /// </summary>
     /// <param name="world">The world whose managers are reviewed.</param>
@@ -186,7 +186,7 @@ public static class ManagerCarousel
 
     /// <summary>
     /// Runs the end-of-season carousel after <see cref="UpdateBoardConfidence"/>: for every club, in club-id
-    /// order, the manager is sacked when his board confidence is below 0.30, or when the club finished six or
+    /// order, the manager is sacked when his board confidence is below 0.25, or when the club finished six or
     /// more places below expectation and below 14th, or when a 0.04 roll hits for a club three or more places
     /// below expectation. A dismissed manager becomes an unemployed registry entry (his confidence and record
     /// stay as history) and a freshly generated manager replaces him.

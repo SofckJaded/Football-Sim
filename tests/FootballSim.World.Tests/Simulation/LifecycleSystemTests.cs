@@ -422,6 +422,27 @@ public sealed class LifecycleSystemTests
         Assert.Contains(youngster.Id, world.Clubs[youngsterClub].Squad);
     }
 
+    [Fact]
+    public void ProcessOffSeason_YouthIntakesAcrossSeasonsHaveDistinctSeedsAndCeilings()
+    {
+        WorldState world = NewWorld();
+        ClubId clubId = world.Clubs.All[0].Id;
+
+        LifecycleRolloverResult seasonOne = LifecycleSystem.ProcessOffSeason(
+            world, world.Stream(WorldRandomStream.Regens));
+        WorldPlayer s1Intake = world.Players[seasonOne.Intakes.First(r => r.ClubId == clubId).PlayerId];
+
+        world.Date = new WorldDate(world.Season + 1, world.Week);
+        LifecycleRolloverResult seasonTwo = LifecycleSystem.ProcessOffSeason(
+            world, world.Stream(WorldRandomStream.Regens));
+        WorldPlayer s2Intake = world.Players[seasonTwo.Intakes.First(r => r.ClubId == clubId).PlayerId];
+
+        Assert.NotEqual(s1Intake.Id, s2Intake.Id);
+        bool anyCeilingDiffers = AttributeMetadata.All.Any(id =>
+            MathF.Abs(s1Intake.Attributes.Ceiling(id) - s2Intake.Attributes.Ceiling(id)) > 0.01f);
+        Assert.True(anyCeilingDiffers, "Season 2 youth intakes must not clone Season 1 attribute ceilings.");
+    }
+
     // =============================================================================================
     // 6. Off-season rollover: youth intake and population balance.
     // =============================================================================================

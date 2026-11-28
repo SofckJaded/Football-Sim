@@ -117,7 +117,7 @@ public static class GrowthEngine
     private const float FullMatchSkillGainMultiplier = 1.45f;
     private const float ShortCameoSkillGainMultiplier = 1.20f;
     private const float FringeSkillGainMultiplier = 1.00f;
-    private const float NoMinutesSkillGainMultiplier = 0.75f;
+    private const float NoMinutesSkillGainMultiplier = 0.85f;
 
     // Body-trainable trade-offs (plan §4.5).
     private const float StrengthAgilityDragThreshold = 72f;
@@ -618,7 +618,8 @@ public static class GrowthEngine
         TrainingFocus.FinishingAndShooting => id switch
         {
             AttributeId.Finishing => 1.60f,
-            AttributeId.ShotPower => 1.20f,
+            AttributeId.OffTheBall => 1.35f,
+            AttributeId.ShotPower => 1.25f,
             _ => 1.00f
         },
 
@@ -631,8 +632,9 @@ public static class GrowthEngine
 
         TrainingFocus.BallControlAndDribbling => id switch
         {
-            AttributeId.Dribbling => 1.60f,
-            AttributeId.FirstTouch => 1.20f,
+            AttributeId.Dribbling => 1.55f,
+            AttributeId.FirstTouch => 1.25f,
+            AttributeId.OffTheBall => 1.20f,
             _ => 1.00f
         },
 
@@ -645,9 +647,9 @@ public static class GrowthEngine
 
         TrainingFocus.Goalkeeping => id switch
         {
-            AttributeId.Goalkeeping => 1.60f,
-            AttributeId.Positioning => 1.10f,
-            AttributeId.Composure => 1.10f,
+            AttributeId.Goalkeeping => 1.15f,
+            AttributeId.Positioning => 1.05f,
+            AttributeId.Composure => 1.05f,
             _ => 1.00f
         },
 

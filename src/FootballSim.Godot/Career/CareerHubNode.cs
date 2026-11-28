@@ -334,18 +334,29 @@ public partial class CareerHubNode : Control
         CareerUi.Heading(_content, "COACH REPORT", 15);
         CareerUi.Paragraph(_content, view.CoachReport.Text, 13);
 
+        bool showPotential = _session.Config.Mode == CareerCreationMode.Custom &&
+                             _session.Config.ShowHiddenPotential;
         foreach (PublicAttributeGroup group in view.AttributeGroups)
         {
             CareerUi.Heading(_content, group.Label.ToUpperInvariant(), 14);
-            GridContainer grid = AddGrid(4);
+            GridContainer grid = AddGrid(showPotential ? 5 : 4);
             grid.AddChild(LabelCell("Attribute", CareerUi.MutedColor));
             grid.AddChild(LabelCell("Value", CareerUi.MutedColor));
+            if (showPotential) grid.AddChild(LabelCell("Ceiling", CareerUi.MutedColor));
             grid.AddChild(LabelCell("Trend", CareerUi.MutedColor));
             grid.AddChild(LabelCell("Type", CareerUi.MutedColor));
             foreach (PublicAttributeView attribute in group.Attributes)
             {
                 grid.AddChild(LabelCell(attribute.Label));
                 grid.AddChild(LabelCell(attribute.Current.ToString(), CareerUi.Accent));
+                if (showPotential)
+                {
+                    int ceiling = Math.Clamp(
+                        (int)MathF.Round(_session.HumanPlayer.Attributes.Ceiling(attribute.Id), MidpointRounding.AwayFromZero),
+                        1, 99);
+                    grid.AddChild(LabelCell(ceiling.ToString(), CareerUi.GoodColor));
+                }
+
                 Color trendColor = attribute.TrendArrow == "^"
                     ? CareerUi.GoodColor
                     : attribute.TrendArrow == "v" ? CareerUi.WarnColor : CareerUi.MutedColor;

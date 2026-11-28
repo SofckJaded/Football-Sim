@@ -174,7 +174,7 @@ public partial class CareerCreationNode : Control
         (_mental, _mentalValue) = AddSlider(_sliderPanel, "Mental", 55);
 
         _showHiddenPotential = CareerUi.CheckBox("Show exact potential numbers in my player screen");
-        _pages.AddChild(_showHiddenPotential);
+        _customPanel.AddChild(_showHiddenPotential);
 
         _status = CareerUi.Paragraph(_pages, string.Empty, 13, CareerUi.WarnColor);
 
@@ -232,7 +232,12 @@ public partial class CareerCreationNode : Control
         _backstoryDescription.Text = BackstoryDescriptions[index];
     }
 
-    private void RefreshModeVisibility() => _customPanel.Visible = _modeOption.Selected == 1;
+    private void RefreshModeVisibility()
+    {
+        bool custom = _modeOption.Selected == 1;
+        _customPanel.Visible = custom;
+        if (!custom) _showHiddenPotential.ButtonPressed = false;
+    }
 
     private void RefreshSliderVisibility()
     {
@@ -305,7 +310,7 @@ public partial class CareerCreationNode : Control
             PreferGoalkeeper = _goalkeeper.ButtonPressed,
             CustomAptitudes = aptitudes,
             Potential = potential,
-            ShowHiddenPotential = _showHiddenPotential.ButtonPressed,
+            ShowHiddenPotential = custom && _showHiddenPotential.ButtonPressed,
             InitialTrainingFocus = TrainingFocus.Balanced
         };
     }

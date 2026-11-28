@@ -124,8 +124,11 @@ public static class TransferMarket
     /// <summary>Oldest free agent the market signs (a club rebuilds through youth, not pensioners).</summary>
     private const int MaximumFreeAgentAge = 30;
 
-    /// <summary>Minimum area score a free agent must have to be worth a squad place.</summary>
+    /// <summary>Minimum area score a free agent must have to be worth a squad place (tier 4–6 baseline).</summary>
     private const float MinimumFreeAgentAreaScore = 45f;
+
+    /// <summary>Tier-scaled minimum area score for free-agent signings (index 0 unused).</summary>
+    private static readonly float[] FreeAgentMinimumAreaByTier = { 0f, 65f, 58f, 51f, 45f, 38f, 32f };
 
     /// <summary>Safety valve on squad growth: clubs stop adding bodies at this size.</summary>
     private const int MaximumSquadSize = 30;
@@ -153,6 +156,23 @@ public static class TransferMarket
 
     /// <summary>Highest supported tier (the amateur division).</summary>
     private const int TierCount = 6;
+
+    /// <summary>Scouting threshold base matching <see cref="ScoutingSystem"/> (<c>0.60 - 0.06 * tier</c>).</summary>
+    private const float OfferVisibilityBase = 0.60f;
+    private const float OfferVisibilityPerTier = 0.06f;
+
+    /// <summary>Appearances below this mark a player as fringe/benched for step-down transfer offers.</summary>
+    private const int FringeAppearancesThreshold = 5;
+
+    /// <summary>
+    /// Minimum emergent primary-role suitability a buying club requires by tier (index 0 unused).
+    /// Prevents low-OVR players from leapfrogging straight into Tier 1 before their ability fits.
+    /// </summary>
+    private static readonly float[] MinimumSuitabilityByTier = { 0f, 68f, 59f, 51f, 43f, 35f, 0f };
+
+    /// <summary>Minimum primary-role suitability a buyer in <paramref name="tier"/> expects for an offer.</summary>
+    public static float MinimumSuitabilityForTier(int tier) =>
+        MinimumSuitabilityByTier[Math.Clamp(tier, 1, TierCount)];
 
     // ---------------------------------------------------------------------------------------------
     // Calendar and valuation.
@@ -412,9 +432,10 @@ public static class TransferMarket
     // ---------------------------------------------------------------------------------------------
 
     /// <summary>
-    /// Generates the offers the human career layer shows for one player: 2–4 clubs whose division is within
-    /// one tier of his club (any tier when he is a free agent) and whose positional shortfall matches his
-    /// area, with the fee, wage and expiry a real bid would carry.
+    /// Generates the offers the human career layer shows for one player: 2–4 clubs whose division fits the
+    /// player's quality and visibility, whose positional shortfall matches his area (or step-down clubs when a
+    /// player is benched with fewer than 5 appearances), and whose transfer/wage budget covers the deal (with
+    /// amateur buyers always paying zero fee).
     ///
     /// <para>Deterministic for a given world position and <paramref name="rng"/> state; the list is sorted by
     /// buyer club id and the offer ids are one-based in that order. The method reads the world and consumes
@@ -442,16 +463,68 @@ public static class TransferMarket
             playerTier = Math.Clamp(currentClub.Tier, 1, TierCount);
         }
 
+        float primaryScore = IdentityEvaluator.Evaluate(player).PrimaryScore;
+        bool isFringe = !isFreeAgent && IsFringePlayer(world, player);
         RosterGroup area = RosterAnalyser.GroupOf(player);
-        var eligible = new List<ClubId>();
+        long baseFee = FeeFor(player, world.Season);
+
+        var eligible = new List<(ClubId ClubId, long Fee, long Wage, TransferKind Kind)>();
+        var stepDownFallback = new List<(ClubId ClubId, long Fee, long Wage, TransferKind Kind)>();
 
         foreach (WorldClub club in world.Clubs.All)
         {
             if (club.Id == player.ClubId) continue;
-            if (!isFreeAgent && Math.Abs(club.Tier - playerTier) > 1) continue;
+            if (club.Squad.Count >= MaximumSquadSize) continue;
+
+            int buyerTier = Math.Clamp(club.Tier, 1, TierCount);
+            bool isStepDown = !isFreeAgent && buyerTier > playerTier;
+
+            if (!isFreeAgent)
+            {
+                int maxStepDown = isFringe ? 2 : 1;
+                if (isStepDown && buyerTier - playerTier > maxStepDown) continue;
+                if (!isStepDown && playerTier - buyerTier > 1) continue;
+            }
+
+            if (primaryScore < MinimumSuitabilityByTier[buyerTier]) continue;
+
+            float visibilityThreshold = OfferVisibilityBase - OfferVisibilityPerTier * buyerTier;
+            if (isStepDown)
+            {
+                // Lower-tier clubs still notice a higher-tier fringe/reserve player even with modest visibility.
+                float stepDownFloor = isFringe ? 0.15f : visibilityThreshold * 0.5f;
+                if (player.Visibility01 < stepDownFloor) continue;
+            }
+            else if (player.Visibility01 < visibilityThreshold)
+            {
+                continue;
+            }
+
+            long fee = ResolveOfferFee(club, buyerTier, isFreeAgent, isStepDown, isFringe, baseFee);
+            if (buyerTier == 4 && fee > TierFourFeeCeiling) continue;
+            if (fee > 0L && (fee > club.Finances.TransferBudget || fee > club.Finances.Balance)) continue;
+
+            long wage = ContractAndFinanceSystem.WageDemand(player, buyerTier);
+            if (wage > 0L && club.Finances.WeeklyWageBill + wage > club.Finances.WeeklyWageBudget) continue;
+
+            TransferKind kind = (isFreeAgent || buyerTier >= 5 || fee == 0L)
+                ? TransferKind.Free
+                : TransferKind.Permanent;
+
             RosterGroup? shortfall = RosterAnalyser.FindShortfall(world, club);
-            if (shortfall is null || shortfall.Value != area) continue;
-            eligible.Add(club.Id);
+            if (shortfall is not null && shortfall.Value == area)
+            {
+                eligible.Add((club.Id, fee, wage, kind));
+            }
+            else if (isFringe && isStepDown)
+            {
+                stepDownFallback.Add((club.Id, fee, wage, kind));
+            }
+        }
+
+        if (eligible.Count == 0 && stepDownFallback.Count > 0)
+        {
+            eligible.AddRange(stepDownFallback);
         }
 
         if (eligible.Count == 0) return Array.Empty<TransferOffer>();
@@ -460,24 +533,23 @@ public static class TransferMarket
         int offerCount = Math.Min(wanted, eligible.Count);
         rng.Shuffle(eligible);
         eligible.RemoveRange(offerCount, eligible.Count - offerCount);
-        eligible.Sort(static (left, right) => left.Value.CompareTo(right.Value));
+        eligible.Sort(static (left, right) => left.ClubId.Value.CompareTo(right.ClubId.Value));
 
-        long fee = FeeFor(player, world.Season);
         int expiresWeek = Math.Min(WorldCalendar.WeeksPerSeason, world.Week + OfferLifetimeWeeks);
 
         var offers = new List<TransferOffer>(offerCount);
         for (int i = 0; i < eligible.Count; i++)
         {
-            WorldClub buyer = world.Clubs[eligible[i]];
+            (ClubId clubId, long fee, long wage, TransferKind kind) = eligible[i];
             offers.Add(new TransferOffer
             {
                 Id = i + 1,
                 PlayerId = playerId,
                 FromClubId = player.ClubId,
-                ToClubId = buyer.Id,
+                ToClubId = clubId,
                 Fee = fee,
-                WeeklyWage = ContractAndFinanceSystem.WageDemand(player, Math.Clamp(buyer.Tier, 1, TierCount)),
-                Kind = isFreeAgent ? TransferKind.Free : TransferKind.Permanent,
+                WeeklyWage = wage,
+                Kind = kind,
                 CreatedSeason = world.Season,
                 CreatedWeek = world.Week,
                 ExpiresWeek = expiresWeek,
@@ -486,6 +558,33 @@ public static class TransferMarket
         }
 
         return offers;
+    }
+
+    private static bool IsFringePlayer(WorldState world, WorldPlayer player)
+    {
+        if (world.Week >= WorldCalendar.WinterBreakFirstWeek)
+        {
+            return player.CurrentSeason.Appearances < FringeAppearancesThreshold;
+        }
+
+        if (player.SeasonHistory.Count > 0)
+        {
+            return player.SeasonHistory[^1].Appearances < FringeAppearancesThreshold;
+        }
+
+        return false;
+    }
+
+    private static long ResolveOfferFee(
+        WorldClub buyer, int buyerTier, bool isFreeAgent, bool isStepDown, bool isFringe, long baseFee)
+    {
+        if (isFreeAgent || buyerTier >= 5) return 0L;
+        if (!isFringe || !isStepDown) return baseFee;
+
+        // A higher-tier club lets an unused fringe player step down on a cut-price or free transfer if needed.
+        long affordableCap = (long)(buyer.Finances.TransferBudget * MaximumFeeShareOfTransferBudget);
+        if (buyerTier == 4) affordableCap = Math.Min(affordableCap, TierFourFeeCeiling);
+        return baseFee <= affordableCap ? baseFee : 0L;
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -511,7 +610,9 @@ public static class TransferMarket
             if (world.IsExternallyManaged(player.Id)) continue;
 
             RosterGroup area = shortfall ?? BestAreaOf(player);
-            if (RosterAnalyser.AreaScore(player, area) < MinimumFreeAgentAreaScore) continue;
+            int buyerTier = Math.Clamp(club.Tier, 1, TierCount);
+            float minArea = FreeAgentMinimumAreaByTier[buyerTier];
+            if (RosterAnalyser.AreaScore(player, area) < minArea) continue;
 
             long wage = ContractAndFinanceSystem.WageDemand(player, Math.Clamp(club.Tier, 1, TierCount));
             if (club.Finances.WeeklyWageBill + wage > club.Finances.WeeklyWageBudget) continue;

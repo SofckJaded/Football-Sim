@@ -242,89 +242,90 @@ public static class RoleSuitabilityWeights
 
         // Centre-back: duel-winning plus position, strength and aerial reach; enough passing to build.
         Row(
-            (AttributeId.Tackling, 0.20f),
+            (AttributeId.Tackling, 0.22f),
             (AttributeId.Positioning, 0.20f),
-            (AttributeId.Strength, 0.15f),
-            (AttributeId.Balance, 0.12f),
+            (AttributeId.Strength, 0.14f),
+            (AttributeId.Balance, 0.10f),
             (AttributeId.Composure, 0.12f),
-            (AttributeId.NaturalReach, 0.08f),
-            (AttributeId.Passing, 0.05f),
-            (AttributeId.Vision, 0.04f),
-            (AttributeId.TopSpeed, 0.04f)),
+            (AttributeId.NaturalReach, 0.10f),
+            (AttributeId.TopSpeed, 0.06f),
+            (AttributeId.Passing, 0.06f)),
 
         // Full-back: defending plus the engine and pace to cover the touchline, with a delivery.
         Row(
-            (AttributeId.Tackling, 0.16f),
-            (AttributeId.Positioning, 0.14f),
+            (AttributeId.Tackling, 0.18f),
+            (AttributeId.Positioning, 0.16f),
             (AttributeId.Stamina, 0.14f),
-            (AttributeId.TopSpeed, 0.12f),
-            (AttributeId.Passing, 0.10f),
-            (AttributeId.Acceleration, 0.08f),
+            (AttributeId.Passing, 0.12f),
+            (AttributeId.TopSpeed, 0.10f),
+            (AttributeId.Acceleration, 0.06f),
             (AttributeId.Balance, 0.08f),
-            (AttributeId.Agility, 0.08f),
+            (AttributeId.Agility, 0.06f),
             (AttributeId.Composure, 0.06f),
             (AttributeId.Vision, 0.04f)),
 
         // Defensive midfielder: screening and tackling first, then circulation and the engine.
         Row(
-            (AttributeId.Tackling, 0.22f),
+            (AttributeId.Tackling, 0.20f),
             (AttributeId.Positioning, 0.16f),
             (AttributeId.Passing, 0.14f),
             (AttributeId.Stamina, 0.12f),
-            (AttributeId.Vision, 0.10f),
             (AttributeId.Composure, 0.10f),
+            (AttributeId.Vision, 0.08f),
             (AttributeId.Strength, 0.08f),
-            (AttributeId.Balance, 0.04f),
-            (AttributeId.Agility, 0.04f)),
+            (AttributeId.Acceleration, 0.06f),
+            (AttributeId.TopSpeed, 0.06f)),
 
         // Central midfielder: the most balanced passing/engine row of the eight.
         Row(
-            (AttributeId.Passing, 0.20f),
-            (AttributeId.Vision, 0.16f),
+            (AttributeId.Passing, 0.18f),
+            (AttributeId.Vision, 0.14f),
             (AttributeId.FirstTouch, 0.12f),
             (AttributeId.Stamina, 0.12f),
             (AttributeId.Composure, 0.08f),
             (AttributeId.Positioning, 0.08f),
             (AttributeId.Tackling, 0.08f),
-            (AttributeId.Dribbling, 0.08f),
-            (AttributeId.OffTheBall, 0.04f),
+            (AttributeId.TopSpeed, 0.06f),
+            (AttributeId.Acceleration, 0.06f),
+            (AttributeId.Balance, 0.04f),
             (AttributeId.Agility, 0.04f)),
 
         // Attacking midfielder: creation first (vision, passing, touch), then the box threat.
         Row(
             (AttributeId.Vision, 0.16f),
             (AttributeId.Passing, 0.16f),
-            (AttributeId.FirstTouch, 0.14f),
+            (AttributeId.FirstTouch, 0.12f),
             (AttributeId.Dribbling, 0.12f),
-            (AttributeId.Finishing, 0.12f),
-            (AttributeId.OffTheBall, 0.10f),
-            (AttributeId.Composure, 0.08f),
-            (AttributeId.Agility, 0.06f),
-            (AttributeId.ShotPower, 0.06f)),
+            (AttributeId.Finishing, 0.10f),
+            (AttributeId.OffTheBall, 0.08f),
+            (AttributeId.Acceleration, 0.08f),
+            (AttributeId.TopSpeed, 0.06f),
+            (AttributeId.Agility, 0.08f),
+            (AttributeId.Balance, 0.04f)),
 
         // Winger: pace and one-versus-one quality, with enough end product to matter.
         Row(
-            (AttributeId.Dribbling, 0.16f),
-            (AttributeId.TopSpeed, 0.16f),
-            (AttributeId.Acceleration, 0.12f),
-            (AttributeId.FirstTouch, 0.12f),
-            (AttributeId.Agility, 0.12f),
-            (AttributeId.OffTheBall, 0.12f),
-            (AttributeId.Passing, 0.10f),
-            (AttributeId.Finishing, 0.06f),
-            (AttributeId.Stamina, 0.04f)),
+            (AttributeId.Dribbling, 0.18f),
+            (AttributeId.FirstTouch, 0.14f),
+            (AttributeId.OffTheBall, 0.14f),
+            (AttributeId.Passing, 0.12f),
+            (AttributeId.Finishing, 0.08f),
+            (AttributeId.TopSpeed, 0.10f),
+            (AttributeId.Acceleration, 0.08f),
+            (AttributeId.Agility, 0.10f),
+            (AttributeId.Stamina, 0.06f)),
 
         // Striker: finishing is the single heaviest weight in the whole table.
         Row(
             (AttributeId.Finishing, 0.24f),
             (AttributeId.OffTheBall, 0.16f),
-            (AttributeId.Composure, 0.12f),
-            (AttributeId.Strength, 0.10f),
-            (AttributeId.TopSpeed, 0.10f),
-            (AttributeId.FirstTouch, 0.10f),
+            (AttributeId.Composure, 0.10f),
+            (AttributeId.FirstTouch, 0.08f),
             (AttributeId.ShotPower, 0.08f),
-            (AttributeId.Balance, 0.06f),
-            (AttributeId.Dribbling, 0.04f))
+            (AttributeId.TopSpeed, 0.10f),
+            (AttributeId.Acceleration, 0.06f),
+            (AttributeId.Strength, 0.10f),
+            (AttributeId.Balance, 0.08f))
     };
 
     private static float[] Row(params (AttributeId Id, float Weight)[] entries)

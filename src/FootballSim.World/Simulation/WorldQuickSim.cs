@@ -216,13 +216,13 @@ public static class WorldQuickSim
     // ---------------------------------------------------------------------------------------------
     // Expected goals (plan §5.3).
     // ---------------------------------------------------------------------------------------------
-    private const float BaseExpectedGoals = 1.545f;
-    private const float StrengthGoalExponent = 0.0225f;
+    private const float BaseExpectedGoals = 1.74f;
+    private const float StrengthGoalExponent = 0.024f;
     private const float MinimumExpectedGoals = 0.12f;
     private const float MaximumExpectedGoals = 5.0f;
     private const float HomeAdvantage = 1.04f;
-    private const float DefenceWeight = 0.72f;
-    private const float GoalkeepingWeight = 0.28f;
+    private const float DefenceWeight = 0.92f;
+    private const float GoalkeepingWeight = 0.08f;
     private const float MidfieldLogisticScale = 7.0f;
 
     // ---------------------------------------------------------------------------------------------
@@ -252,7 +252,7 @@ public static class WorldQuickSim
     // tier-6 defence at a much larger exponent). The possession chain then targets 0.92 * lambda, which
     // keeps evenly matched fixtures inside the same band. Re-calibrate both numbers whenever EvaluateTeam
     // or the player generator changes its rating scales.
-    private const float PossessionChainCalibration = 0.92f;
+    private const float PossessionChainCalibration = 1.00f;
 
     // ---------------------------------------------------------------------------------------------
     // Discipline, injuries and substitutions.
@@ -274,9 +274,9 @@ public static class WorldQuickSim
     private const float BaseRating = 6.3f;
     private const float RatingPerGoal = 0.90f;
     private const float RatingPerAssist = 0.45f;
-    private const float RatingPerShotOnTarget = 0.06f;
-    private const float RatingPerTackle = 0.04f;
-    private const float RatingPerSave = 0.10f;
+    private const float RatingPerShotOnTarget = 0.12f;
+    private const float RatingPerTackle = 0.03f;
+    private const float RatingPerSave = 0.06f;
     private const float RatingPerGoalConceded = 0.05f;
     private const float MaximumGoalConcededPenalty = 0.40f;
     private const float RatingWinBonus = 0.25f;
@@ -624,11 +624,13 @@ public static class WorldQuickSim
     private static float AttackingUnitValue(WorldPlayer player)
     {
         float raw =
-            0.30f * player.Attributes.Current(AttributeId.Finishing) +
-            0.25f * player.Attributes.Current(AttributeId.OffTheBall) +
-            0.20f * player.Attributes.Current(AttributeId.TopSpeed) +
-            0.15f * player.Attributes.Current(AttributeId.Dribbling) +
-            0.10f * player.Attributes.Current(AttributeId.FirstTouch);
+            0.22f * player.Attributes.Current(AttributeId.Finishing) +
+            0.22f * player.Attributes.Current(AttributeId.OffTheBall) +
+            0.14f * player.Attributes.Current(AttributeId.Dribbling) +
+            0.12f * player.Attributes.Current(AttributeId.FirstTouch) +
+            0.10f * player.Attributes.Current(AttributeId.ShotPower) +
+            0.12f * player.Attributes.Current(AttributeId.TopSpeed) +
+            0.08f * player.Attributes.Current(AttributeId.Agility);
         return StateAdjustedValue(player, raw);
     }
 
@@ -646,11 +648,12 @@ public static class WorldQuickSim
     private static float DefensiveUnitValue(WorldPlayer player)
     {
         float raw =
-            0.30f * player.Attributes.Current(AttributeId.Tackling) +
-            0.25f * player.Attributes.Current(AttributeId.Positioning) +
-            0.15f * player.Attributes.Current(AttributeId.Strength) +
-            0.15f * player.Attributes.Current(AttributeId.Balance) +
-            0.15f * player.Attributes.Current(AttributeId.Composure);
+            0.28f * player.Attributes.Current(AttributeId.Tackling) +
+            0.24f * player.Attributes.Current(AttributeId.Positioning) +
+            0.14f * player.Attributes.Current(AttributeId.Strength) +
+            0.12f * player.Attributes.Current(AttributeId.Balance) +
+            0.12f * player.Attributes.Current(AttributeId.Composure) +
+            0.10f * player.Attributes.Current(AttributeId.TopSpeed);
         return StateAdjustedValue(player, raw);
     }
 
@@ -741,13 +744,13 @@ public static class WorldQuickSim
         }
     }
 
-    /// <summary>Picks the shooter among the players on the pitch, by Finishing + OffTheBall + ShotPower/2.</summary>
+    /// <summary>Picks the shooter among the players on the pitch, weighted by role and Finishing + OffTheBall + ShotPower/2.</summary>
     private static int PickShooter(MatchSide side, int minute, WorldRng rng)
     {
         float total = 0f;
         for (int i = 0; i < side.Slots.Length; i++)
         {
-            if (CanShoot(side.Slots[i], minute)) total += ShooterWeight(side.Slots[i].Player);
+            if (CanShoot(side.Slots[i], minute)) total += ShooterWeight(side.Slots[i]);
         }
 
         if (total <= 0f) return -1;
@@ -755,7 +758,7 @@ public static class WorldQuickSim
         for (int i = 0; i < side.Slots.Length; i++)
         {
             if (!CanShoot(side.Slots[i], minute)) continue;
-            target -= ShooterWeight(side.Slots[i].Player);
+            target -= ShooterWeight(side.Slots[i]);
             if (target <= 0f) return i;
         }
 
@@ -798,10 +801,23 @@ public static class WorldQuickSim
 
     private static bool CanShoot(PlayerSlot slot, int minute) => !slot.IsKeeper && IsOnField(slot, minute);
 
-    private static float ShooterWeight(WorldPlayer player) =>
-        player.Attributes.Current(AttributeId.Finishing) +
-        player.Attributes.Current(AttributeId.OffTheBall) +
-        0.5f * player.Attributes.Current(AttributeId.ShotPower);
+    private static float ShooterWeight(PlayerSlot slot) =>
+        ShooterRoleMultiplier(slot.Role) * (
+            slot.Player.Attributes.Current(AttributeId.Finishing) +
+            slot.Player.Attributes.Current(AttributeId.OffTheBall) +
+            0.5f * slot.Player.Attributes.Current(AttributeId.ShotPower));
+
+    private static float ShooterRoleMultiplier(WorldRole role) => role switch
+    {
+        WorldRole.Striker => 5.5f,
+        WorldRole.Winger => 2.2f,
+        WorldRole.AttackingMidfielder => 1.9f,
+        WorldRole.CentralMidfielder => 0.8f,
+        WorldRole.DefensiveMidfielder => 0.35f,
+        WorldRole.FullBack => 0.30f,
+        WorldRole.CenterBack => 0.15f,
+        _ => 0.05f
+    };
 
     private static float AssistWeight(WorldPlayer player) =>
         player.Attributes.Current(AttributeId.Passing) + player.Attributes.Current(AttributeId.Vision);

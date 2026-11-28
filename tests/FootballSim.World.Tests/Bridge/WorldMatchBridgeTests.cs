@@ -227,6 +227,78 @@ public sealed class WorldMatchBridgeTests
         Assert.Equal(before, CareerTestHarness.Fingerprint(session));
     }
 
+    [Fact]
+    public void Bridge_ScalesShortLiveHalfToCanonical90Minutes_AndTriggersFullMatchGrowthBonus()
+    {
+        WorldState world = CreateWorld();
+        WorldFixture fixture = FirstLeagueFixture(world);
+        SelectedLineup home = SquadSelector.Select(world, world.Clubs[fixture.HomeClubId]);
+        SelectedLineup away = SquadSelector.Select(world, world.Clubs[fixture.AwayClubId]);
+        PlayerId humanId = home.StartingXI[8];
+
+        WorldMatchSetup setup = WorldMatchBridge.PrepareMatch(
+            world, fixture, home, away, humanId, halfDurationSeconds: 270f);
+        LiveMatchReport report = WorldMatchBridge.SimulateHeadless(world, setup);
+
+        Assert.Equal(90, setup.ReportedMatchMinutes);
+        PlayerMatchLine humanLine = report.HomePlayers.Single(line => line.PlayerId == humanId);
+        Assert.Equal(90, humanLine.Minutes);
+        Assert.InRange(humanLine.ConditionCost01, 0.20f, 0.65f);
+
+        // Full scaled 90 minutes avoids cameo sharpness decay and grants full-match skill acceleration.
+        WorldPlayer fullPlayer = PlayerGenerator.GenerateAuthentic(991UL, age: 19, BackstoryKind.EliteAcademy);
+        WorldPlayer cameoPlayer = PlayerGenerator.GenerateAuthentic(991UL, age: 19, BackstoryKind.EliteAcademy);
+        var env = new TrainingEnvironment(Tier: 2, CoachingQuality01: 1.0f, WeeklySessions: 5);
+        GrowthWeekResult fullGrowth = GrowthEngine.AdvanceWeek(
+            fullPlayer, env, TrainingFocus.PassingAndVision, humanLine.Minutes, 8.0f, new WorldRng(55UL));
+        GrowthWeekResult cameoGrowth = GrowthEngine.AdvanceWeek(
+            cameoPlayer, env, TrainingFocus.PassingAndVision, 9, 8.0f, new WorldRng(55UL));
+
+        Assert.True(fullGrowth.SharpnessDelta > 0f, "90 scaled minutes must build sharpness rather than decay it.");
+        Assert.True(cameoGrowth.SharpnessDelta < 0f, "Raw 9 minutes would trigger cameo sharpness decay.");
+        Assert.True(fullGrowth.TrainingGain > cameoGrowth.TrainingGain);
+    }
+
+    [Fact]
+    public void Bridge_ForcedHumanGoalkeeperCameo_ReplacesShirtZeroInsteadOfOutfield()
+    {
+        WorldState world = CreateWorld();
+        WorldFixture fixture = FirstLeagueFixture(world);
+        WorldClub homeClub = world.Clubs[fixture.HomeClubId];
+        SelectedLineup baseHome = SquadSelector.Select(world, homeClub);
+        SelectedLineup away = SquadSelector.Select(world, world.Clubs[fixture.AwayClubId]);
+
+        WorldPlayer reserveGk = PlayerGenerator.GenerateAuthentic(
+            777UL, age: 22, BackstoryKind.EliteAcademy, preferGoalkeeper: true, id: world.AllocatePlayerId());
+        reserveGk.ClubId = homeClub.Id;
+        world.Players.Add(reserveGk);
+        homeClub.AddPlayer(reserveGk.Id);
+        Assert.Equal(WorldRole.Goalkeeper, IdentityEvaluator.Evaluate(reserveGk).PrimaryRole);
+
+        // reserveGk is not in baseHome.StartingXI, so forceHumanStarter triggers the bench cameo path.
+        Assert.DoesNotContain(reserveGk.Id, baseHome.StartingXI);
+
+        WorldMatchSetup setup = WorldMatchBridge.PrepareMatch(
+            world,
+            fixture,
+            baseHome,
+            away,
+            reserveGk.Id,
+            halfDurationSeconds: 270f,
+            forceHumanStarter: true);
+
+        Assert.Equal(25, setup.HumanCameoMinutes);
+        Assert.Equal(1, setup.HumanEnginePlayerId);
+        Assert.Equal(reserveGk.Id, setup.HomeShirtPlayers[0]);
+        Assert.Equal(11, setup.HomeShirtPlayers.Distinct().Count());
+        // None of the outfield shirts were replaced by the goalkeeper, and the displaced starter GK is not outfield.
+        Assert.DoesNotContain(baseHome.StartingXI[0], setup.HomeShirtPlayers);
+
+        LiveMatchReport report = WorldMatchBridge.SimulateHeadless(world, setup);
+        PlayerMatchLine gkLine = report.HomePlayers.Single(line => line.PlayerId == reserveGk.Id);
+        Assert.Equal(25, gkLine.Minutes);
+    }
+
     private static WorldState CreateWorld(ulong seed = 20261127UL)
     {
         WorldPack pack = WorldPackLoader.Load(WorldPackPaths.ResolveDefaultPack());

@@ -56,6 +56,9 @@ public static class ScoutingSystem
     /// <summary>Performance bonus per assist this season.</summary>
     private const float AssistVisibilityBonus = 0.008f;
 
+    /// <summary>Performance bonus per solid appearance so defenders/keepers gain visibility without goals.</summary>
+    private const float AppearanceVisibilityBonus = 0.0015f;
+
     /// <summary>Cap on the weekly performance bonus (so one hat-trick cannot make a player a household name).</summary>
     private const float MaximumPerformanceBonus = 0.05f;
 
@@ -79,6 +82,9 @@ public static class ScoutingSystem
 
     /// <summary>Score penalty per year over <see cref="AgePenaltyStartAge"/>.</summary>
     private const float AgePenaltyPerYear = 0.02f;
+
+    /// <summary>Minimum area score required for top-half divisions so Tier 1-3 clubs do not dilute squads.</summary>
+    private static readonly float[] MinimumTargetAreaScoreByTier = { 0f, 64f, 56f, 48f, 0f, 0f, 0f };
 
     /// <summary>
     /// Baseline visibility of a player in each division, indexed by tier (index 0 unused). Top-flight
@@ -261,9 +267,12 @@ public static class ScoutingSystem
             if (club.Tier < buyerTier) continue;
             if (player.Visibility01 <= threshold) continue;
 
-            float score = 0.50f * (RosterAnalyser.AreaScore(player, area) / 100f) +
-                0.30f * player.Visibility01 +
-                0.20f * player.Form.Form01();
+            float areaScore = RosterAnalyser.AreaScore(player, area);
+            if (areaScore < MinimumTargetAreaScoreByTier[buyerTier]) continue;
+
+            float score = 0.60f * (areaScore / 100f) +
+                0.22f * player.Visibility01 +
+                0.18f * player.Form.Form01();
             if (player.Age > AgePenaltyStartAge)
             {
                 score -= AgePenaltyPerYear * (player.Age - AgePenaltyStartAge);
@@ -279,11 +288,16 @@ public static class ScoutingSystem
     // Internals.
     // ---------------------------------------------------------------------------------------------
 
-    /// <summary>This season's goal/assist visibility bonus, capped at <see cref="MaximumPerformanceBonus"/>.</summary>
+    /// <summary>This season's goal/assist/appearance visibility bonus, capped at <see cref="MaximumPerformanceBonus"/>.</summary>
     private static float PerformanceBonus(WorldPlayer player)
     {
         PlayerSeasonStats stats = player.CurrentSeason;
         float bonus = GoalVisibilityBonus * stats.Goals + AssistVisibilityBonus * stats.Assists;
+        if (stats.Appearances > 0 && stats.AverageRating >= 6.4f)
+        {
+            bonus += Math.Min(0.025f, stats.Appearances * AppearanceVisibilityBonus * (stats.AverageRating - 6.0f));
+        }
+
         return Math.Min(bonus, MaximumPerformanceBonus);
     }
 

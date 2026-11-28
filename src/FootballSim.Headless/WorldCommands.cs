@@ -141,9 +141,13 @@ public static class WorldCommands
                           $"({(seasons == 0 ? 0d : simulationMs / (double)seasons):0} ms/season)");
         Console.WriteLine($"Save snapshot size:     {EstimateSaveBytes(world) / 1024} KiB (estimated JSON floor)");
 
+        double goalsPerMatch = totalLeagueMatches == 0 ? 0d : totalLeagueGoals / (double)totalLeagueMatches;
         bool healthy = tiersOrdered &&
                        ecosystem.ActivePopulation() is >= 2_200 and <= 3_100 &&
-                       ecosystem.MeanActiveAge() is >= 22.5 and <= 27.5;
+                       ecosystem.MeanActiveAge() is >= 22.5 and <= 27.5 &&
+                       ecosystem.TierMeanOverall(1) >= 74f &&
+                       goalsPerMatch is >= 2.30d and <= 3.10d &&
+                       (seasons == 0 || (totalManagerChanges / (double)seasons) is >= 10d and <= 75d);
         Console.WriteLine();
         Console.WriteLine(healthy ? "SOAK RESULT: HEALTHY" : "SOAK RESULT: OUTSIDE THE PLAN'S HEALTH BANDS");
         return healthy ? 0 : 1;
@@ -378,7 +382,7 @@ public static class WorldCommands
             season.Honours.Count > 0 && season.AverageRating >= 7.2f && season.Appearances >= 20);
 
         if (bestTier <= 1 && (averageRating >= 7.0f || appearances >= 150 || starSeason)) return "Star";
-        if (bestTier <= 2 && appearances >= 40) return "Solid Pro";
+        if (bestTier <= 2 && appearances >= 80) return "Solid Pro";
         if (bestTier <= 4 && appearances >= 20) return "Journeyman";
         return "Amateur Lifer";
     }

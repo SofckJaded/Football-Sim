@@ -1174,46 +1174,66 @@ public sealed class CareerSession
         _world.Clubs.TryGet(clubId, out WorldClub? club) ? club : null;
 
     /// <summary>
-    /// Adds one development-loan offer for a young, fringe career player when a lower-division club needs his
-    /// area (plan §5.4 loans). The check walks clubs in id order, so it is deterministic without any RNG.
+    /// Adds one development-loan offer for a young or benched career player (&lt;5 appearances) when a
+    /// lower-division club fits his ability and can carry his contract (plan §5.4 loans). The check walks
+    /// clubs in id order, so it is deterministic without any RNG.
     /// </summary>
     private void AddLoanOfferIfEligible()
     {
         WorldClub? club = HumanClub;
-        if (club is null || club.Tier > 3) return;
-        if (HumanPlayer.Age is < 18 or > 21) return;
-        if (HumanPlayer.CurrentSeason.Appearances >= 8) return;
+        if (club is null || club.Tier > 4) return;
+        if (HumanPlayer.Age > 30) return;
 
+        bool isFringe = (_world.Week >= WorldCalendar.WinterBreakFirstWeek &&
+                         HumanPlayer.CurrentSeason.Appearances < 5) ||
+                        (_world.Week < WorldCalendar.LeagueFirstHalfLastWeek &&
+                         _history.SeasonsPlayed > 0 &&
+                         _history.Seasons[^1].Appearances < 5);
+        bool isYoungReserve = HumanPlayer.Age is >= 18 and <= 21 && HumanPlayer.CurrentSeason.Appearances < 8;
+        if (!isFringe && !isYoungReserve) return;
+
+        float primaryScore = IdentityEvaluator.Evaluate(HumanPlayer).PrimaryScore;
         RosterGroup area = RosterAnalyser.GroupOf(HumanPlayer);
-        for (int tier = 4; tier <= TrialMaximumTier; tier++)
-        {
-            IReadOnlyList<WorldClub> receivers = _world.Clubs.InTier(tier);
-            for (int index = 0; index < receivers.Count; index++)
-            {
-                WorldClub receiver = receivers[index];
-                if (receiver.Squad.Count >= MaximumSquadSize) continue;
-                RosterGroup? shortfall = RosterAnalyser.FindShortfall(_world, receiver);
-                if (shortfall is null || shortfall.Value != area) continue;
-                if (receiver.Finances.WeeklyWageBill + HumanPlayer.Contract.WeeklyWage >
-                    receiver.Finances.WeeklyWageBudget)
-                {
-                    continue;
-                }
+        int maxReceiverTier = Math.Min(TrialMaximumTier, club.Tier + 3);
 
-                int expiresWeek = Math.Min(WorldCalendar.WeeksPerSeason, _world.Week + OfferLifetimeWeeks);
-                var message = new LoanOfferMessage(
-                    _nextMessageId++,
-                    _world.Season,
-                    _world.Week,
-                    $"Loan offer: {receiver.Name}",
-                    $"{receiver.Name} (tier {receiver.Tier}) want you on loan until the end of the season.",
-                    club.Id,
-                    receiver.Id,
-                    _world.Season,
-                    _world.Season,
-                    expiresWeek);
-                _inbox.Add(message);
-                return;
+        for (int pass = 0; pass < 2; pass++)
+        {
+            bool requireShortfall = pass == 0;
+            if (!requireShortfall && !isFringe) break;
+
+            for (int tier = club.Tier + 1; tier <= maxReceiverTier; tier++)
+            {
+                if (primaryScore < TransferMarket.MinimumSuitabilityForTier(tier)) continue;
+
+                IReadOnlyList<WorldClub> receivers = _world.Clubs.InTier(tier);
+                for (int index = 0; index < receivers.Count; index++)
+                {
+                    WorldClub receiver = receivers[index];
+                    if (receiver.Squad.Count >= MaximumSquadSize) continue;
+                    RosterGroup? shortfall = RosterAnalyser.FindShortfall(_world, receiver);
+                    if (requireShortfall && (shortfall is null || shortfall.Value != area)) continue;
+                    if (receiver.Finances.WeeklyWageBill + HumanPlayer.Contract.WeeklyWage >
+                        receiver.Finances.WeeklyWageBudget)
+                    {
+                        continue;
+                    }
+
+                    int expiresWeek = Math.Min(WorldCalendar.WeeksPerSeason, _world.Week + OfferLifetimeWeeks);
+                    var message = new LoanOfferMessage(
+                        _nextMessageId++,
+                        _world.Season,
+                        _world.Week,
+                        $"Loan offer: {receiver.Name}",
+                        $"{receiver.Name} (tier {receiver.Tier}) want you on loan until the end of the season " +
+                        "so you can get regular minutes.",
+                        club.Id,
+                        receiver.Id,
+                        _world.Season,
+                        _world.Season,
+                        expiresWeek);
+                    _inbox.Add(message);
+                    return;
+                }
             }
         }
     }

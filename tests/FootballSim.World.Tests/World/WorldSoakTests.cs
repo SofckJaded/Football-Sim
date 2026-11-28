@@ -200,8 +200,8 @@ public sealed class WorldSoakTests
         // Tier separation holds every season (asserted above); the drift against season 1 is bounded.
         for (int index = 0; index < LeaguesInWorld; index++)
         {
-            float seasonOne = first.TierMeanOverall(index);
-            float seasonTwenty = final.TierMeanOverall(index);
+            float seasonOne = first.TierMeanOverall(index + 1);
+            float seasonTwenty = final.TierMeanOverall(index + 1);
             Assert.True(
                 MathF.Abs(seasonTwenty - seasonOne) <= MaximumTierOverallDrift,
                 $"tier {index + 1} mean overall drifted from {seasonOne:0.0} to {seasonTwenty:0.0} " +
@@ -231,9 +231,13 @@ public sealed class WorldSoakTests
             retirements + intakes >= MinimumLifecycleEvents,
             $"only {retirements} retirements + {intakes} intakes (gate {MinimumLifecycleEvents})");
 
-        // The world actually churned: every season had a transfer window and manager turnover.
+        // The world actually churned: every season had a transfer window and realistic manager turnover,
+        // and long-term scoring remained in the plan's 2.3..3.1 goals/match band.
         Assert.Contains(health, season => season.Transfers > 0);
-        Assert.True(health.Sum(season => season.ManagerChanges) > 0);
+        int totalManagerChanges = health.Sum(season => season.ManagerChanges);
+        Assert.InRange(totalManagerChanges, 10 * SoakSeasons, 75 * SoakSeasons);
+        double averageGoalsPerMatch = health.Average(season => season.GoalsPerMatch);
+        Assert.InRange(averageGoalsPerMatch, 2.30, 3.10);
 
         // =========================================================================================
         // Runtime gate.

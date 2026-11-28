@@ -381,6 +381,29 @@ public sealed class WorldGeneratorTests
         Assert.True(means[1] - means[6] > 20.0, $"tier 1 ({means[1]:F2}) is not clearly above tier 6 ({means[6]:F2})");
     }
 
+    [Fact]
+    public void Generate_EmergentPrimaryRolesAreBalancedAcrossTheWorld()
+    {
+        var counts = new Dictionary<WorldRole, int>();
+        foreach (WorldRole role in Enum.GetValues<WorldRole>())
+        {
+            counts[role] = 0;
+        }
+
+        foreach (WorldPlayer player in World.Players.All)
+        {
+            WorldRole role = IdentityEvaluator.Evaluate(player).PrimaryRole;
+            counts[role]++;
+        }
+
+        foreach (KeyValuePair<WorldRole, int> pair in counts)
+        {
+            Assert.True(pair.Value > 0, $"Role {pair.Key} had zero players in generated world.");
+            double share = pair.Value / (double)World.Players.Count;
+            Assert.True(share < 0.35d, $"Role {pair.Key} over-concentrated at {share:P1} ({pair.Value}/{World.Players.Count}).");
+        }
+    }
+
     // =============================================================================================
     // Facilities and finances.
     // =============================================================================================

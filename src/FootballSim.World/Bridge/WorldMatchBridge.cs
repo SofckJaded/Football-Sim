@@ -65,6 +65,15 @@ public sealed class WorldMatchSetup
 
     /// <summary>True when the match is a domestic cup tie.</summary>
     public bool IsCupTie { get; init; }
+
+    /// <summary>Canonical 90-minute scale reported to the career/growth systems for full-match participants.</summary>
+    public int ReportedMatchMinutes { get; init; } = 90;
+
+    /// <summary>
+    /// When set, the forced-starter human cameo minutes (e.g. 25) reported for <see cref="HumanPlayerId"/>
+    /// instead of <see cref="ReportedMatchMinutes"/>, so a short live cameo does not report 90 or &lt;15 mins.
+    /// </summary>
+    public int? HumanCameoMinutes { get; init; }
 }
 
 /// <summary>
@@ -114,6 +123,11 @@ public static class WorldMatchBridge
     /// starter with the weakest fit for his engine shirt (keeper shirt 1 is never replaced unless the human is
     /// a keeper). The lineups on the setup are the forced XI, so the report maps his cameo correctly.
     /// </param>
+    /// <param name="reportedMatchMinutes">Canonical match minutes for a full game (default 90).</param>
+    /// <param name="humanCameoMinutes">
+    /// Optional override for a forced cameo's reported minutes (default 25 when <paramref name="forceHumanStarter"/>
+    /// places a benched human into the XI).
+    /// </param>
     /// <returns>The prepared match.</returns>
     /// <exception cref="ArgumentNullException">Any reference argument is null.</exception>
     /// <exception cref="ArgumentException">
@@ -128,12 +142,19 @@ public static class WorldMatchBridge
         PlayerId? humanPlayerId = null,
         float halfDurationSeconds = 2700f,
         ulong? matchSeed = null,
-        bool forceHumanStarter = false)
+        bool forceHumanStarter = false,
+        int reportedMatchMinutes = 90,
+        int? humanCameoMinutes = null)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentNullException.ThrowIfNull(fixture);
         ArgumentNullException.ThrowIfNull(homeLineup);
         ArgumentNullException.ThrowIfNull(awayLineup);
+        if (reportedMatchMinutes is < 1 or > 120)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(reportedMatchMinutes), reportedMatchMinutes, "Reported match minutes must be in 1..120.");
+        }
 
         if (homeLineup.ClubId != fixture.HomeClubId || awayLineup.ClubId != fixture.AwayClubId)
         {
@@ -155,14 +176,19 @@ public static class WorldMatchBridge
         PlayerId[] homeShirts = AssignShirts(world, homeLineup.StartingXI);
         PlayerId[] awayShirts = AssignShirts(world, awayLineup.StartingXI);
 
+        bool humanWasForcedIn = false;
         if (forceHumanStarter && humanPlayerId is { IsValid: true } forcedHuman)
         {
-            bool forcedIsHomeSide = world.Players[forcedHuman].ClubId == fixture.HomeClubId;
+            WorldPlayer humanPlayer = world.Players[forcedHuman];
+            bool forcedIsHomeSide = humanPlayer.ClubId == fixture.HomeClubId;
             PlayerId[] target = forcedIsHomeSide ? homeShirts : awayShirts;
             if (!ContainsShirt(target, forcedHuman))
             {
-                int replaceShirt = WeakestOutfieldShirt(world, target);
+                // Keep shirt 1 (index 0) for a natural keeper, and replace shirt 1 when the forced human is a keeper.
+                bool isKeeper = IdentityEvaluator.Evaluate(humanPlayer).PrimaryRole == WorldRole.Goalkeeper;
+                int replaceShirt = isKeeper ? 0 : WeakestOutfieldShirt(world, target);
                 target[replaceShirt] = forcedHuman;
+                humanWasForcedIn = true;
             }
         }
 
@@ -227,7 +253,9 @@ public static class WorldMatchBridge
             HumanEnginePlayerId = humanEngineId,
             HumanIsHome = humanIsHome,
             MatchSeed = seed,
-            IsCupTie = fixture.IsCupTie
+            IsCupTie = fixture.IsCupTie,
+            ReportedMatchMinutes = reportedMatchMinutes,
+            HumanCameoMinutes = humanCameoMinutes ?? (humanWasForcedIn ? 25 : null)
         };
     }
 
@@ -327,9 +355,9 @@ public static class WorldMatchBridge
         float homePossession01 = engine.Analytics.HomePossessionShare;
 
         List<PlayerMatchLine> homeLines = BuildLines(
-            setup, engine, TeamId.Home, homeGoals, awayGoals, homePossession01);
+            world, setup, engine, TeamId.Home, homeGoals, awayGoals, homePossession01);
         List<PlayerMatchLine> awayLines = BuildLines(
-            setup, engine, TeamId.Away, awayGoals, homeGoals, 1f - homePossession01);
+            world, setup, engine, TeamId.Away, awayGoals, homeGoals, 1f - homePossession01);
 
         bool wentToPenalties = false;
         int homePenaltyGoals = 0;
@@ -511,6 +539,7 @@ public static class WorldMatchBridge
     // ---------------------------------------------------------------------------------------------
 
     private static List<PlayerMatchLine> BuildLines(
+        WorldState world,
         WorldMatchSetup setup,
         MatchSimulationEngine engine,
         TeamId team,
@@ -520,6 +549,7 @@ public static class WorldMatchBridge
     {
         IReadOnlyList<PlayerId> shirts = team == TeamId.Home ? setup.HomeShirtPlayers : setup.AwayShirtPlayers;
         bool isHome = team == TeamId.Home;
+        float fullMatchMinutes = (2f * setup.Config.HalfDurationSeconds) / 60f;
         var lines = new List<PlayerMatchLine>(PlayersPerTeam);
 
         IReadOnlyList<MatchPlayerPerformance> performances = engine.PlayerStats.Players;
@@ -531,12 +561,54 @@ public static class WorldMatchBridge
             int shirt = performance.ShirtNumber;
             if (shirt < 1 || shirt > shirts.Count) continue;
 
+            PlayerId worldPlayerId = shirts[shirt - 1];
+            int targetMinutes = setup.HumanCameoMinutes is int cameo &&
+                                setup.HumanEnginePlayerId == performance.PlayerId
+                ? cameo
+                : setup.ReportedMatchMinutes;
+            int minutes;
+            if (performance.MinutesPlayed <= 0f)
+            {
+                minutes = 0;
+            }
+            else
+            {
+                float fractionPlayed = fullMatchMinutes > 0.0001f
+                    ? Math.Clamp(performance.MinutesPlayed / fullMatchMinutes, 0f, 1f)
+                    : 1f;
+                minutes = Math.Clamp(
+                    (int)MathF.Round(targetMinutes * fractionPlayed, MidpointRounding.AwayFromZero),
+                    1,
+                    120);
+            }
+
+            // Scaled-time live halves (e.g. 270 s or 60 s cameo) drain less engine stamina than 45-min halves;
+            // blend up to at least the canonical quick-sim fatigue cost for the reported minutes so live matches
+            // carry the same physical recovery cost as quick-simmed ones.
+            float rawCost = Math.Clamp(performance.StartingStamina01 - performance.EndingStamina01, 0f, 1f);
+            float conditionCost;
+            if (setup.Config.HalfDurationSeconds >= 2400f)
+            {
+                conditionCost = rawCost;
+            }
+            else
+            {
+                WorldPlayer worldPlayer = world.Players[worldPlayerId];
+                float staminaAttr = worldPlayer.Attributes.Current(AttributeId.Stamina);
+                float baselineCost = (minutes / 90f) * 0.55f * (1.15f - 0.30f * (staminaAttr / 100f));
+                if (performance.Role == TacticalRole.Goalkeeper) baselineCost *= 0.55f;
+                conditionCost = MathF.Min(0.85f, MathF.Max(rawCost, baselineCost + 0.25f * rawCost));
+            }
+
+            float endingStamina = Math.Clamp(performance.StartingStamina01 - conditionCost, 0.02f, 1f);
+            conditionCost = Math.Clamp(performance.StartingStamina01 - endingStamina, 0f, 1f);
+
             float rating = MatchRatingCalculator.Rate(
                 performance, isHome, teamGoals, opponentGoals, performance.Role, possessionShare01);
 
             lines.Add(new PlayerMatchLine(
-                shirts[shirt - 1],
-                Minutes: (int)MathF.Round(performance.MinutesPlayed, MidpointRounding.AwayFromZero),
+                worldPlayerId,
+                Minutes: minutes,
                 Goals: performance.Goals,
                 Assists: performance.Assists,
                 Shots: performance.Shots,
@@ -548,8 +620,8 @@ public static class WorldMatchBridge
                 YellowCards: performance.YellowCards,
                 RedCards: performance.RedCards,
                 Rating: rating,
-                EndingStamina01: Math.Clamp(performance.EndingStamina01, 0f, 1f),
-                ConditionCost01: Math.Clamp(performance.StartingStamina01 - performance.EndingStamina01, 0f, 1f)));
+                EndingStamina01: endingStamina,
+                ConditionCost01: conditionCost));
         }
 
         return lines;

@@ -90,7 +90,7 @@ public static class LifecycleSystem
     public const int TargetActivePopulation = 2600;
 
     /// <summary>Highest active population the intake balancing accepts; intakes above it are skipped.</summary>
-    public const int MaximumActivePopulation = 2750;
+    public const int MaximumActivePopulation = 2880;
 
     // ---------------------------------------------------------------------------------------------
     // Injury recovery constants.
@@ -151,6 +151,9 @@ public static class LifecycleSystem
     /// <summary>Youngest/oldest intake age.</summary>
     private const int MinimumIntakeAge = 16;
     private const int MaximumIntakeAge = 17;
+
+    /// <summary>Multiplier that folds the season into the player-generation fork ordinal.</summary>
+    private const ulong IntakeSeedSeasonMultiplier = 100_000UL;
 
     /// <summary>Ordinal base of the per-intake player-generation forks (kept clear of slot ordinals).</summary>
     private const ulong IntakeSeedOrdinalBase = 1000UL;
@@ -437,9 +440,10 @@ public static class LifecycleSystem
                 TacticalRole role = MapIntakeRole(group, intakeIndex);
                 int age = MinimumIntakeAge + rng.NextInt(0, MaximumIntakeAge - MinimumIntakeAge + 1);
 
-                // A fork of the generator's SEED (not its state), so name retries cannot move attributes.
+                // A fork of the generator's SEED (not its state), mixed with season so each year's intake is distinct.
                 ulong playerSeed = rng
-                    .Fork((ulong)club.Id.Value * IntakeSeedClubMultiplier +
+                    .Fork((ulong)Math.Max(0, season) * IntakeSeedSeasonMultiplier +
+                        (ulong)club.Id.Value * IntakeSeedClubMultiplier +
                         (ulong)intakeIndex + IntakeSeedOrdinalBase)
                     .Seed;
 

@@ -493,6 +493,47 @@ public sealed class TransferMarketTests
         Assert.True(offer.HasExpired(3, 2));
     }
 
+    [Fact]
+    public void GenerateOffersForPlayer_EnforcesVisibilityQualityBudgetAmateurFeeAndFringeStepDown()
+    {
+        WorldState world = NewContractedWorld();
+
+        // 1. Low-visibility, low-OVR Tier 6 player should never receive Tier 1..4 offers.
+        WorldClub tier6Club = world.Clubs.InTier(6)[0];
+        WorldPlayer amateur = world.Players[tier6Club.Squad[0]];
+        amateur.Visibility01 = 0.05f;
+        IReadOnlyList<TransferOffer> hiddenOffers = TransferMarket.GenerateOffersForPlayer(
+            world, amateur.Id, new WorldRng(501UL));
+        Assert.Empty(hiddenOffers);
+
+        // Even with maximum visibility, amateur-level OVR cannot attract Tier 1..3 offers,
+        // and any Tier 5..6 amateur buyer must pay zero fee.
+        amateur.Visibility01 = 0.95f;
+        IReadOnlyList<TransferOffer> visibleAmateurOffers = TransferMarket.GenerateOffersForPlayer(
+            world, amateur.Id, new WorldRng(502UL));
+        foreach (TransferOffer offer in visibleAmateurOffers)
+        {
+            WorldClub buyer = world.Clubs[offer.ToClubId];
+            Assert.True(buyer.Tier >= 5, $"Low-OVR amateur should not get Tier {buyer.Tier} bids.");
+            Assert.Equal(0L, offer.Fee);
+        }
+
+        // 2. Fringe Tier 1 player (< 5 appearances) can receive step-down offers from Tier 2-3 within budget.
+        WorldClub tier1Club = world.Clubs.InTier(1)[0];
+        WorldPlayer fringeT1 = world.Players[tier1Club.Squad[2]];
+        fringeT1.Visibility01 = 0.90f;
+        fringeT1.CurrentSeason.Appearances = 1;
+        IReadOnlyList<TransferOffer> fringeOffers = TransferMarket.GenerateOffersForPlayer(
+            world, fringeT1.Id, new WorldRng(503UL));
+        foreach (TransferOffer offer in fringeOffers)
+        {
+            WorldClub buyer = world.Clubs[offer.ToClubId];
+            Assert.InRange(buyer.Tier, 1, 3);
+            Assert.True(offer.Fee <= buyer.Finances.TransferBudget);
+            if (buyer.Tier >= 5) Assert.Equal(0L, offer.Fee);
+        }
+    }
+
     // =============================================================================================
     // Helpers.
     // =============================================================================================

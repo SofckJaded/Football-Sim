@@ -71,10 +71,10 @@ public sealed class ManagerCarouselTests
     [Fact]
     public void ExpectedPointsPerGame_ReturnsTheDocumentedDivisionExpectation()
     {
-        Assert.Equal(1.45f, ManagerCarousel.ExpectedPointsPerGame(1));
-        Assert.Equal(1.35f, ManagerCarousel.ExpectedPointsPerGame(2));
-        Assert.Equal(1.30f, ManagerCarousel.ExpectedPointsPerGame(3));
-        Assert.Equal(1.25f, ManagerCarousel.ExpectedPointsPerGame(4));
+        Assert.Equal(1.35f, ManagerCarousel.ExpectedPointsPerGame(1));
+        Assert.Equal(1.32f, ManagerCarousel.ExpectedPointsPerGame(2));
+        Assert.Equal(1.28f, ManagerCarousel.ExpectedPointsPerGame(3));
+        Assert.Equal(1.24f, ManagerCarousel.ExpectedPointsPerGame(4));
         Assert.Equal(1.20f, ManagerCarousel.ExpectedPointsPerGame(5));
         Assert.Equal(1.15f, ManagerCarousel.ExpectedPointsPerGame(6));
 
@@ -126,7 +126,7 @@ public sealed class ManagerCarouselTests
             $"{bottomManager.BoardConfidence01:0.000}");
 
         Assert.True(championManager.BoardConfidence01 >= 0.50f);
-        Assert.True(bottomManager.BoardConfidence01 <= 0.30f);
+        Assert.True(bottomManager.BoardConfidence01 <= 0.25f);
         Assert.True(championManager.BoardConfidence01 > bottomManager.BoardConfidence01);
 
         // The exact documented formula holds for every club: 0.35 + 0.5 * points delta + 0.5 * position delta.
@@ -139,7 +139,7 @@ public sealed class ManagerCarouselTests
         float delta =
             0.5f * ((pointsPerGame - ManagerCarousel.ExpectedPointsPerGame(tier)) / 1.5f) +
             0.5f * ((expectedPosition - actualPosition) / 10f);
-        float expectedConfidence = Math.Clamp(0.35f + delta, 0.05f, 0.95f);
+        float expectedConfidence = Math.Clamp(0.55f + delta, 0.05f, 0.95f);
 
         WorldManager sampleManager = world.Managers[sample.ManagerId];
         Assert.Equal(expectedConfidence, sampleManager.BoardConfidence01, 5);
@@ -222,8 +222,8 @@ public sealed class ManagerCarouselTests
         ManagerId overachievingManager = world.Clubs[overachiever].ManagerId;
 
         ManagerCarousel.UpdateBoardConfidence(world, outcome);
-        Assert.True(world.Managers[underperformingManager].BoardConfidence01 < 0.30f);
-        Assert.True(world.Managers[overachievingManager].BoardConfidence01 > 0.30f);
+        Assert.True(world.Managers[underperformingManager].BoardConfidence01 < 0.25f);
+        Assert.True(world.Managers[overachievingManager].BoardConfidence01 > 0.25f);
 
         ManagerCarouselResult result = ManagerCarousel.Process(world, outcome, new WorldRng(4242UL));
 
@@ -275,12 +275,25 @@ public sealed class ManagerCarouselTests
         // rules cannot fire; only the confidence threshold can.
         ClubId overachiever = outcome.TablesByTier[2][0].ClubId;
         ManagerId overachievingManager = world.Clubs[overachiever].ManagerId;
-        world.Managers[overachievingManager].BoardConfidence01 = 0.29f;
+        world.Managers[overachievingManager].BoardConfidence01 = 0.24f;
 
         ManagerCarouselResult result = ManagerCarousel.Process(world, outcome, new WorldRng(11UL));
 
         Assert.Contains(result.Changes, record => record.ClubId == overachiever);
         Assert.Equal(ClubId.None, world.Managers[overachievingManager].ClubId);
+    }
+
+    [Fact]
+    public void Process_RealCompletedSeason_ProducesRealisticAnnualTurnover()
+    {
+        WorldState world = NewWorld();
+        var ecosystem = new WorldEcosystem(world);
+        ecosystem.EnsureInitialized();
+
+        ecosystem.PlaySeasonWithRollover(out SeasonRolloverSummary rollover);
+        int sackings = rollover.ManagerChanges / 2;
+
+        Assert.InRange(sackings, 8, 40);
     }
 
     // =============================================================================================
