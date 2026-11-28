@@ -123,26 +123,29 @@ public static class BallContactRules
     /// <see cref="KeeperDiveSeconds"/>. It is public because the AI's save decision must estimate the same
     /// capability (A6.5) instead of a running reach the dive does not use.
     /// </summary>
-    public const float KeeperDiveLaunchSpeed = 7.2f;
+    public const float KeeperDiveLaunchSpeed = 8.6f;
 
     /// <summary>How long a dive lasts (and its cooldown), in seconds.</summary>
     public const float KeeperDiveSeconds = 0.55f;
 
     /// <summary>
-    /// Fastest ball a keeper can hold, in m/s before reflex scaling. Anything quicker is a parry — a punch —
-    /// because the ball goes through the hands.
-    ///
-    /// A6.5b: it is a constant here, beside the rest of the keeper's physical capability, because two callers now
-    /// need the same number: the execution (which catches) and the keeper's own claim decision (which has to
-    /// predict whether a delivery will be gathered or punched). Before this the 17.5 existed only inside the save
-    /// branch, so the AI could not know what the contact would do.
+    /// Full-stretch dive/claim clean-catch pace limit in m/s before reflex scaling; central body-line
+    /// catches within <see cref="KeeperCentralCatchHalfWidthMeters"/> hold up to
+    /// <see cref="KeeperCentralCatchSpeedLimit"/>.
     /// </summary>
     public const float KeeperCatchSpeedLimit = 17.5f;
 
-    /// <summary>The pace this keeper can hold a ball at, in m/s: <see cref="KeeperCatchSpeedLimit"/> scaled by
-    /// reflexes. One owner for the execution and the AI's claim prediction (A6.5b).</summary>
-    public static float KeeperCatchSpeed(float reflex01) =>
-        KeeperCatchSpeedLimit * Math.Clamp(reflex01, 0.1f, 1f);
+    /// <summary>Central body-line clean-catch pace limit in m/s (Phase 6).</summary>
+    public const float KeeperCentralCatchSpeedLimit = 19.5f;
+
+    /// <summary>Half-width around the keeper's centerline qualifying for central clean catches, in metres.</summary>
+    public const float KeeperCentralCatchHalfWidthMeters = 0.85f;
+
+    /// <summary>The pace this keeper can hold a ball at, in m/s scaled by reflexes (A6.5b / Phase 6).</summary>
+    public static float KeeperCatchSpeed(float reflex01, float centerlineOffsetMeters = float.MaxValue) =>
+        (MathF.Abs(centerlineOffsetMeters) <= KeeperCentralCatchHalfWidthMeters
+            ? KeeperCentralCatchSpeedLimit
+            : KeeperCatchSpeedLimit) * Math.Clamp(reflex01, 0.1f, 1f);
 
     /// <summary>
     /// How long a keeper holds a caught ball before he may release it. One owner (L2): the catch and the
@@ -1075,7 +1078,14 @@ public sealed class FootballerExecutionSystem
             if (movingTowardOwnGoal)
             {
                 float shotSpeed = ball.Velocity.Length();
-                if (shotSpeed < BallContactRules.KeeperCatchSpeed(player.Attributes.GoalkeepingReflex01))
+                Vector2 relXZ = new(ball.Position.X - player.Position.X, ball.Position.Z - player.Position.Z);
+                Vector2 perpFacing = player.FacingXZ.LengthSquared() > 1e-4f
+                    ? new Vector2(-player.FacingXZ.Y, player.FacingXZ.X)
+                    : new Vector2(0f, 1f);
+                float centerlineOffset = player.IsDiving
+                    ? float.MaxValue
+                    : MathF.Abs(Vector2.Dot(relXZ, perpFacing));
+                if (shotSpeed < BallContactRules.KeeperCatchSpeed(player.Attributes.GoalkeepingReflex01, centerlineOffset))
                 {
                     // Clean Catch — audit F03: the ball is authoritatively held in the hands, not a
                     // loose ball nudged 0.42 m in front. It follows the keeper, is excluded from
@@ -1114,7 +1124,7 @@ public sealed class FootballerExecutionSystem
 
                     ball.LastTouchedByPlayerId = player.Id;
                     ball.LastTouchedByTeam = player.Team;
-                    player.KickRecoveryTimer = 0.75f;
+                    player.KickRecoveryTimer = 0.35f;
                     player.LastExecutionDiagnostic = "GK:ReflexParry";
                     EmitContact(player, BallContactKind.Save, ball, isParry: true);
                 }

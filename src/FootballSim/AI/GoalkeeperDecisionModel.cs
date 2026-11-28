@@ -281,17 +281,16 @@ public static class GoalkeeperDecisionModel
     /// rolling ball's centre is ~0.11 m; a bouncing one clears half a metre. Above this the ball is in flight
     /// and the question is where it is going to land.
     /// </summary>
-    public const float ClaimAirborneHeightMeters = 0.75f;
+    public const float ClaimAirborneHeightMeters = 0.65f;
 
     /// <summary>
     /// How far from his own goal line an opponent's ball still gets a trajectory built, in metres (A6.5b).
-    /// The cheap gate in front of the one prediction per decision: a delivery that can land in the box inside
-    /// the horizon has to be within about this distance, and a ball in the opponent's half cannot.
+    /// The cheap gate in front of the one prediction per decision: covers crosses and 18–26 m shots.
     /// </summary>
-    public const float TrajectoryBuildRangeMeters = 30f;
+    public const float TrajectoryBuildRangeMeters = 36f;
 
     /// <summary>How long before the goal line a shot stops being a dive and becomes "too late", in seconds.</summary>
-    public const float ShotHorizonSeconds = 0.9f;
+    public const float ShotHorizonSeconds = 1.15f;
 
     /// <summary>How far outside the posts a ball still counts as a shot on target, in metres.</summary>
     public const float GoalMouthSlackMeters = 0.6f;

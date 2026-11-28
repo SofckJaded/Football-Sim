@@ -835,12 +835,17 @@ public enum TeamId
 /// <c>BehindBall</c> floor (1), forced ball-side midfield/defender sprint on <c>Retreat</c>,
 /// <c>TryFindScreener</c> fallback to ball-side FB / non-box Marker, and presser transfer/grace in
 /// <c>TrapCoordinator</c>.</item>
+/// <item><b>74</b> (2026-11-28): Defense Overhaul Phase 6 — radial closing-speed shot gate and
+/// stranded-keeper recovery sprint in <c>GoalkeeperController</c>, dive launch speed (8.6 m/s),
+/// centerline catch limit (19.5 m/s within 0.85 m) and faster <c>GK:ReflexParry</c> recovery (0.35 s)
+/// in <c>BallContactRules</c>, extended shot horizon (1.15 s) / claim height (0.65 m) / build range (36 m),
+/// and security-scaled support / 1v1 closing depth in <c>GoalkeeperSupportModel</c>.</item>
 /// </list>
 /// </summary>
 public static class SimulationVersion
 {
     /// <summary>Incremented when an AI/physics change makes trajectories differ from the previous version.</summary>
-    public const int AiBehaviour = 73;
+    public const int AiBehaviour = 74;
 
     /// <summary>Version of the <see cref="RandomStreams"/> derivation.</summary>
     public const int RandomStreamsDerivation = 1;

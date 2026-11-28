@@ -62,28 +62,47 @@ public static class GoalkeeperSupportModel
     /// <summary>Deepest defensive position: a keeper who has strayed must not call it a defensive angle.</summary>
     public const float MaxDefensiveDepthMeters = 4.2f;
 
+    /// <summary>Low-security floor for <see cref="SupportDepthShare"/> when rest defence is exposed.</summary>
+    public const float MinSecuritySupportDepthShare = 0.12f;
+
+    /// <summary>Narrowing share in a 1v1 inside 18 m with no goal-side defender (Phase 6).</summary>
+    public const float OneVsOneDefensiveDepthShare = 0.14f;
+
+    /// <summary>Max narrowing depth in a close 1v1 with no goal-side defender, in metres (Phase 6).</summary>
+    public const float OneVsOneMaxDefensiveDepthMeters = 5.2f;
+
     /// <summary>
     /// How far off his own goal line the keeper's target sits, in metres. <paramref name="goalToBallMeters"/>
     /// is the planar distance from his own goal centre to the ball.
     ///
-    /// A7.6: <paramref name="sweepAggression01"/> scales only the <i>possession</i> depth — a sweeper keeper
-    /// stands further off his line as an outlet. The area cap is applied after the scale, so the sweeper
-    /// keeper is still inside his own box; the defensive angle is a shot-blocking duty and is not scaled by
-    /// the archetype.
+    /// A7.6: <paramref name="sweepAggression01"/> scales only the <i>possession</i> depth. Phase 6 scales
+    /// possession depth down toward 0.12 when rest-defence <paramref name="security01"/> is exposed (&lt; 0.55)
+    /// and narrows closer (0.14 / up to 5.2 m) in an unscreened <paramref name="oneVsOneClose"/>.
     /// </summary>
     public static float StandoffMeters(
         float goalToBallMeters,
         bool teamHasBall,
-        float sweepAggression01 = PlayerTendencyBaselines.SweepAggression)
+        float sweepAggression01 = PlayerTendencyBaselines.SweepAggression,
+        float security01 = 1f,
+        bool oneVsOneClose = false)
     {
         if (!float.IsFinite(goalToBallMeters) || goalToBallMeters <= 0f)
             return teamHasBall ? MinSupportDepthMeters : MinDefensiveDepthMeters;
 
-        return teamHasBall
-            ? Math.Clamp(
-                goalToBallMeters * SupportDepthShare * PlayerArchetypeProfile.SupportDepthScale(sweepAggression01),
-                MinSupportDepthMeters, MaxSupportDepthMeters)
-            : Math.Clamp(goalToBallMeters * DefensiveDepthShare, MinDefensiveDepthMeters, MaxDefensiveDepthMeters);
+        if (teamHasBall)
+        {
+            float supportShare = float.IsFinite(security01) && security01 < 0.55f
+                ? MinSecuritySupportDepthShare +
+                  (SupportDepthShare - MinSecuritySupportDepthShare) * Math.Clamp(security01 / 0.55f, 0f, 1f)
+                : SupportDepthShare;
+            return Math.Clamp(
+                goalToBallMeters * supportShare * PlayerArchetypeProfile.SupportDepthScale(sweepAggression01),
+                MinSupportDepthMeters, MaxSupportDepthMeters);
+        }
+
+        float defShare = oneVsOneClose ? OneVsOneDefensiveDepthShare : DefensiveDepthShare;
+        float defCap = oneVsOneClose ? OneVsOneMaxDefensiveDepthMeters : MaxDefensiveDepthMeters;
+        return Math.Clamp(goalToBallMeters * defShare, MinDefensiveDepthMeters, defCap);
     }
 
     /// <summary>True when this keeper is far enough off his line for a ball back to him to be an outlet.</summary>

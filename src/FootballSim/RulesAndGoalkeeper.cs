@@ -94,6 +94,7 @@ public sealed class GoalkeeperController : IFootballerController
     private readonly BallTrajectoryEstimate _trajectory;
 
     private string _debugSummary = "GK:Positioning";
+    private bool _recoveringToLine;
 
     /// <summary>
     /// A9.2: whether this keeper runs the sweep/1v1 race for a loose or moving ball (A6.5). On unless a
@@ -193,16 +194,23 @@ public sealed class GoalkeeperController : IFootballerController
 
         State = obs.AvailableToKick ? GoalkeeperState.Positioning : GoalkeeperState.Recovering;
 
-        // A6.5b: one trajectory per decision, behind one cheap gate. Every trajectory question the keeper
-        // asks — the shot's crossing, the claim's meeting point, the sweep's race — reads these samples, so
-        // the answers cannot disagree and the solver runs once. The gate is what keeps this affordable: a
-        // shot at his goal, an airborne ball in his own defensive area (a delivery, his team's or theirs), or
-        // an opponent's ball close enough that it can reach the box inside the horizon.
-        float ballSpeedTowardGoal = -obs.PerceivedBallVelocity.X * obs.AttackingDirectionX;
+        // A6.5b / Phase 6: one trajectory per decision, gated on radial closing speed toward own goal
+        // (so angled 45 deg shots at 14+ m/s trigger evaluation cleanly) or box/delivery proximity.
+        Vector2 goalXZ = new(ownGoalX, 0f);
+        Vector2 ballToGoalXZ = goalXZ - ballXZ;
+        float distBallToGoal = ballToGoalXZ.Length();
+        Vector2 toGoalDir = distBallToGoal > 1e-4f
+            ? ballToGoalXZ / distBallToGoal
+            : new Vector2(-obs.AttackingDirectionX, 0f);
+        Vector2 ballVelXZ = new(obs.PerceivedBallVelocity.X, obs.PerceivedBallVelocity.Z);
+        float radialClosingSpeed = Vector2.Dot(ballVelXZ, toGoalDir);
+        float ballSpeedXZ = ballVelXZ.Length();
+        bool shotThreateningGoal = radialClosingSpeed > 8.5f ||
+                                   (distBallToGoal <= 22f && ballSpeedXZ > 10.0f);
         bool nearOwnGoal =
             MathF.Abs(ballXZ.X - ownGoalX) <= GoalkeeperDecisionModel.TrajectoryBuildRangeMeters;
         bool trajectoryReady = false;
-        if (ballSpeedTowardGoal > 11.0f ||
+        if (shotThreateningGoal ||
             (nearOwnGoal &&
              (obs.PossessingTeam != obs.SelfTeam ||
               obs.PerceivedBallPosition.Y >= GoalkeeperDecisionModel.ClaimAirborneHeightMeters)))
@@ -218,7 +226,7 @@ public sealed class GoalkeeperController : IFootballerController
         // could get there; now the crossing time and the reachable interception point come from one estimate,
         // and a shot the keeper cannot reach is deliberately not dived for. A6.6: a physically reachable shot
         // the keeper may not handle (the interception point outside his own area) is not dived for either.
-        if (ballSpeedTowardGoal > 11.0f && trajectoryReady)
+        if (shotThreateningGoal && trajectoryReady)
         {
             GoalkeeperShot shot = GoalkeeperDecisionModel.EvaluateShot(obs, _trajectory, _pitch);
             LastShot = shot;
@@ -371,10 +379,26 @@ public sealed class GoalkeeperController : IFootballerController
         Vector2 dirGoalToBall = SimMath.SafeNormalize(goalToBall, new Vector2(obs.AttackingDirectionX, 0f));
 
         bool teamHasBall = obs.PossessingTeam == obs.SelfTeam;
-        // A7.6: a sweeper keeper stands further off his line in possession (the archetype's one positioning
-        // preference); the defensive shot-blocking angle is unchanged, and the area cap still applies.
+        float depthFromOwnGoalLine = MathF.Abs(selfXZ.X - ownGoalX);
+        if (teamHasBall)
+        {
+            _recoveringToLine = false;
+        }
+        else if (depthFromOwnGoalLine > GoalkeeperSupportModel.MaxDefensiveDepthMeters + 1.5f)
+        {
+            _recoveringToLine = true;
+        }
+        else if (depthFromOwnGoalLine <= 4.5f)
+        {
+            _recoveringToLine = false;
+        }
+
+        float security01 = obs.TeamSecurity.Security01 > 0f ? obs.TeamSecurity.Security01 : 1f;
+        bool oneVsOneClose = !teamHasBall && distGoalToBall <= 18f && !HasGoalSideOutfieldDefender(obs, ownGoalX, ballXZ);
+
+        // A7.6 + Phase 6: sweeper preference + security-scaled support + unscreened 1v1 closing depth.
         float standoff = GoalkeeperSupportModel.StandoffMeters(
-            distGoalToBall, teamHasBall, obs.SelfTendencies.SweepAggression01);
+            distGoalToBall, teamHasBall, obs.SelfTendencies.SweepAggression01, security01, oneVsOneClose);
         Vector2 idealSpot = goalCenter + dirGoalToBall * standoff;
 
         // The keeper stays in front of his goal in both phases: the angle can point wide, but his job is to be
@@ -385,11 +409,30 @@ public sealed class GoalkeeperController : IFootballerController
         Vector2 move = idealSpot - selfXZ;
         float moveDist = move.Length();
         Vector2 moveDir = moveDist > 0.15f ? (move / moveDist) * Math.Clamp(moveDist / 1.8f, 0.45f, 1.0f) : Vector2.Zero;
+        bool sprint = moveDist > 2.0f || (_recoveringToLine && !teamHasBall && moveDist > 0.25f);
 
         _debugSummary = teamHasBall ? "GK:Support" : "GK:AngleBisect";
         return new FootballerCommand(
-            moveDir, dirGoalToBall, moveDist > 2.0f, false, false, false, false, Vector3.Zero,
+            moveDir, dirGoalToBall, sprint, false, false, false, false, Vector3.Zero,
             KickIntentType.None, Vector3.UnitX, 0f, 0f);
+    }
+
+    private static bool HasGoalSideOutfieldDefender(
+        in FootballerObservation obs,
+        float ownGoalX,
+        Vector2 ballXZ)
+    {
+        float ballProgress = (ballXZ.X - ownGoalX) * obs.AttackingDirectionX;
+        for (int i = 0; i < obs.VisiblePlayers.Count; i++)
+        {
+            PerceivedEntity entity = obs.VisiblePlayers[i];
+            if (entity.Team != obs.SelfTeam || entity.Role == TacticalRole.Goalkeeper) continue;
+            float mateProgress = (entity.EstimatedPosition.X - ownGoalX) * obs.AttackingDirectionX;
+            if (mateProgress <= ballProgress + 0.5f && MathF.Abs(entity.EstimatedPosition.Z - ballXZ.Y) <= 14f)
+                return true;
+        }
+
+        return false;
     }
 
     /// <summary>
