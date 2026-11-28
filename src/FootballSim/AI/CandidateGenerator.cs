@@ -4874,11 +4874,14 @@ public sealed class CandidateGenerator : IAiStateResettable
                 Vector2 ownGoalSide = PressPolicy.GoalSideXZ(ballXZ, obs, _pitch);
 
                 Vector2 chasePoint;
+                bool emitContainDelay = false;
+                Vector2 containMoveDir = Vector2.Zero;
+                bool containSprint = false;
                 if (press.HasCarrier)
                 {
                     // A presser still behind a moving carrier has to cut him off before any angle matters:
                     // one fixed-speed chase can never close the last metre. Once he is goal-side, the
-                    // approach is A6.2's angled one.
+                    // approach is A6.2's angled one, or H1.1 velocity-matched containment against pace.
                     float carrierSpeed = press.CarrierVelocityXZ.Length();
                     bool goalSideOfCarrier =
                         Vector2.Dot(selfXZ - press.CarrierXZ, ownGoalSide) > 0f;
@@ -4887,6 +4890,12 @@ public sealed class CandidateGenerator : IAiStateResettable
                         chasePoint = PursuitPoint(
                               ReachKinematics.FromObservation(obs), press.CarrierXZ, press.CarrierVelocityXZ) +
                           ownGoalSide * 0.8f;
+                    }
+                    else if (PressPolicy.ShouldContainCarrier(obs, press, selfXZ, _pitch))
+                    {
+                        PressPolicy.ComputeContainment(
+                            obs, press, selfXZ, _pitch, out chasePoint, out containMoveDir, out containSprint);
+                        emitContainDelay = true;
                     }
                     else if (obs.Trap.IsPresser)
                     {
@@ -4910,7 +4919,7 @@ public sealed class CandidateGenerator : IAiStateResettable
                 {
                     if (ballVelocityXZ.LengthSquared() >= 0.5625f)
                     {
-                        Vector2 interceptXZ = TimeToReachModel.ComputeBallInterceptTarget(
+                        Vector2 interceptXZ = TimeToReachModel.ComputeDefensiveBallInterceptTarget(
                             ReachKinematics.FromObservation(obs), ballXZ, ballVelocityXZ, _pitch, out bool reachable);
                         chasePoint = reachable
                             ? interceptXZ
@@ -4922,6 +4931,22 @@ public sealed class CandidateGenerator : IAiStateResettable
                     {
                         chasePoint = ballXZ + ownGoalSide * 0.6f;
                     }
+                }
+
+                if (emitContainDelay)
+                {
+                    var containCmd = new FootballerCommand(
+                        containMoveDir, dirToBall, containSprint, false,
+                        false, false, false, Vector3.Zero,
+                        KickIntentType.None, Vector3.UnitX, 0f, 0f);
+
+                    _lastCandidates.Add(new UtilityCandidate("DelayCarrier", 0.99f, containCmd)
+                    {
+                        TargetXZ = new Vector3(chasePoint.X, 0f, chasePoint.Y),
+                        Key = new CandidateKey(CandidateKind.Press, obs.BallControllingPlayerId ?? 0, "contain")
+                    });
+                    TrimToOffBallCap();
+                    return;
                 }
 
                 Vector2 toBallDirect = chasePoint - selfXZ;
@@ -5321,30 +5346,43 @@ public sealed class CandidateGenerator : IAiStateResettable
             PressCandidate candidate = _defenceBuffer[i];
             if (!SimMath.IsFinite(candidate.TargetXZ)) continue;
 
-            Vector2 toTarget = candidate.TargetXZ - selfXZ;
-            float distance = toTarget.Length();
-            bool fullClose = candidate.Action is PressAction.SupportPress or PressAction.Track
-                or PressAction.Intercept or PressAction.BlockShot;
-            Vector2 moveDir = fullClose
-                ? (distance > 0.6f
-                    ? toTarget / distance
-                    : distance > 0.35f
-                        ? (toTarget / distance) * Math.Clamp(distance / 0.6f, 0.45f, 1.0f)
-                        : Vector2.Zero)
-                : (distance > 0.35f
-                    ? (toTarget / distance) * Math.Clamp(distance / 3.0f, 0.45f, 1.0f)
-                    : Vector2.Zero);
-
-            // A body challenge is a discrete act: it is emitted once, on the cooldown, and the execution
-            // layer still decides whether the contact is in reach (AGENTS §4.4, audit F18).
+            Vector2 targetXZ = candidate.TargetXZ;
             bool attemptTackle = candidate.WantsTackle && _tackleCooldown <= 0f;
             if (attemptTackle) _tackleCooldown = TackleCooldownSeconds;
 
-            bool urgent = candidate.Action == PressAction.Intercept ||
-                          (candidate.Action == PressAction.BlockShot && distance > 1.5f) ||
-                          (distance > 2.5f && candidate.Action is PressAction.SupportPress
-                              or PressAction.Cover or PressAction.Track or PressAction.Drop or PressAction.Screen) ||
-                          IsRetreatSprintForced(obs, distance);
+            Vector2 moveDir;
+            bool urgent;
+            if (candidate.Action == PressAction.Delay &&
+                situation.HasCarrier &&
+                PressPolicy.ShouldContainCarrier(obs, situation, selfXZ, _pitch))
+            {
+                PressPolicy.ComputeContainment(
+                    obs, situation, selfXZ, _pitch, out targetXZ, out moveDir, out urgent);
+                attemptTackle = false;
+            }
+            else
+            {
+                Vector2 toTarget = targetXZ - selfXZ;
+                float distance = toTarget.Length();
+                bool fullClose = candidate.Action is PressAction.SupportPress or PressAction.Track
+                    or PressAction.Intercept or PressAction.BlockShot;
+                moveDir = fullClose
+                    ? (distance > 0.6f
+                        ? toTarget / distance
+                        : distance > 0.35f
+                            ? (toTarget / distance) * Math.Clamp(distance / 0.6f, 0.45f, 1.0f)
+                            : Vector2.Zero)
+                    : (distance > 0.35f
+                        ? (toTarget / distance) * Math.Clamp(distance / 3.0f, 0.45f, 1.0f)
+                        : Vector2.Zero);
+
+                urgent = candidate.Action == PressAction.Intercept ||
+                         (candidate.Action == PressAction.BlockShot && distance > 1.5f) ||
+                         (distance > 2.5f && candidate.Action is PressAction.SupportPress
+                             or PressAction.Cover or PressAction.Track or PressAction.Drop or PressAction.Screen) ||
+                         IsRetreatSprintForced(obs, distance);
+            }
+
             Vector2 candidateFaceDir = candidate.Action == PressAction.BlockShot &&
                                        candidate.TargetPlayerId > 0 &&
                                        TryGetVisibleEntity(obs, candidate.TargetPlayerId, out Vector2 shooterXZ, out _)
@@ -5357,7 +5395,7 @@ public sealed class CandidateGenerator : IAiStateResettable
             _lastCandidates.Add(new UtilityCandidate(
                 PressPolicy.ActionNameOf(candidate.Action, attemptTackle), candidate.Score, command)
             {
-                TargetXZ = new Vector3(candidate.TargetXZ.X, 0f, candidate.TargetXZ.Y),
+                TargetXZ = new Vector3(targetXZ.X, 0f, targetXZ.Y),
                 Key = DefensiveKey(candidate, attemptTackle)
             });
 

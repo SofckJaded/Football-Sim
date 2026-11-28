@@ -291,33 +291,69 @@ public sealed class BallResponderElection
             }
         }
 
+        // H3: back-line positional leash so CBs hold the back four when midfield/wide cover is nearby.
+        bool applyLineLeash = defendingCarrier ||
+                              (possession.State == BallControlState.InFlightPass && possession.PossessionTeam != team) ||
+                              (possession.State == BallControlState.Loose && possession.PossessionTeam != team);
+        Vector2 contestXZ = defendingCarrier ? carrierXZ : new Vector2(ball.Position.X, ball.Position.Z);
+        Vector2 contestToGoal = defendingCarrier
+            ? toOwnGoal
+            : SimMath.SafeNormalize(
+                new Vector2(-attackDirX * _pitch.HalfLength, 0f) - contestXZ,
+                new Vector2(-attackDirX, 0f));
+
+        bool hasNonCbWithinPressRange = false;
+        bool hasGoalSideNonCb = false;
+        if (applyLineLeash)
+        {
+            for (int i = 0; i < players.Count; i++)
+            {
+                FootballerState p = players[i];
+                if (!IsCandidate(p, team, humanPlayerId)) continue;
+                if (p.Role == TacticalRole.CenterBack) continue;
+                Vector2 pXZ = new(p.Position.X, p.Position.Z);
+                float dist = Vector2.Distance(pXZ, contestXZ);
+                if (dist <= 10.0f) hasNonCbWithinPressRange = true;
+                if (dist <= 10.0f && Vector2.Dot(pXZ - contestXZ, contestToGoal) > -0.5f)
+                    hasGoalSideNonCb = true;
+            }
+        }
+
         // Loose ball, opponent control, or an interception: the quickest AI to a meeting with the ball.
         int? best = null;
         FootballerState? bestPlayer = null;
         float bestTime = float.MaxValue;
+        bool bestIsLeashedCb = false;
 
         foreach (FootballerState player in players)
         {
             if (!IsCandidate(player, team, humanPlayerId)) continue;
             float time = TimeToBall(player, ball);
+            Vector2 playerXZ = new(player.Position.X, player.Position.Z);
             if (defendingCarrier)
             {
-                Vector2 playerXZ = new(player.Position.X, player.Position.Z);
                 if (Vector2.Dot(playerXZ - carrierXZ, toOwnGoal) < -BeatenBallSideThresholdMeters)
                     time += BeatenDefenderPenaltySeconds;
             }
+
+            time += ComputeResponderLeashPenalty(
+                player, playerXZ, contestXZ, attackDirX,
+                applyLineLeash, hasNonCbWithinPressRange, hasGoalSideNonCb, out bool isLeashedCb);
+
             if (time < bestTime || (MathF.Abs(time - bestTime) < 1e-3f && best.HasValue && player.Id < best.Value))
             {
                 bestTime = time;
                 best = player.Id;
                 bestPlayer = player;
+                bestIsLeashedCb = isLeashedCb;
             }
         }
 
         if (best is null) return null;
 
         // Hysteresis: keep the current responder unless a rival is clearly quicker, waiving retain margin
-        // when a beaten ball-side incumbent has a goal-side teammate within 6 m.
+        // when a beaten ball-side incumbent has a goal-side teammate within 6 m (unless that teammate is a
+        // leashed CB), or when an out-of-position leashed CB can hand pressing back to a nearby non-CB.
         if (_responders.TryGetValue(team, out int previous) && previous != best.Value)
         {
             FootballerState? incumbent = FindPlayer(players, previous);
@@ -333,15 +369,25 @@ public sealed class BallResponderElection
                         incumbentTime += BeatenDefenderPenaltySeconds;
                 }
 
+                incumbentTime += ComputeResponderLeashPenalty(
+                    incumbent, incXZ, contestXZ, attackDirX,
+                    applyLineLeash, hasNonCbWithinPressRange, hasGoalSideNonCb, out bool incumbentIsLeashedCb);
+
                 bool waiveForGoalSideHandoff = false;
-                if (defendingCarrier && incumbentBallSide && bestPlayer is not null)
+                if (defendingCarrier && incumbentBallSide && !bestIsLeashedCb && bestPlayer is not null)
                 {
                     Vector2 bestXZ = new(bestPlayer.Position.X, bestPlayer.Position.Z);
                     waiveForGoalSideHandoff = Vector2.Dot(bestXZ - carrierXZ, toOwnGoal) > 0f &&
                                               Vector2.Distance(bestXZ, carrierXZ) <= GoalSideHandoffRangeMeters;
                 }
 
-                if (!waiveForGoalSideHandoff)
+                bool waiveForCbReturn = applyLineLeash &&
+                                        incumbentIsLeashedCb &&
+                                        bestPlayer is not null &&
+                                        bestPlayer.Role != TacticalRole.CenterBack &&
+                                        Vector2.Distance(new Vector2(bestPlayer.Position.X, bestPlayer.Position.Z), contestXZ) <= 10.0f;
+
+                if (!waiveForGoalSideHandoff && !waiveForCbReturn)
                 {
                     float retainMargin = RetainMarginSeconds;
                     if (defendingCarrier &&
@@ -359,6 +405,60 @@ public sealed class BallResponderElection
         }
 
         return best;
+    }
+
+    private static float ComputeResponderLeashPenalty(
+        FootballerState player,
+        Vector2 playerXZ,
+        Vector2 contestXZ,
+        float attackDirX,
+        bool applyLineLeash,
+        bool hasNonCbWithinPressRange,
+        bool hasGoalSideNonCb,
+        out bool isLeashedCb)
+    {
+        isLeashedCb = false;
+        if (!applyLineLeash) return 0f;
+
+        float anchorProj = (player.TacticalAnchor == Vector3.Zero ? player.Position.X : player.TacticalAnchor.X) * attackDirX;
+        float ballProj = contestXZ.X * attackDirX;
+        float aheadOfAnchor = ballProj - anchorProj;
+        float distToCarrier = Vector2.Distance(playerXZ, contestXZ);
+
+        if (player.Role == TacticalRole.CenterBack)
+        {
+            if (distToCarrier <= 5.0f ||
+                (ballProj <= -18.0f && aheadOfAnchor <= 7.0f) ||
+                !hasNonCbWithinPressRange)
+            {
+                return 0f;
+            }
+
+            if (ballProj > -14.0f)
+            {
+                isLeashedCb = true;
+                return MathF.Min(2.20f, 1.25f + 0.08f * MathF.Max(0f, aheadOfAnchor - 6.0f));
+            }
+
+            if (aheadOfAnchor > 7.5f)
+            {
+                isLeashedCb = true;
+                return MathF.Min(1.80f, 0.75f + 0.08f * (aheadOfAnchor - 7.5f));
+            }
+
+            return 0f;
+        }
+
+        if (player.Role == TacticalRole.FullBack &&
+            MathF.Abs(contestXZ.Y) < 10.0f &&
+            aheadOfAnchor > 9.0f &&
+            distToCarrier > 6.0f &&
+            hasGoalSideNonCb)
+        {
+            return 0.45f;
+        }
+
+        return 0f;
     }
 
     /// <summary>

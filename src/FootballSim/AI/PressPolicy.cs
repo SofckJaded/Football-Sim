@@ -497,6 +497,31 @@ public static class PressPolicy
         // nearest goal-side non-presser on the shooting ray steps onto the carrier-to-goal-center line.
         bool blockShotAvailable = TryFindShotBlock(obs, situation, selfXZ, pitch, out Vector2 blockShotXZ);
 
+        // H1.2: a CoverDefender whose own flank/lane is directly attacked must contain/engage the carrier
+        // right in front of him instead of retreating behind a distant midfield presser.
+        bool coverDirectlyAttacked =
+            situation.IsCover &&
+            carrierDistance <= 7.0f &&
+            Vector2.Dot(selfXZ - situation.CarrierXZ, goalSide) > 0f &&
+            carrierDistance < Vector2.Distance(situation.PresserXZ, situation.CarrierXZ) - 1.5f;
+        if (coverDirectlyAttacked)
+        {
+            Vector2 target;
+            if (ShouldContainCarrier(obs, situation, selfXZ, pitch))
+            {
+                ComputeContainment(obs, situation, selfXZ, pitch, out target, out _, out _);
+            }
+            else
+            {
+                target = PressTarget(
+                    obs, situation, pitch, SupportDelayStandoffMeters, support: true);
+            }
+
+            buffer[0] = new PressCandidate(
+                PressAction.Delay, target, situation.CarrierId, 1.01f, 0f, IsPrimary: true);
+            return 1;
+        }
+
         // A6.1: the allocator's cover holds the lane behind the press, scored by what it shadows.
         if (situation.IsCover)
         {
@@ -1030,6 +1055,83 @@ public static class PressPolicy
             new Vector2(-obs.AttackingDirectionX * pitch.HalfLength, 0f) - fromXZ,
             new Vector2(-obs.AttackingDirectionX, 0f));
 
+    /// <summary>
+    /// H1.1: true when a goal-side defender should jockey/contain a fast-advancing carrier with matched
+    /// speed and cushion instead of sprinting head-on past him into a 0.85 m tackle point.
+    /// </summary>
+    public static bool ShouldContainCarrier(
+        in FootballerObservation obs,
+        in PressSituation situation,
+        Vector2 selfXZ,
+        PitchDimensions pitch)
+    {
+        if (!situation.HasCarrier || situation.Turnover == TurnoverResponse.CounterPress)
+            return false;
+
+        Vector2 ownGoalXZ = new(-obs.AttackingDirectionX * pitch.HalfLength, 0f);
+        Vector2 goalSide = GoalSideXZ(situation.CarrierXZ, obs, pitch);
+        if (Vector2.Dot(selfXZ - situation.CarrierXZ, goalSide) <= 0.25f)
+            return false;
+
+        float carrierSpeed = situation.CarrierVelocityXZ.Length();
+        float advancingSpeed = Vector2.Dot(situation.CarrierVelocityXZ, goalSide);
+        bool flankSprint = MathF.Abs(situation.CarrierXZ.Y) >= 12.0f &&
+                           carrierSpeed >= 5.2f &&
+                           advancingSpeed >= 2.8f;
+        bool isolatedPace = !situation.HasCoverBehind &&
+                            carrierSpeed >= 4.6f &&
+                            advancingSpeed >= 2.6f;
+        if (!flankSprint && !isolatedPace)
+            return false;
+
+        if (Vector2.Distance(situation.CarrierXZ, ownGoalXZ) <= 22.0f)
+            return false;
+
+        if (situation.Evidence.Touchline01 >= 0.70f && situation.HasCoverBehind)
+            return false;
+
+        Vector2 ballXZ = new(obs.PerceivedBallPosition.X, obs.PerceivedBallPosition.Z);
+        if (Vector2.Distance(selfXZ, ballXZ) <= obs.SelfAttributes.ReachRadius * 1.65f)
+            return false;
+
+        return Vector2.Distance(selfXZ, situation.CarrierXZ) <= 8.5f;
+    }
+
+    /// <summary>
+    /// H1.1: computes the inside-shaded containment point and PD velocity-matched steering vector so a
+    /// defending player keeps cushion in front of a sprinting carrier without overshooting past him.
+    /// </summary>
+    public static void ComputeContainment(
+        in FootballerObservation obs,
+        in PressSituation situation,
+        Vector2 selfXZ,
+        PitchDimensions pitch,
+        out Vector2 containPointXZ,
+        out Vector2 moveDirXZ,
+        out bool sprint)
+    {
+        float containStandoff = situation.HasCoverBehind ? 1.95f : 2.55f;
+        Vector2 goalSide = GoalSideXZ(situation.CarrierXZ, obs, pitch);
+        Vector2 lead = situation.CarrierVelocityXZ * 0.35f;
+        Vector2 insideBias = MathF.Abs(situation.CarrierXZ.Y) >= 10.0f
+            ? new Vector2(0f, -MathF.Sign(situation.CarrierXZ.Y) * 0.55f)
+            : Vector2.Zero;
+        containPointXZ = ClampToPitch(
+            situation.CarrierXZ + lead + goalSide * containStandoff + insideBias, pitch);
+
+        Vector2 positionError = containPointXZ - selfXZ;
+        Vector2 desiredVel = situation.CarrierVelocityXZ + positionError * 2.4f;
+        float desiredSpeed = desiredVel.Length();
+        ReachKinematics kinematics = ReachKinematics.FromObservation(obs);
+        float jogCap = TimeToReachModel.SpeedCap(kinematics, sprint: false);
+        float sprintCap = TimeToReachModel.SpeedCap(kinematics, sprint: true);
+        sprint = desiredSpeed > jogCap * 1.05f;
+        float speedCap = sprint ? sprintCap : jogCap;
+        moveDirXZ = desiredSpeed > 0.25f
+            ? (desiredVel / desiredSpeed) * Math.Clamp(desiredSpeed / MathF.Max(0.5f, speedCap), 0.25f, 1.0f)
+            : Vector2.Zero;
+    }
+
     /// <summary>The human-readable label of an act, as the trace and the inspector show it.</summary>
     public static string ActionNameOf(PressAction action, bool tackle) => action switch
     {
@@ -1064,9 +1166,12 @@ public static class PressPolicy
         if (!SimMath.IsFinite(ballVelXZ) || ballSpeed < 1.5f) return false;
 
         Vector2 ballDir = ballVelXZ / ballSpeed;
-        float rayLen = MathF.Min(45f, ballSpeed * 3.5f);
-        float selfProj = Math.Clamp(Vector2.Dot(selfXZ - ballXZ, ballDir), 0f, rayLen);
-        float selfRayDist = Vector2.Distance(selfXZ, ballXZ + ballDir * selfProj);
+        float stopDist = MathF.Min(
+            ballSpeed * ballSpeed / (2f * 4.6f),
+            TimeToReachModel.TruncateStopDistToPitch(ballXZ, ballDir, ballSpeed * 3.5f, pitch));
+        float selfProj = Vector2.Dot(selfXZ - ballXZ, ballDir);
+        float clampedProj = Math.Clamp(selfProj, 0f, MathF.Max(0f, stopDist));
+        float selfRayDist = Vector2.Distance(selfXZ, ballXZ + ballDir * clampedProj);
         if (selfRayDist > InterceptRayMaxDistanceMeters) return false;
 
         if (!TimeToReachModel.TrySolveDeceleratingIntercept(
@@ -1082,6 +1187,16 @@ public static class PressPolicy
         {
             return false;
         }
+
+        if (MathF.Abs(meetingXZ.X) > pitch.HalfLength + 0.5f ||
+            MathF.Abs(meetingXZ.Y) > pitch.HalfWidth + 0.5f)
+        {
+            return false;
+        }
+
+        float distAlong = Vector2.Dot(meetingXZ - ballXZ, ballDir);
+        if (distAlong > stopDist + 1.0f) return false;
+        if (selfProj > 0f && selfRayDist <= 2.5f && distAlong > selfProj + 2.5f) return false;
 
         interceptXZ = ClampToPitch(meetingXZ, pitch);
 
@@ -1105,7 +1220,7 @@ public static class PressPolicy
             if (mate.PlayerId == obs.SelfId || mate.PlayerId == situation.PresserId) continue;
 
             Vector2 mateXZ = new(mate.EstimatedPosition.X, mate.EstimatedPosition.Z);
-            float mateProj = Math.Clamp(Vector2.Dot(mateXZ - ballXZ, ballDir), 0f, rayLen);
+            float mateProj = Math.Clamp(Vector2.Dot(mateXZ - ballXZ, ballDir), 0f, MathF.Max(0f, stopDist));
             if (Vector2.Distance(mateXZ, ballXZ + ballDir * mateProj) > InterceptRayMaxDistanceMeters) continue;
 
             float mateDist = Vector2.Distance(mateXZ, interceptXZ);

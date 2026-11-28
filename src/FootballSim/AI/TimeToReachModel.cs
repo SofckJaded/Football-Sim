@@ -267,11 +267,17 @@ public static class TimeToReachModel
         return estimate.Reachable;
     }
 
+    private static readonly float[] DecelSampleTimes =
+    {
+        0.08f, 0.16f, 0.24f, 0.32f, 0.40f, 0.50f, 0.65f, 0.80f,
+        1.00f, 1.25f, 1.50f, 1.80f, 2.15f, 2.50f, 2.90f, 3.30f
+    };
+
+    private const float ApproxGroundBallDecel = 4.6f;
+
     /// <summary>
-    /// Phase 3 (D6): solves where a player meets a rolling/decelerating ground ball when constant-velocity
-    /// <see cref="TrySolveInterception"/> cannot find an interception. Scans forward along the decelerating
-    /// ground-ball ray and reports whether the player reaches a sample point with at least
-    /// <paramref name="minArrivalLeadSeconds"/> to spare.
+    /// Phase 3 (D6) &amp; H2: solves where a player meets a rolling/decelerating ground ball using fine early
+    /// sampling up to the physical grass stopping point (never extrapolating beyond roll-out).
     /// </summary>
     public static bool TrySolveDeceleratingIntercept(
         in ReachKinematics kinematics,
@@ -302,21 +308,25 @@ public static class TimeToReachModel
         Vector2 ballDir = ballVelocityXZ / ballSpeed;
         float sprintCap = MathF.Max(0.5f, SpeedCap(kinematics, sprint: true));
         float reach = MathF.Max(0.05f, kinematics.ReachRadius);
-        const float approxGroundDecel = 4.6f;
-        float stopTime = ballSpeed / approxGroundDecel;
+        float stopTime = ballSpeed / ApproxGroundBallDecel;
         float lead = MathF.Max(0f, minArrivalLeadSeconds);
 
-        Vector2 bestPoint = ballXZ + ballDir * MathF.Min(ballSpeed * 0.5f, 18.0f);
+        Vector2 bestPoint = ballXZ + ballDir * MathF.Min(0.5f * ballSpeed * stopTime, 18.0f);
         float bestTime = MathF.Min(0.5f, stopTime);
         float bestDeficit = float.PositiveInfinity;
 
-        for (int step = 1; step <= steps; step++)
+        bool useFineSchedule = stepSeconds <= 0.25f && steps >= 16;
+        int count = useFineSchedule ? DecelSampleTimes.Length : steps;
+        float maxHorizon = useFineSchedule ? MathF.Min(stopTime + 0.15f, 3.5f) : stopTime + 0.10f;
+
+        for (int step = 1; step <= count; step++)
         {
-            float t = step * stepSeconds;
-            if (useFullReachModel && t > stopTime + 0.10f) break;
+            float t = useFineSchedule ? DecelSampleTimes[step - 1] : step * stepSeconds;
+            if (useFineSchedule && t > maxHorizon) break;
+            if (useFullReachModel && !useFineSchedule && t > stopTime + 0.10f) break;
 
             float tClamped = MathF.Min(t, stopTime);
-            float distAlong = ballSpeed * tClamped - 0.5f * approxGroundDecel * tClamped * tClamped;
+            float distAlong = ballSpeed * tClamped - 0.5f * ApproxGroundBallDecel * tClamped * tClamped;
             Vector2 sampleXZ = ballXZ + ballDir * distAlong;
 
             if (useFullReachModel)
@@ -358,9 +368,9 @@ public static class TimeToReachModel
     }
 
     /// <summary>
-    /// Shared ball-intercept point used by both attacking receivers and defending ball responders:
-    /// uses constant-velocity interception when reachable, otherwise falls back to the 16-step
-    /// decelerating-ray scan (never static <paramref name="ballXZ"/> on a fast rolling pass).
+    /// Shared ball-intercept point used by attacking receivers: uses constant-velocity interception when
+    /// reachable inside the ball's physical grass roll-out distance, otherwise falls back to the
+    /// decelerating-ray scan.
     /// </summary>
     public static Vector2 ComputeBallInterceptTarget(
         in ReachKinematics kinematics,
@@ -375,7 +385,11 @@ public static class TimeToReachModel
             return ClampToPitch(ballXZ, pitch);
         }
 
-        if (TrySolveInterception(kinematics, ballXZ, ballVelXZ, out Vector2 meeting, out _, DefaultHorizonSeconds))
+        float ballSpeed = ballVelXZ.Length();
+        float stopDist = ballSpeed * ballSpeed / (2f * ApproxGroundBallDecel);
+
+        if (TrySolveInterception(kinematics, ballXZ, ballVelXZ, out Vector2 meeting, out _, DefaultHorizonSeconds) &&
+            Vector2.Distance(ballXZ, meeting) <= stopDist * 1.05f)
         {
             reachable = true;
             return ClampToPitch(meeting, pitch);
@@ -383,6 +397,109 @@ public static class TimeToReachModel
 
         reachable = TrySolveDeceleratingIntercept(kinematics, ballXZ, ballVelXZ, out Vector2 decelPoint, out _);
         return ClampToPitch(decelPoint, pitch);
+    }
+
+    /// <summary>
+    /// H2: defensive ball-interception target against an approaching, decelerating loose or passed ball.
+    /// Prevents a defender standing ahead along the pass line from turning 180 deg to chase behind himself
+    /// when a coarse intercept solver places a meeting point downrange.
+    /// </summary>
+    public static Vector2 ComputeDefensiveBallInterceptTarget(
+        in ReachKinematics kinematics,
+        Vector2 ballXZ,
+        Vector2 ballVelXZ,
+        PitchDimensions pitch,
+        out bool reachable)
+    {
+        if (!SimMath.IsFinite(ballVelXZ) || ballVelXZ.Length() < 0.75f)
+        {
+            reachable = true;
+            return ClampToPitch(ballXZ, pitch);
+        }
+
+        float ballSpeed = ballVelXZ.Length();
+        Vector2 ballDir = ballVelXZ / ballSpeed;
+        float stopTime = ballSpeed / ApproxGroundBallDecel;
+        float rawStopDist = 0.5f * ballSpeed * stopTime;
+        float stopDist = TruncateStopDistToPitch(ballXZ, ballDir, rawStopDist, pitch);
+        Vector2 stopPointXZ = ballXZ + ballDir * stopDist;
+
+        Vector2 selfXZ = kinematics.PositionXZ;
+        float along = Vector2.Dot(selfXZ - ballXZ, ballDir);
+        float clampedAlong = Math.Clamp(along, 0f, stopDist);
+        Vector2 projOnRay = ballXZ + ballDir * clampedAlong;
+        float perp = Vector2.Distance(selfXZ, projOnRay);
+
+        if (along > 0f && along <= stopDist + 2.0f)
+        {
+            for (int i = 0; i < DecelSampleTimes.Length; i++)
+            {
+                float t = DecelSampleTimes[i];
+                if (t > stopTime + 0.15f) break;
+
+                float tClamped = MathF.Min(t, stopTime);
+                float distAlong = MathF.Min(
+                    stopDist,
+                    ballSpeed * tClamped - 0.5f * ApproxGroundBallDecel * tClamped * tClamped);
+                if (distAlong > along + 1.5f) break;
+
+                Vector2 sampleXZ = ballXZ + ballDir * distAlong;
+                if (ToPoint(kinematics, sampleXZ, horizonSeconds: t, sprint: true).Reachable)
+                {
+                    reachable = true;
+                    return ClampToPitch(sampleXZ, pitch);
+                }
+            }
+
+            if (perp <= 3.0f)
+            {
+                reachable = true;
+                return perp <= 1.0f ? ClampToPitch(ballXZ, pitch) : ClampToPitch(projOnRay, pitch);
+            }
+        }
+
+        if (TrySolveInterception(kinematics, ballXZ, ballVelXZ, out Vector2 meeting, out _, DefaultHorizonSeconds))
+        {
+            float meetDist = Vector2.Distance(ballXZ, meeting);
+            if (meetDist <= stopDist * 1.05f &&
+                Vector2.Dot(meeting - ballXZ, ballDir) <= stopDist + 0.5f)
+            {
+                reachable = true;
+                return ClampToPitch(meeting, pitch);
+            }
+        }
+
+        reachable = TrySolveDeceleratingIntercept(kinematics, ballXZ, ballVelXZ, out Vector2 decelPoint, out _);
+        float decelAlong = Vector2.Dot(decelPoint - ballXZ, ballDir);
+        if (decelAlong > stopDist)
+            decelPoint = stopPointXZ;
+
+        return ClampToPitch(decelPoint, pitch);
+    }
+
+    /// <summary>Truncates a ray distance along <paramref name="rayDir"/> so it stops at the pitch touchline/byline.</summary>
+    public static float TruncateStopDistToPitch(
+        Vector2 originXZ,
+        Vector2 rayDir,
+        float maxDist,
+        PitchDimensions pitch)
+    {
+        float limit = MathF.Max(0f, maxDist);
+        if (MathF.Abs(rayDir.X) > 1e-4f)
+        {
+            float boundX = rayDir.X > 0f ? pitch.HalfLength : -pitch.HalfLength;
+            float tX = (boundX - originXZ.X) / rayDir.X;
+            if (tX >= 0f && tX < limit) limit = tX;
+        }
+
+        if (MathF.Abs(rayDir.Y) > 1e-4f)
+        {
+            float boundZ = rayDir.Y > 0f ? pitch.HalfWidth : -pitch.HalfWidth;
+            float tZ = (boundZ - originXZ.Y) / rayDir.Y;
+            if (tZ >= 0f && tZ < limit) limit = tZ;
+        }
+
+        return limit;
     }
 
     private static Vector2 ClampToPitch(Vector2 point, PitchDimensions pitch) => new(

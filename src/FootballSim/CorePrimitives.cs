@@ -840,12 +840,16 @@ public enum TeamId
 /// centerline catch limit (19.5 m/s within 0.85 m) and faster <c>GK:ReflexParry</c> recovery (0.35 s)
 /// in <c>BallContactRules</c>, extended shot horizon (1.15 s) / claim height (0.65 m) / build range (36 m),
 /// and security-scaled support / 1v1 closing depth in <c>GoalkeeperSupportModel</c>.</item>
+/// <item><b>75</b> (2026-11-28): Defense Hotfix (H1–H3) — velocity-matched 1v1 containment/jockeying and
+/// flank <c>CoverDefender</c> engagement override in <c>PressPolicy</c>/<c>CandidateGenerator</c>, finer
+/// decelerating ball-intercept sampling with defensive anti-run-away guard in <c>TimeToReachModel</c>, and
+/// back-line centre-back/full-back positional leash in <c>BallResponderElection</c>.</item>
 /// </list>
 /// </summary>
 public static class SimulationVersion
 {
     /// <summary>Incremented when an AI/physics change makes trajectories differ from the previous version.</summary>
-    public const int AiBehaviour = 74;
+    public const int AiBehaviour = 75;
 
     /// <summary>Version of the <see cref="RandomStreams"/> derivation.</summary>
     public const int RandomStreamsDerivation = 1;
