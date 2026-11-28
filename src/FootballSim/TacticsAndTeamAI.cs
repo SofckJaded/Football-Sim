@@ -551,29 +551,38 @@ public sealed class TeamTacticalCoordinator
         // is precisely the runner a cross needs arriving late. The term is zero outside that band, so
         // build-up and defensive anchors are the pre-fix formula exactly.
         float finalThirdProgress01 = 0f;
+        float defensiveDepthProgress01 = 0f;
         if (attacking)
         {
             finalThirdProgress01 = Math.Clamp(
                 (ballNormX - FinalThirdNormX) / (1f - FinalThirdNormX), 0f, 1f);
         }
+        else
+        {
+            defensiveDepthProgress01 = Math.Clamp((-ballNormX - 0.15f) / 0.85f, 0f, 1f);
+        }
 
         float finalThirdPush = finalThirdProgress01 * FinalThirdProgressionFor(slot.Role);
+        float ownThirdCollapse = defensiveDepthProgress01 *
+                                 OwnThirdCollapseFor(slot.Role) *
+                                 (0.75f + 0.25f * profile.Compactness01);
 
         float worldX = attackDirX * (
             baseNormX * (_pitch.HalfLength * TeamFormation.NormXToWorldScale) * longitudinalCompression +
             ballNormX * 11.5f +
             lineShift +
             (attacking ? roleAttackPush * 0.65f : -4.0f) +
-            finalThirdPush);
+            finalThirdPush +
+            ownThirdCollapse);
 
         float widthScale = attacking
             ? (0.72f + 0.25f * profile.AttackingWidth01)
-            : (0.70f - 0.15f * profile.Compactness01);
+            : (0.62f - 0.18f * profile.Compactness01 - (defensiveDepthProgress01 > 0.5f ? 0.08f : 0f));
 
         // Keep players in their horizontal lanes instead of collapsing onto the ball's Z coordinate
         float ballLateralShift = attacking
             ? ball.Position.Z * 0.08f
-            : ball.Position.Z * 0.12f;
+            : ball.Position.Z * (0.28f + 0.14f * profile.Compactness01);
 
         float worldZ = baseNormZ * _pitch.HalfWidth * widthScale + ballLateralShift;
 
@@ -599,6 +608,21 @@ public sealed class TeamTacticalCoordinator
         TacticalRole.DefensiveMidfielder => 7.0f,
         TacticalRole.CenterBack => 2.0f,
         _ => 3.0f
+    };
+
+    /// <summary>
+    /// Phase 2 (D1): symmetric own-third collapse when defending, pulling midfielders and wingers
+    /// back around Zone 14 / the penalty box edge instead of leaving them stranded near halfway.
+    /// </summary>
+    private static float OwnThirdCollapseFor(TacticalRole role) => role switch
+    {
+        TacticalRole.Winger => -14.0f,
+        TacticalRole.CentralMidfielder => -12.0f,
+        TacticalRole.DefensiveMidfielder => -9.0f,
+        TacticalRole.FullBack => -7.0f,
+        TacticalRole.CenterBack => -5.0f,
+        TacticalRole.Striker => -8.0f,
+        _ => -6.0f
     };
 
     /// <summary>

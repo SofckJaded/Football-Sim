@@ -606,8 +606,9 @@ public sealed class TeamJobCoordinator : IAiStateResettable
                 if (existing.Job == TacticalJob.DefensiveLine && band.IsValid)
                 {
                     float lineProj = DefensiveLineModel.ProjForPlayer(band, player, ballXZ);
+                    float lineZ = DefensiveLineZ(player, AnchorOf(player).Z, ballXZ, attackDirX);
                     Assign(player, existing.Job,
-                        new Vector3(attackDirX * lineProj, 0f, existing.Anchor.Z),
+                        new Vector3(attackDirX * lineProj, 0f, lineZ),
                         existing.TargetPlayerId, existing.Reason, tick);
                     continue;
                 }
@@ -827,7 +828,8 @@ public sealed class TeamJobCoordinator : IAiStateResettable
                 if (band.IsValid)
                 {
                     float lineProj = DefensiveLineModel.ProjForPlayer(band, player, ballXZ);
-                    anchor = new Vector3(attackDirX * lineProj, 0f, anchor.Z);
+                    float lineZ = DefensiveLineZ(player, anchor.Z, ballXZ, attackDirX);
+                    anchor = new Vector3(attackDirX * lineProj, 0f, lineZ);
                 }
 
                 Assign(player, TacticalJob.DefensiveLine, anchor, null, "Hold the defensive line", tick);
@@ -1846,6 +1848,24 @@ public sealed class TeamJobCoordinator : IAiStateResettable
     private Vector2 ClampToPitch(Vector2 point) => new(
         Math.Clamp(point.X, -_pitch.HalfLength + 3f, _pitch.HalfLength - 3f),
         Math.Clamp(point.Y, -_pitch.HalfWidth + 3f, _pitch.HalfWidth - 3f));
+
+    /// <summary>
+    /// Phase 2 (D2): keeps line defenders aligned with the live shifted lateral lane and tucks the
+    /// weak-side full-back inside the far post (|Z| <= 12 m) when defending in the own third.
+    /// </summary>
+    private float DefensiveLineZ(FootballerState player, float anchorZ, Vector2 ballXZ, float attackDirX)
+    {
+        bool inOwnThird = ballXZ.X * attackDirX <= -(_pitch.HalfLength / 3f);
+        if (inOwnThird &&
+            player.Role == TacticalRole.FullBack &&
+            MathF.Abs(ballXZ.Y) >= 8f &&
+            anchorZ * ballXZ.Y < 0f)
+        {
+            return Math.Clamp(anchorZ, -12f, 12f);
+        }
+
+        return anchorZ;
+    }
 
     private static FootballerState? Find(IReadOnlyList<FootballerState> players, int playerId)
     {

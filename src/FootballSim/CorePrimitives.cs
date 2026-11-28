@@ -817,12 +817,16 @@ public enum TeamId
 /// <c>SupportStandoffMeters</c> (1.05 m) inside tackle reach, lateral-corridor <c>HasTeammateBehind</c>
 /// (11 m), goal-side-aware <c>BallResponderElection</c> handoff, defensive sprint thresholds &amp; full-speed
 /// press/track closure, and open/pressed ball-carry speed factors (0.96 / 0.91).</item>
+/// <item><b>70</b> (2026-11-28): Defense Overhaul Phase 2 — symmetric defending <c>ownThirdCollapse</c>,
+/// ball-side horizontal shift and tighter defending <c>widthScale</c> in <c>ComputePlayerAnchor</c>, live
+/// <c>Anchor.Z</c> refresh with weak-side full-back far-post tuck in <c>TeamJobCoordinator</c>, and scoping
+/// 8.5 m spacing repulsion to in-possession only (2.2 m personal separation when defending).</item>
 /// </list>
 /// </summary>
 public static class SimulationVersion
 {
     /// <summary>Incremented when an AI/physics change makes trajectories differ from the previous version.</summary>
-    public const int AiBehaviour = 69;
+    public const int AiBehaviour = 70;
 
     /// <summary>Version of the <see cref="RandomStreams"/> derivation.</summary>
     public const int RandomStreamsDerivation = 1;

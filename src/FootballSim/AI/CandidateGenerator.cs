@@ -5044,7 +5044,11 @@ public sealed class CandidateGenerator : IAiStateResettable
                 }
             }
 
-            // Anti-crowding repulsion so teammates keep clean passing spacing
+            // Anti-crowding repulsion: wide passing spacing (8.5 m) only applies in team possession.
+            // Out of possession only minimal personal-space separation applies so a compact box shell holds.
+            bool inTeamPossession = obs.PossessingTeam == obs.SelfTeam;
+            float repulsionRadius = inTeamPossession ? 8.5f : 2.2f;
+            float repulsionScale = inTeamPossession ? 1.25f : 0.6f;
             Vector2 repulsion = Vector2.Zero;
             foreach (var mate in obs.VisiblePlayers)
             {
@@ -5052,9 +5056,9 @@ public sealed class CandidateGenerator : IAiStateResettable
                 Vector2 mateXZ = new(mate.EstimatedPosition.X, mate.EstimatedPosition.Z);
                 Vector2 awayFromMate = selfXZ - mateXZ;
                 float d = awayFromMate.Length();
-                if (d < 8.5f && d > 1e-3f)
+                if (d < repulsionRadius && d > 1e-3f)
                 {
-                    repulsion += (awayFromMate / d) * ((8.5f - d) * 1.25f);
+                    repulsion += (awayFromMate / d) * ((repulsionRadius - d) * repulsionScale);
                 }
             }
 
