@@ -203,10 +203,13 @@ public static class TurnoverResponseModel
     public const int MinBehindBallForCounterPress = 2;
 
     /// <summary>Composite score at which the counter-press answer is chosen.</summary>
-    public const float CounterPressThreshold = 0.55f;
+    public const float CounterPressThreshold = 0.50f;
 
-    /// <summary>Composite score at which the retreat answer is chosen.</summary>
-    public const float RetreatThreshold = 0.55f;
+    /// <summary>
+    /// Composite score at which the retreat answer is chosen (0.58 compensates for fixing the A3.6
+    /// OutletExposure01 sign inside Security01, which adds up to ~0.048 when an outlet is open).
+    /// </summary>
+    public const float RetreatThreshold = 0.58f;
 
     /// <summary>Weight of the local numbers in the counter-press score.</summary>
     private const float CounterLocalWeight = 0.34f;
@@ -309,12 +312,8 @@ public static class TurnoverResponseModel
             ? CarrierConstraint01(players, team, carrierXZ, carrierVelocityXZ, attackDirX, pitch)
             : NeutralConstraint01;
 
-        // `OutletExposure01` is implemented as *coverage* of the lane from the ball to the opponents'
-        // deepest body: it reads 1 when one of ours stands in that lane and 0 when the pass out is clear
-        // (the sign is documented in docs/KNOWN_ISSUES.md as an A3.6 wording defect; the aggregate it feeds
-        // is unaffected here because A6.4 reads the lane, not the aggregate). The escape route is therefore
-        // its complement: a clear pass out is what makes pressing a gamble.
-        float escape01 = 1f - Clamp01(security.OutletExposure01);
+        // Phase 5: OutletExposure01 directly reports lane openness (1 when open/exposed, 0 when blocked).
+        float escape01 = Clamp01(security.OutletExposure01);
 
         float counterScore = Clamp01(
             CounterLocalWeight * local01 +
@@ -328,9 +327,11 @@ public static class TurnoverResponseModel
             RetreatEscapeWeight * escape01 +
             RetreatFreeCarrierWeight * (1f - constraint01));
 
+        bool inOpponentHalf = contestXZ.X * attackDirX > 0f;
+        int minBehindBall = inOpponentHalf ? 1 : MinBehindBallForCounterPress;
         TurnoverResponse response;
         if (counterPressWindowOpen && counterScore >= CounterPressThreshold &&
-            security.BehindBall >= MinBehindBallForCounterPress)
+            security.BehindBall >= minBehindBall)
         {
             response = TurnoverResponse.CounterPress;
         }

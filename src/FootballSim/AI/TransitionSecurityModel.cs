@@ -22,7 +22,7 @@ public readonly record struct RestDefence(
     float WorstRecoverySeconds,
     /// <summary>How cheaply a believed opponent can reach the central corridor unmarked (0 safe, 1 open).</summary>
     float CentralAccess01,
-    /// <summary>How open the opponent's first outlet — from the ball to their most advanced teammate — is.</summary>
+    /// <summary>How open the opponent's first outlet — from the ball to their outfielder furthest toward our goal — is (0 blocked, 1 open).</summary>
     float OutletExposure01,
     /// <summary>
     /// How many believed opponents are goal-side of the ball and near our goal, saturating at three such
@@ -221,9 +221,9 @@ public static class TransitionSecurityModel
     }
 
     /// <summary>
-    /// If the ball is lost here, is the opponent's first pass out of the area open? The outlet is the
-    /// lane from the ball to their most advanced teammate (furthest from their own goal), judged against
-    /// where our own players actually are.
+    /// If the ball is lost here, is the opponent's first outlet pass toward our goal open? Measures the
+    /// believed outfielder furthest toward our own goal (excluding keeper, players within 2 m of the ball,
+    /// and opponents more than 3 m upfield of it), returning 1 when open/exposed and 0 when blocked.
     /// </summary>
     private static float OutletExposure(
         IReadOnlyList<FootballerState> players,
@@ -236,19 +236,22 @@ public static class TransitionSecurityModel
         if (believed.Count == 0) return 0f;
 
         Vector2? outlet = null;
-        float bestProgress = float.MinValue;
+        float bestProgress = float.MaxValue;
+        float maxOutletProgress = ballXZ.X * attackDirX + 3f;
         for (int i = 0; i < believed.Count; i++)
         {
+            if (believed[i].Role == TacticalRole.Goalkeeper) continue;
+            if (Vector2.DistanceSquared(believed[i].PositionXZ, ballXZ) < 4f) continue;
             float progress = believed[i].PositionXZ.X * attackDirX;
-            if (progress <= bestProgress) continue;
+            if (progress > maxOutletProgress) continue;
+            if (progress >= bestProgress) continue;
             bestProgress = progress;
             outlet = believed[i].PositionXZ;
         }
 
         if (outlet is not Vector2 target) return 0f;
-        if (Vector2.Distance(target, ballXZ) < 1e-3f) return 0f;
 
-        return 1f - LaneOpennessAgainstOurPlayers(players, team, ballXZ, target);
+        return LaneOpennessAgainstOurPlayers(players, team, ballXZ, target);
     }
 
     /// <summary>Share of the believed opponents that are goal-side of the ball and near our goal.</summary>
@@ -300,6 +303,8 @@ public static class TransitionSecurityModel
     {
         Vector2 segment = toXZ - fromXZ;
         float lengthSquared = segment.LengthSquared();
+        float length = MathF.Sqrt(lengthSquared);
+        Vector2 segDir = length > 1e-3f ? segment / length : Vector2.UnitX;
         float openness = 1f;
 
         foreach (FootballerState player in players)
@@ -307,8 +312,13 @@ public static class TransitionSecurityModel
             if (player.Team != team || !player.IsActiveOnPitch) continue;
 
             Vector2 point = new(player.Position.X, player.Position.Z);
+            // Ignore our carrier / players right at or behind the ball origin (< 1.0 m along the lane):
+            // "if we lost the ball here", our own dispossessed player at fromXZ does not screen the forward exit.
+            float along = Vector2.Dot(point - fromXZ, segDir);
+            if (along < 1.0f) continue;
+
             float t = lengthSquared > 1e-6f
-                ? Math.Clamp(Vector2.Dot(point - fromXZ, segment) / lengthSquared, 0f, 1f)
+                ? Math.Clamp(along / length, 0f, 1f)
                 : 0f;
             float distance = Vector2.Distance(point, fromXZ + segment * t);
             float clearance = Math.Clamp(distance / OutletCorridorHalfWidth, 0f, 1f);

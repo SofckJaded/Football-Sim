@@ -417,14 +417,23 @@ public sealed class AudFixCallOrderTests
     /// controlled ticks, 8/5 attempted, 6/3 completed passes, 0/0 shots/goals, 7/0 published/continued
     /// combinations), so the constant is re-captured at <c>ai72-rs1</c>. The AUD-13c property is still pinned
     /// by the zero-delay tests above.</para>
+    /// <para><b>2026-11-28 Defense Overhaul Phase 5 re-capture (<c>ai73-rs1</c>):</b>
+    /// fixing <c>OutletExposure</c> target/sign (furthest outfielder toward own goal within +3 m of ball,
+    /// excluding keeper and &lt; 2 m from ball; 1 = open, 0 = blocked), lowering <c>CounterPressThreshold</c>
+    /// to 0.50 with opponent-half <c>BehindBall</c> floor 1, calibrating <c>RetreatThreshold</c> to 0.58,
+    /// forced ball-side midfield/defender sprint on <c>Retreat</c>, <c>TryFindScreener</c> fallback to ball-side
+    /// FB / non-box Marker, and presser transfer/grace in <c>TrapCoordinator</c> move this match (727/773
+    /// possession ticks, 403/238 controlled ticks, 4/2 attempted, 4/2 completed passes, 0/0 shots/goals,
+    /// 0/0 published/continued combinations), so the constant is re-captured at <c>ai73-rs1</c>. The AUD-13c
+    /// property is still pinned by the zero-delay tests above.</para>
     /// </summary>
     private const string ExpectedDefaultScenarioFingerprint =
-        "tick=1500|ball=15.340729,19.35209|players=1:-39.318768,2.5829592;2:17.429695,27.78775;" +
-        "3:-6.4721065,-18.653164;4:-1.0582312,23.749784;5:-10.777138,-4.122352;6:-0.06125071,5.689462;" +
-        "7:23.37282,24.940027;8:5.882592,14.842447;9:22.072002,6.8262787;10:11.753517,13.187437;" +
-        "11:26.555357,-26.971262;12:47.325314,2.9266999;13:16.988386,29.85669;14:31.758026,-2.0248048;" +
-        "15:24.88444,17.379541;16:29.725607,5.0422697;17:23.801214,4.7633877;18:5.141667,21.631252;" +
-        "19:14.475512,17.272635;20:-1.2531343,10.480797;21:13.349714,14.462715;22:3.868732,-2.1476822;|" +
-        "analytics=982,518,460,239,8,5,6,3,0,0,0,0|calls=237,6018,225,0|" +
-        "combinations=7,0,0,0,2,0,2";
+        "tick=1500|ball=-25.594454,33.68621|players=1:-49.717445,2.852597;2:-22.250244,27.182554;" +
+        "3:-26.653576,0.3242468;4:-21.263977,20.109085;5:-11.3471,5.5743556;6:-13.425731,8.305123;" +
+        "7:2.2467294,24.251322;8:-1.5047086,16.51763;9:6.4483657,12.2776375;10:-4.5255814,10.171719;" +
+        "11:6.31273,1.5518006;12:37.742203,2.8548002;13:12.816395,21.53301;14:12.563636,-18.355164;" +
+        "15:15.428249,10.1860075;16:19.27073,2.4211366;17:19.835632,2.9624555;18:-14.03017,30.286394;" +
+        "19:-0.27560982,20.762426;20:-6.4167867,9.585484;21:2.74839,-0.81314164;22:-13.581792,-24.37097;|" +
+        "analytics=727,773,403,238,4,2,4,2,0,0,0,0|calls=138,4246,138,0|" +
+        "combinations=0,0,0,0,0,0,0";
 }

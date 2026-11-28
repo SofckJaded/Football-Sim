@@ -208,25 +208,26 @@ public sealed class TurnoverResponseModelTests
     {
         BallState ball = BallAt(0f, 0f);
 
-        // The away keeper is the outlet the A3.6 model measures: the believed opponent furthest along home's
-        // attacking direction, i.e. the safest pass out of the pressure.
+        // Phase 5: the outlet A3.6 measures is the away outfielder furthest toward our goal (excluding keeper).
         var blocked = new List<FootballerState>
         {
             Player(101, TeamId.Home, TacticalRole.Goalkeeper, -48f, 0f),
-            Player(102, TeamId.Home, TacticalRole.CenterBack, -6f, 0f),
-            Player(103, TeamId.Home, TacticalRole.CenterBack, 20f, 0f),      // standing on the outlet lane
+            Player(102, TeamId.Home, TacticalRole.CenterBack, -6f, 4f),
+            Player(103, TeamId.Home, TacticalRole.DefensiveMidfielder, -12f, 0f), // standing on the outlet lane
             Player(104, TeamId.Home, TacticalRole.DefensiveMidfielder, -4f, 6f),
             Player(AwayCarrier, TeamId.Away, TacticalRole.CentralMidfielder, 0f, 0f),
+            Player(202, TeamId.Away, TacticalRole.Striker, -24f, 0f),
             Player(209, TeamId.Away, TacticalRole.Goalkeeper, 40f, 0f)
         };
 
         var open = new List<FootballerState>
         {
             Player(101, TeamId.Home, TacticalRole.Goalkeeper, -48f, 0f),
-            Player(102, TeamId.Home, TacticalRole.CenterBack, -6f, 0f),
-            Player(103, TeamId.Home, TacticalRole.CenterBack, -20f, 25f),    // off the lane
+            Player(102, TeamId.Home, TacticalRole.CenterBack, -6f, 4f),
+            Player(103, TeamId.Home, TacticalRole.DefensiveMidfielder, -20f, 25f), // off the lane
             Player(104, TeamId.Home, TacticalRole.DefensiveMidfielder, -4f, 6f),
             Player(AwayCarrier, TeamId.Away, TacticalRole.CentralMidfielder, 0f, 0f),
+            Player(202, TeamId.Away, TacticalRole.Striker, -24f, 0f),
             Player(209, TeamId.Away, TacticalRole.Goalkeeper, 40f, 0f)
         };
 

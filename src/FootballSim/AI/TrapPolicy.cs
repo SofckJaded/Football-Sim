@@ -250,7 +250,7 @@ public static class TrapPolicy
         }
 
         if (!TryFindScreener(players, jobs, team, humanPlayerId, presser, supportPresserId ?? 0, coverId,
-                screenXZ, out int screenId))
+                screenXZ, attackDirX, pitch, out int screenId))
         {
             return false;
         }
@@ -399,11 +399,11 @@ public static class TrapPolicy
     /// and the locked human (the AI never re-points him). Nearest-to-the-point rather than nearest-to-the-
     /// carrier: the man who can actually be on the lane in time is the screener.
     ///
-    /// <b>Only a shape-duty player may be named.</b> The screener's ordinary duty has to be one the bounded
-    /// screen preference can legitimately outbid, so the trap may only ask a player whose assignment is the
-    /// formation shape (which is exactly the population A6.1's own screen act serves). A man the allocator has
-    /// committed to a line, a mark, a gap or the cover keeps that duty: the trap does not become a second
-    /// allocator by re-pointing him.
+    /// <b>Shape duty first, fallback second.</b> Prefers a player whose duty is <see cref="TacticalJob.Shape"/>
+    /// whenever one is within <see cref="TrapScreenEngageMeters"/> (and suppresses fallback whenever any shape
+    /// player sits within 10 m). When no shape player is within 10 m, falls back to a ball-side full-back on
+    /// <see cref="TacticalJob.DefensiveLine"/> or a non-box <see cref="TacticalJob.Marker"/> so wide traps
+    /// do not abort purely for want of an unassigned midfielder nearby.
     /// </summary>
     private static bool TryFindScreener(
         IReadOnlyList<FootballerState> players,
@@ -414,10 +414,15 @@ public static class TrapPolicy
         int supportPresserId,
         int coverId,
         Vector2 screenXZ,
+        float attackDirX,
+        PitchDimensions pitch,
         out int screenId)
     {
-        screenId = 0;
-        float bestDistance = TrapScreenEngageMeters;
+        int bestShapeId = 0;
+        float bestShapeDistance = TrapScreenEngageMeters;
+        int bestFallbackId = 0;
+        float bestFallbackDistance = TrapScreenEngageMeters;
+        float nonBoxFloorProj = -pitch.HalfLength + 20f;
 
         for (int i = 0; i < players.Count; i++)
         {
@@ -429,17 +434,43 @@ public static class TrapPolicy
             if (player.Role == TacticalRole.Goalkeeper) continue;
 
             TeamJobAssignment? assignment = jobs.Get(player.Id);
-            if (assignment is not { Job: TacticalJob.Shape }) continue;
+            if (assignment is null) continue;
 
             Vector2 positionXZ = new(player.Position.X, player.Position.Z);
             float distance = Vector2.Distance(positionXZ, screenXZ);
-            if (distance > bestDistance) continue;
-            if (distance >= bestDistance - 1e-4f && screenId != 0 && player.Id >= screenId) continue;
+            if (distance > TrapScreenEngageMeters) continue;
 
-            bestDistance = distance;
-            screenId = player.Id;
+            if (assignment.Value.Job == TacticalJob.Shape)
+            {
+                if (distance > bestShapeDistance) continue;
+                if (distance >= bestShapeDistance - 1e-4f && bestShapeId != 0 && player.Id >= bestShapeId) continue;
+                bestShapeDistance = distance;
+                bestShapeId = player.Id;
+                continue;
+            }
+
+            bool eligibleFallback =
+                (assignment.Value.Job == TacticalJob.DefensiveLine &&
+                 player.Role == TacticalRole.FullBack &&
+                 MathF.Abs(player.Position.Z - screenXZ.Y) <= 16f &&
+                 (MathF.Abs(screenXZ.Y) < 1f || player.Position.Z * screenXZ.Y >= 0f)) ||
+                (assignment.Value.Job == TacticalJob.Marker &&
+                 player.Position.X * attackDirX > nonBoxFloorProj);
+            if (!eligibleFallback) continue;
+
+            if (distance > bestFallbackDistance) continue;
+            if (distance >= bestFallbackDistance - 1e-4f && bestFallbackId != 0 && player.Id >= bestFallbackId) continue;
+            bestFallbackDistance = distance;
+            bestFallbackId = player.Id;
         }
 
+        if (bestShapeId > 0 && (bestShapeDistance <= 10f || bestFallbackId == 0))
+        {
+            screenId = bestShapeId;
+            return true;
+        }
+
+        screenId = bestFallbackId;
         return screenId > 0;
     }
 

@@ -829,12 +829,18 @@ public enum TeamId
 /// unblocking AIB-09 scoping of <c>ClampDefensiveJobDepth</c>, dynamic own-third/box marking cap (up to 4),
 /// recruiting from held <c>DefensiveLine</c>/<c>Shape</c>, CM/Winger marking outside back-four band, live
 /// kept <c>Marker</c>/<c>CoverDefender</c> anchor refresh, and box-tightened <c>MarkerStandoffMeters</c>.</item>
+/// <item><b>73</b> (2026-11-28): Defense Overhaul Phase 5 — fixed <c>OutletExposure</c> target/sign
+/// (furthest outfielder toward own goal within +3 m of ball, excluding keeper; 1 = open, 0 = blocked),
+/// tuned <c>CounterPressThreshold</c> (0.50), <c>RetreatThreshold</c> (0.58) and opponent-half
+/// <c>BehindBall</c> floor (1), forced ball-side midfield/defender sprint on <c>Retreat</c>,
+/// <c>TryFindScreener</c> fallback to ball-side FB / non-box Marker, and presser transfer/grace in
+/// <c>TrapCoordinator</c>.</item>
 /// </list>
 /// </summary>
 public static class SimulationVersion
 {
     /// <summary>Incremented when an AI/physics change makes trajectories differ from the previous version.</summary>
-    public const int AiBehaviour = 72;
+    public const int AiBehaviour = 73;
 
     /// <summary>Version of the <see cref="RandomStreams"/> derivation.</summary>
     public const int RandomStreamsDerivation = 1;

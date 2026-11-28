@@ -5106,7 +5106,8 @@ public sealed class CandidateGenerator : IAiStateResettable
             ? (toTarget / distTarget) * Math.Clamp(distTarget / 3.5f, 0.35f, 1.0f)
             : Vector2.Zero;
 
-        bool shapeSprint = obs.PossessingTeam == obs.SelfTeam ? distTarget > 8.0f : distTarget > 4.0f;
+        bool shapeSprint = (obs.PossessingTeam == obs.SelfTeam ? distTarget > 8.0f : distTarget > 4.0f) ||
+                           (obs.PossessingTeam != obs.SelfTeam && IsRetreatSprintForced(obs, distTarget));
         var shapeCmd = new FootballerCommand(
             moveVec, dirToBall, shapeSprint, false,
             false, false, false, Vector3.Zero, KickIntentType.None, Vector3.UnitX, 0f, 0f);
@@ -5342,7 +5343,8 @@ public sealed class CandidateGenerator : IAiStateResettable
             bool urgent = candidate.Action == PressAction.Intercept ||
                           (candidate.Action == PressAction.BlockShot && distance > 1.5f) ||
                           (distance > 2.5f && candidate.Action is PressAction.SupportPress
-                              or PressAction.Cover or PressAction.Track or PressAction.Drop or PressAction.Screen);
+                              or PressAction.Cover or PressAction.Track or PressAction.Drop or PressAction.Screen) ||
+                          IsRetreatSprintForced(obs, distance);
             Vector2 candidateFaceDir = candidate.Action == PressAction.BlockShot &&
                                        candidate.TargetPlayerId > 0 &&
                                        TryGetVisibleEntity(obs, candidate.TargetPlayerId, out Vector2 shooterXZ, out _)
@@ -5386,6 +5388,26 @@ public sealed class CandidateGenerator : IAiStateResettable
             PressAction.Hold => new CandidateKey(CandidateKind.Shape, TargetTag: "hold"),
             _ => CandidateKey.None
         };
+
+    /// <summary>
+    /// Phase 5: ball-side midfielders and defenders sprint back on a team <see cref="TurnoverResponse.Retreat"/>
+    /// whenever their target is more than 2.0 m away, instead of jogging behind the break.
+    /// </summary>
+    private static bool IsRetreatSprintForced(in FootballerObservation obs, float distance)
+    {
+        if (distance <= 2.0f || obs.TeamTurnover.Response != TurnoverResponse.Retreat) return false;
+        if (obs.SelfRole is not (TacticalRole.FullBack or TacticalRole.CenterBack
+            or TacticalRole.DefensiveMidfielder or TacticalRole.CentralMidfielder or TacticalRole.Winger))
+        {
+            return false;
+        }
+
+        float refX = obs.BallControllingPlayerId is int carrierId &&
+                     TryGetVisibleEntity(obs, carrierId, out Vector2 carrierXZ, out _)
+            ? carrierXZ.X
+            : obs.PerceivedBallPosition.X;
+        return obs.SelfPosition.X * obs.AttackingDirectionX > refX * obs.AttackingDirectionX;
+    }
 
     /// <summary>
     /// Where to run to meet a moving carrier (A2.1). Three "distance ÷ max speed" iterations used to
@@ -5599,7 +5621,7 @@ public sealed class CandidateGenerator : IAiStateResettable
         {
             bool ballThreatInOwnHalf = obs.PerceivedBallPosition.X * obs.AttackingDirectionX < 0f &&
                                        obs.PerceivedBallVelocity.X * obs.AttackingDirectionX < -0.5f;
-            sprint = distance > (ballThreatInOwnHalf ? 2.0f : 3.5f);
+            sprint = distance > (ballThreatInOwnHalf ? 2.0f : 3.5f) || IsRetreatSprintForced(obs, distance);
         }
         else
         {

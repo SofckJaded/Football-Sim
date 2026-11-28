@@ -229,10 +229,13 @@ public sealed class TrapCoordinator
     /// </summary>
     public const int RecoveryTicks = 30;
 
+    private const int PresserTransferGraceTicks = 12;
+
     private struct Entry
     {
         public bool Occupied;
         public TrapContract Contract;
+        public int PresserGraceTicks;
     }
 
     private readonly Entry[] _entries = new Entry[Capacity];
@@ -354,11 +357,40 @@ public sealed class TrapCoordinator
             }
 
             // 4. The roles the trap was written around are still the roles the match allocates. A trap whose
-            // presser or cover changed is no longer the contract the players agreed to.
+            // presser or cover changed ends unless (Phase 5) a nearby goal-side teammate cleanly took over the
+            // press inside engagement range, or the responder briefly flickered to null for <= 12 ticks while
+            // the original presser stays engaged.
             if (presserId is not int currentPresser || currentPresser != contract.PresserId)
             {
-                EndSlot(slot, TrapEndReason.PresserLost);
-                return false;
+                if (presserId is int newPresser &&
+                    newPresser != contract.CoverId &&
+                    newPresser != contract.ScreenId &&
+                    TryGetActive(players, newPresser, out FootballerState newPresserState) &&
+                    newPresserState.Team == team &&
+                    newPresserState.Position.X * attackDirX <= believedCarrier.PositionXZ.X * attackDirX + 0.5f &&
+                    Vector2.Distance(new Vector2(newPresserState.Position.X, newPresserState.Position.Z),
+                        believedCarrier.PositionXZ) <= TrapPolicy.TrapPresserEngageMeters)
+                {
+                    _entries[slot].Contract = contract with { PresserId = newPresser };
+                    _entries[slot].PresserGraceTicks = 0;
+                }
+                else if (presserId is null &&
+                         _entries[slot].PresserGraceTicks < PresserTransferGraceTicks &&
+                         TryGetActive(players, contract.PresserId, out FootballerState oldPresserState) &&
+                         Vector2.Distance(new Vector2(oldPresserState.Position.X, oldPresserState.Position.Z),
+                             believedCarrier.PositionXZ) <= TrapPolicy.TrapPresserEngageMeters + 2f)
+                {
+                    _entries[slot].PresserGraceTicks++;
+                }
+                else
+                {
+                    EndSlot(slot, TrapEndReason.PresserLost);
+                    return false;
+                }
+            }
+            else
+            {
+                _entries[slot].PresserGraceTicks = 0;
             }
 
             if (!IsCover(jobs, contract.CoverId))
@@ -561,16 +593,22 @@ public sealed class TrapCoordinator
         return -1;
     }
 
-    private static bool IsActive(IReadOnlyList<FootballerState> players, int playerId)
+    private static bool TryGetActive(
+        IReadOnlyList<FootballerState> players, int playerId, out FootballerState player)
     {
         for (int i = 0; i < players.Count; i++)
         {
             if (players[i].Id != playerId) continue;
-            return players[i].IsActiveOnPitch;
+            player = players[i];
+            return player.IsActiveOnPitch;
         }
 
+        player = null!;
         return false;
     }
+
+    private static bool IsActive(IReadOnlyList<FootballerState> players, int playerId) =>
+        TryGetActive(players, playerId, out _);
 
     /// <summary>True when the allocator still has this player as its cover behind the press (not a temporary duty).</summary>
     private static bool IsCover(TeamJobCoordinator jobs, int playerId) =>

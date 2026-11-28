@@ -354,7 +354,7 @@ public sealed class A9DefenceAblationTests
             $"security {off.CentralSecurity01:F2}, worst recovery {off.WorstRecoverySeconds:F1}s");
         Assert.Equal(1f, off.CentralSecurity01);
         Assert.True(off.CentralSecurity01 > byDefault.CentralSecurity01);
-        Assert.Equal(1f, off.EscapeRoute01);   // FullySecure.OutletExposure01 is 0 and escape is its complement
+        Assert.Equal(0f, off.EscapeRoute01);   // FullySecure.OutletExposure01 is 0 (0 blocked / not exposed, 1 open)
     }
 
     private static TeamJobCoordinator RunTurnoverJobs(List<FootballerState> players, AiRuntimeConfig ai)
