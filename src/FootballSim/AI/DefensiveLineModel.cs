@@ -282,6 +282,17 @@ public static class DefensiveLineModel
     public static float MarkerStandoffMeters(in TeamTacticalProfile profile) =>
         MarkerStandoffBaseMeters - MarkerStandoffManSwingMeters * (Clamp01(profile.ManOrientation01) - 0.5f);
 
+    /// <summary>
+    /// Phase 4 (D7): tightens marker standoff linearly by up to 0.55 m inside 22 m of own goal so
+    /// attackers cannot receive and turn freely on the penalty spot.
+    /// </summary>
+    public static float MarkerStandoffMeters(in TeamTacticalProfile profile, float distanceToOwnGoalMeters)
+    {
+        float baseStandoff = MarkerStandoffMeters(profile);
+        float boxTightening01 = Clamp01((22f - distanceToOwnGoalMeters) / 22f);
+        return MathF.Max(0.95f, baseStandoff - 0.55f * boxTightening01);
+    }
+
     /// <summary>The pre-A9.1 marker standoff, in metres — the neutral value of <see cref="MarkerStandoffMeters"/>.</summary>
     public const float MarkerStandoffBaseMeters = 1.9f;
 

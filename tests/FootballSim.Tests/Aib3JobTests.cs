@@ -135,13 +135,39 @@ public sealed class Aib3JobTests
         Vector2 selfXZ = new(16f, 8f);
         Vector2 anchorXZ = new(14f, 4f);
 
-        // Every defensive duty, including the man-oriented ones the review asked to free, is clamped to the
-        // live ceiling: the measured alternative costs the 5 m structural gate.
+        // Back-line structure duties stay clamped to the live line ceiling; Marker is bounded goal-side
+        // of its assigned threat (12 m in AssertDutyTarget) so midfield markers do not snap back to
+        // the back four, and CoverDefender stays goal-side of the ball/line (ball at -14 < 6 -> 6 m,
+        // ball ahead of line at 16 -> free at anchor 14 m).
         AssertDutyTarget(TacticalJob.ProtectGap, selfXZ, anchorXZ, maxProjX, minProjX, clamped: true);
         AssertDutyTarget(TacticalJob.DefensiveLine, selfXZ, anchorXZ, maxProjX, minProjX, clamped: true);
         AssertDutyTarget(TacticalJob.DefensiveCover, selfXZ, anchorXZ, maxProjX, minProjX, clamped: true);
-        AssertDutyTarget(TacticalJob.Marker, selfXZ, anchorXZ, maxProjX, minProjX, clamped: true);
         AssertDutyTarget(TacticalJob.CoverDefender, selfXZ, anchorXZ, maxProjX, minProjX, clamped: true);
+
+        // Marker: opponent threat is at X=12 (> band max 6), anchor is ahead at X=14 -> bounded at 12 m.
+        var generator = new CandidateGenerator(Pitch, communication: null,
+            new AiRuntimeConfig { EnableCombinations = false });
+        generator.GenerateOffBallCandidates(
+            DefenderObservation(
+                selfXZ, anchorXZ, ballXZ: new Vector2(-14f, 0f), TacticalJob.Marker, TeamId.Away,
+                [Opponent(AttackerId, TacticalRole.Striker, 12f, 4f)],
+                Band(proj: maxProjX, min: minProjX, max: maxProjX),
+                jobTargetPlayerId: AttackerId),
+            OpponentGoal, OwnGoal, selfXZ, isPrimaryBallResponder: false, offsideLineProjX: 0f);
+        (int markerCount, UtilityCandidate markerOnly) = SingleJobCandidate(generator, TacticalJob.Marker);
+        Assert.Equal(1, markerCount);
+        Assert.Equal(12f, markerOnly.TargetXZ!.Value.X, precision: 3);
+
+        // CoverDefender behind a high ball (ball at +16 > band max 6): not dragged back to 6 m.
+        generator.GenerateOffBallCandidates(
+            DefenderObservation(
+                selfXZ, anchorXZ, ballXZ: new Vector2(16f, 0f), TacticalJob.CoverDefender, TeamId.Away,
+                [Opponent(AttackerId, TacticalRole.Striker, 12f, 4f)],
+                Band(proj: maxProjX, min: minProjX, max: maxProjX)),
+            OpponentGoal, OwnGoal, selfXZ, isPrimaryBallResponder: false, offsideLineProjX: 0f);
+        (int coverCount, UtilityCandidate coverOnly) = SingleJobCandidate(generator, TacticalJob.CoverDefender);
+        Assert.Equal(1, coverCount);
+        Assert.Equal(anchorXZ.X, coverOnly.TargetXZ!.Value.X, precision: 3);
     }
 
     /// <summary>Generates one defensive duty's job candidates and asserts its single target's depth.</summary>

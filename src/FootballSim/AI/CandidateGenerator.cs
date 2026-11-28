@@ -5827,10 +5827,31 @@ public sealed class CandidateGenerator : IAiStateResettable
         DefensiveLineBand band = obs.TeamLineBand;
         if (!band.IsValid) return targetXZ;
 
-        float targetProj = targetXZ.X * obs.AttackingDirectionX;
-        if (targetProj <= band.MaxProjX) return targetXZ;
+        float maxAllowedProj = band.MaxProjX;
+        if (obs.TacticalJob == TacticalJob.Marker)
+        {
+            float ballProj = obs.PerceivedBallPosition.X * obs.AttackingDirectionX;
+            if (obs.JobTargetPlayerId is int targetId &&
+                TryGetVisibleEntity(obs, targetId, out Vector2 threatXZ, out _))
+            {
+                float threatProj = threatXZ.X * obs.AttackingDirectionX;
+                maxAllowedProj = MathF.Max(band.MaxProjX, threatProj);
+            }
+            else
+            {
+                maxAllowedProj = MathF.Max(band.MaxProjX, ballProj);
+            }
+        }
+        else if (obs.TacticalJob == TacticalJob.CoverDefender)
+        {
+            float ballProj = obs.PerceivedBallPosition.X * obs.AttackingDirectionX;
+            maxAllowedProj = MathF.Max(band.MaxProjX, ballProj);
+        }
 
-        targetXZ.X = obs.AttackingDirectionX * band.MaxProjX;
+        float targetProj = targetXZ.X * obs.AttackingDirectionX;
+        if (targetProj <= maxAllowedProj) return targetXZ;
+
+        targetXZ.X = obs.AttackingDirectionX * maxAllowedProj;
         return targetXZ;
     }
 

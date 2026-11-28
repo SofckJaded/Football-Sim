@@ -515,14 +515,39 @@ public sealed class TeamJobCoordinator : IAiStateResettable
         // A6.3: one shared depth band for the line, from field position, passer pressure, credible runs and
         // the keeper's sweep cover. It is evaluated once per pass, before the keep loop can re-anchor a line
         // player, because a line that half-moved together is not a line.
+        Vector2 ownGoalXZ = new(-attackDirX * _pitch.HalfLength, 0f);
+        int boxMarkerBonus = 0;
+        if (!inPossession)
+        {
+            bool ballInOwnThird = ballXZ.X * attackDirX <= -(_pitch.HalfLength / 3f);
+            int boxThreats = 0;
+            IReadOnlyList<TeamBelief.Opponent> believed = opponents.Opponents;
+            for (int i = 0; i < believed.Count; i++)
+            {
+                TeamBelief.Opponent opp = believed[i];
+                if (opp.Role == TacticalRole.Goalkeeper) continue;
+                if (Vector2.Distance(opp.PositionXZ, ownGoalXZ) <= 24f) boxThreats++;
+            }
+
+            boxMarkerBonus = boxThreats >= 2 ? 2 : (ballInOwnThird ? 1 : 0);
+        }
+
         _markerCap = Math.Clamp(
-            DefensiveLineModel.MarkerCount(profile) + turnover.MarkerAdjustment, 1, MaxPerJob(TacticalJob.Marker));
+            DefensiveLineModel.MarkerCount(profile) + turnover.MarkerAdjustment + boxMarkerBonus,
+            1, MaxPerJob(TacticalJob.Marker));
         _handoversThisPass = 0;
         DefensiveLineBand band = inPossession
             ? DefensiveLineBand.None
             : DefensiveLineModel.Evaluate(team, players, ball, possession, opponents, profile, attackDirX, _pitch,
                 turnover.LineShiftMeters, lineCallShiftMeters);
         _lineBands[team] = band;
+
+        FootballerState? coverPresser = inPossession ? null : Find(players, responderId ?? -1);
+        Vector2 coverPressRef = coverPresser is null
+            ? ballXZ
+            : new Vector2(coverPresser.Position.X, coverPresser.Position.Z);
+        Vector2 liveCoverAnchor = ClampToPitch(
+            coverPressRef + SimMath.SafeNormalize(ownGoalXZ - coverPressRef, new Vector2(-attackDirX, 0f)) * 7f);
 
         FootballerState? carrier = null;
         if (possession.IsControlledBy(team) && possession.ControllingPlayerId is int carrierId)
@@ -583,6 +608,21 @@ public sealed class TeamJobCoordinator : IAiStateResettable
                 continue;
             }
 
+            Vector2 liveDefensiveCoverAnchor = DefensiveCoverNominalAnchor(referenceXZ, attackDirX);
+            if (inPossession)
+            {
+                foreach (KeyValuePair<int, TeamJobAssignment> kv in _assignments)
+                {
+                    if (kv.Value.Job == TacticalJob.DefensiveCover &&
+                        Find(players, kv.Key) is { Team: var coverTeam, IsActiveOnPitch: true } &&
+                        coverTeam == team)
+                    {
+                        liveDefensiveCoverAnchor = new Vector2(kv.Value.Anchor.X, kv.Value.Anchor.Z);
+                        break;
+                    }
+                }
+            }
+
             if (_assignments.TryGetValue(player.Id, out TeamJobAssignment existing) &&
                 IsResponderJob(existing.Job) == false &&
                 tick - _assignedAtTick.GetValueOrDefault(player.Id, int.MinValue) < MinimumHoldTicks &&
@@ -593,12 +633,38 @@ public sealed class TeamJobCoordinator : IAiStateResettable
                     new Vector2(existing.Anchor.X, existing.Anchor.Z)) <= MaxAssignmentTravel(existing.Job) + 6f &&
                 !(inPossession &&
                   existing.Job == TacticalJob.NearOutlet &&
-                  Vector2.Distance(
-                      DefensiveCoverNominalAnchor(referenceXZ, attackDirX),
-                      new Vector2(existing.Anchor.X, existing.Anchor.Z)) < JobRegionScoring.MinRefinedSeparationMeters))
+                  MathF.Min(
+                      Vector2.Distance(DefensiveCoverNominalAnchor(referenceXZ, attackDirX), new Vector2(existing.Anchor.X, existing.Anchor.Z)),
+                      Vector2.Distance(liveDefensiveCoverAnchor, new Vector2(existing.Anchor.X, existing.Anchor.Z))) < JobRegionScoring.MinRefinedSeparationMeters))
             {
+                // Phase 4 (D7): refresh held Marker and CoverDefender anchors every pass without resetting
+                // MinimumHoldTicks, and release a held Marker immediately if his threat is no longer valid.
+                if (existing.Job == TacticalJob.Marker)
+                {
+                    if (existing.TargetPlayerId is int markedId &&
+                        TryFindThreat(opponents, markedId, out TeamBelief.Opponent threat) &&
+                        threat.Role != TacticalRole.Goalkeeper &&
+                        Vector2.Distance(threat.PositionXZ, ownGoalXZ) < 45f)
+                    {
+                        Vector3 freshMarkerAnchor = MarkerAnchorFor(threat.PositionXZ, ownGoalXZ, attackDirX, profile);
+                        counts[existing.Job] = counts.GetValueOrDefault(existing.Job) + 1;
+                        taken.Add(player.Id);
+                        RefreshKeptAnchor(player.Id, existing, freshMarkerAnchor);
+                        continue;
+                    }
+
+                    available.Add(player);
+                    continue;
+                }
+
                 counts[existing.Job] = counts.GetValueOrDefault(existing.Job) + 1;
                 taken.Add(player.Id);
+
+                if (existing.Job == TacticalJob.CoverDefender)
+                {
+                    RefreshKeptAnchor(player.Id, existing, new Vector3(liveCoverAnchor.X, 0f, liveCoverAnchor.Y));
+                    continue;
+                }
 
                 // A6.3: a kept line duty still takes the band's depth. Keeping the old anchor would leave
                 // one defender holding last pass's line while the rest moved, which is exactly the failure
@@ -659,7 +725,6 @@ public sealed class TeamJobCoordinator : IAiStateResettable
 
         float offsideLineProj = ComputeOffsideLineProj(opponents, ball, attackDirX);
         float referenceProj = referenceXZ.X * attackDirX;
-        Vector2 ownGoalXZ = new(-attackDirX * _pitch.HalfLength, 0f);
 
         if (inPossession)
         {
@@ -800,18 +865,11 @@ public sealed class TeamJobCoordinator : IAiStateResettable
         }
         else
         {
-            FootballerState? presser = Find(players, responderId ?? -1);
-            Vector2 pressReference = presser is null
-                ? referenceXZ
-                : new Vector2(presser.Position.X, presser.Position.Z);
-            Vector2 coverAnchor = ClampToPitch(
-                pressReference + SimMath.SafeNormalize(ownGoalXZ - pressReference, new Vector2(-attackDirX, 0f)) * 7f);
-
             AssignUniqueJob(available, counts, taken, TacticalJob.CoverDefender, opponents, referenceXZ, attackDirX, offsideLineProj, tick,
-                _ => coverAnchor, baseScore: 0.05f);
+                _ => liveCoverAnchor, baseScore: 0.05f);
 
             // A6.3: how many opponents this profile marks man-for-man is a style decision, not a constant.
-            AssignMarkers(players, available, counts, taken, opponents, ownGoalXZ, attackDirX, tick, formation, profile);
+            AssignMarkers(players, available, counts, taken, opponents, ownGoalXZ, attackDirX, tick, formation, profile, band);
 
             // A6.3: the remaining defenders hold one shared depth band — the whole line steps together,
             // each man in his own lane, with the ball-side and far-side exceptions the band allows.
@@ -1217,7 +1275,8 @@ public sealed class TeamJobCoordinator : IAiStateResettable
         float attackDirX,
         int tick,
         TeamFormation formation,
-        TeamTacticalProfile profile)
+        TeamTacticalProfile profile,
+        DefensiveLineBand band)
     {
         // A2.6: markers are picked from what the team believes, so an opponent nobody has seen cannot
         // pull a defender out of shape. A9.3 part 2: the threat list is reused, cleared first, so the
@@ -1253,15 +1312,13 @@ public sealed class TeamJobCoordinator : IAiStateResettable
             FootballerState? best = null;
             float bestScore = float.MinValue;
             Vector2 threatXZ = threat.PositionXZ;
-            Vector2 goalSide = SimMath.SafeNormalize(ownGoalXZ - threatXZ, new Vector2(-attackDirX, 0f));
-            // A9.1: the standoff is the profile's own — a man-oriented side stands closer to its man.
-            float standoff = DefensiveLineModel.MarkerStandoffMeters(profile);
-            Vector3 anchor = new(threatXZ.X + goalSide.X * standoff, 0f, threatXZ.Y + goalSide.Y * standoff);
+            float threatGoalDist = Vector2.Distance(threatXZ, ownGoalXZ);
+            Vector3 anchor = MarkerAnchorFor(threatXZ, ownGoalXZ, attackDirX, profile);
 
             foreach (FootballerState player in available)
             {
                 if (taken.Contains(player.Id)) continue;
-                if (player.Role is not (TacticalRole.CenterBack or TacticalRole.FullBack or TacticalRole.DefensiveMidfielder))
+                if (!IsMarkerEligible(player.Role, threatXZ, band, attackDirX))
                     continue;
 
                 float distance = Vector2.Distance(new Vector2(player.Position.X, player.Position.Z), threatXZ);
@@ -1275,13 +1332,107 @@ public sealed class TeamJobCoordinator : IAiStateResettable
                 }
             }
 
+            // Phase 4 (D7): if no unheld player is available for a dangerous threat (< 28 m from own goal),
+            // recruit the best zone-matched defender currently held on DefensiveLine or Shape, moving _jobCounts.
+            bool recruitedFromHeld = false;
+            TacticalJob priorJob = TacticalJob.Shape;
+            if (best is null && threatGoalDist < 28f)
+            {
+                for (int i = 0; i < players.Count; i++)
+                {
+                    FootballerState candidate = players[i];
+                    if (!candidate.IsActiveOnPitch || !taken.Contains(candidate.Id)) continue;
+                    if (!IsMarkerEligible(candidate.Role, threatXZ, band, attackDirX)) continue;
+                    if (!_assignments.TryGetValue(candidate.Id, out TeamJobAssignment prior)) continue;
+                    if (prior.Job is not (TacticalJob.DefensiveLine or TacticalJob.Shape)) continue;
+
+                    float distance = Vector2.Distance(new Vector2(candidate.Position.X, candidate.Position.Z), threatXZ);
+                    if (distance > MaxAssignmentTravel(TacticalJob.Marker)) continue;
+
+                    float score = RoleFit(TacticalJob.Marker, candidate.Role) * 1.2f - distance / 30f;
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        best = candidate;
+                        priorJob = prior.Job;
+                        recruitedFromHeld = true;
+                    }
+                }
+            }
+
             if (best is null) continue;
+
+            if (recruitedFromHeld)
+            {
+                counts[priorJob] = Math.Max(0, counts.GetValueOrDefault(priorJob) - 1);
+                _assignments.Remove(best.Id);
+                _assignedAtTick.Remove(best.Id);
+                taken.Remove(best.Id);
+            }
+            else
+            {
+                available.Remove(best);
+            }
 
             Assign(best, TacticalJob.Marker, anchor, threat.PlayerId, $"Mark #{threat.PlayerId}", tick);
             taken.Add(best.Id);
-            available.Remove(best);
             counts[TacticalJob.Marker] = counts.GetValueOrDefault(TacticalJob.Marker) + 1;
         }
+    }
+
+    private Vector3 MarkerAnchorFor(
+        Vector2 threatXZ,
+        Vector2 ownGoalXZ,
+        float attackDirX,
+        TeamTacticalProfile profile)
+    {
+        Vector2 goalSide = SimMath.SafeNormalize(ownGoalXZ - threatXZ, new Vector2(-attackDirX, 0f));
+        float threatGoalDist = Vector2.Distance(threatXZ, ownGoalXZ);
+        float standoff = DefensiveLineModel.MarkerStandoffMeters(profile, threatGoalDist);
+        return new Vector3(threatXZ.X + goalSide.X * standoff, 0f, threatXZ.Y + goalSide.Y * standoff);
+    }
+
+    private static bool IsMarkerEligible(
+        TacticalRole role,
+        Vector2 threatXZ,
+        DefensiveLineBand band,
+        float attackDirX)
+    {
+        if (role is TacticalRole.CenterBack or TacticalRole.FullBack or TacticalRole.DefensiveMidfielder)
+            return true;
+
+        if (role is TacticalRole.CentralMidfielder or TacticalRole.Winger)
+        {
+            float threatProj = threatXZ.X * attackDirX;
+            bool inOwnHalf = threatProj <= 0f;
+            bool outsideBackLine = !band.IsValid || threatProj > band.ProjX + 2.0f;
+            return inOwnHalf && outsideBackLine;
+        }
+
+        return false;
+    }
+
+    private static bool TryFindThreat(
+        TeamBelief opponents,
+        int playerId,
+        out TeamBelief.Opponent threat)
+    {
+        IReadOnlyList<TeamBelief.Opponent> believed = opponents.Opponents;
+        for (int i = 0; i < believed.Count; i++)
+        {
+            if (believed[i].PlayerId != playerId) continue;
+            threat = believed[i];
+            return true;
+        }
+
+        threat = default;
+        return false;
+    }
+
+    private void RefreshKeptAnchor(int playerId, in TeamJobAssignment existing, Vector3 newAnchor)
+    {
+        _assignments[playerId] = existing with { Anchor = newAnchor };
+        RecordRegion(playerId, existing.Job, newAnchor);
     }
 
     /// <summary>
@@ -1609,14 +1760,16 @@ public sealed class TeamJobCoordinator : IAiStateResettable
             // then no longer a position of its own. When nominalSeparation is already below
             // MinRefinedSeparationMeters, keep nominalSeparation as the floor so refinement can widen
             // or hold separation rather than collapsing two adjacent duties further (e.g. 5.5 m -> 3.7 m).
+            float probeSeparation = JobRegionScoring.NearestTeammateDistance(candidate, _assignedRegions, playerId);
             float separationFloor = MathF.Min(nominalSeparation, JobRegionScoring.MinRefinedSeparationMeters);
-            if (JobRegionScoring.NearestTeammateDistance(candidate, _assignedRegions, playerId) <
-                separationFloor)
+            if (probeSeparation < separationFloor)
             {
                 continue;
             }
 
             float score = ScoreJobRegion(job, candidate, referenceXZ, playerId, opponents, attackDirX, attackingWidth01);
+            if (nominalSeparation < JobRegionScoring.MinRefinedSeparationMeters)
+                score += 0.35f * Math.Clamp((probeSeparation - nominalSeparation) / 2f, 0f, 1f);
             if (score <= bestScore + RegionSwitchMargin) continue;
 
             bestScore = score;
@@ -1674,7 +1827,7 @@ public sealed class TeamJobCoordinator : IAiStateResettable
     {
         TacticalJob.Shape => 64,
         TacticalJob.DefensiveLine => 4,
-        TacticalJob.Marker => 3,
+        TacticalJob.Marker => 4,
         TacticalJob.DepthRun => _assigningInPossession && _assigningReferenceProjX >= BoxRunReferenceProjX
             ? 2
             : 1,
@@ -1755,7 +1908,9 @@ public sealed class TeamJobCoordinator : IAiStateResettable
         TacticalJob.ProtectGap => role is TacticalRole.CenterBack ? 1.0f
             : role is TacticalRole.DefensiveMidfielder ? 0.9f
             : role is TacticalRole.FullBack ? 0.75f : 0.2f,
-        TacticalJob.Marker => role is TacticalRole.CenterBack or TacticalRole.FullBack or TacticalRole.DefensiveMidfielder ? 1.0f : 0.4f,
+        TacticalJob.Marker => role is TacticalRole.CenterBack or TacticalRole.FullBack or TacticalRole.DefensiveMidfielder ? 1.0f
+            : role is TacticalRole.CentralMidfielder ? 0.75f
+            : role is TacticalRole.Winger ? 0.65f : 0.4f,
         TacticalJob.DefensiveLine => role is TacticalRole.CenterBack or TacticalRole.FullBack ? 1.0f : 0.3f,
         _ => 0.3f
     };

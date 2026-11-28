@@ -825,12 +825,16 @@ public enum TeamId
 /// <c>TimeToReachModel</c>, defending responder decelerating intercept, non-responder <c>PressAction.Intercept</c>
 /// (at most 1 per pass), <c>PressAction.BlockShot</c> + <c>ReflexShotBlock</c> body deflection in
 /// <c>FootballerLocomotion</c>, and expanded <c>PressPolicy</c> support/screen roles (<c>MaxCandidates = 2</c>).</item>
+/// <item><b>72</b> (2026-11-28): Defense Overhaul Phase 4 — <c>RefineJobRegion</c> separation gradient
+/// unblocking AIB-09 scoping of <c>ClampDefensiveJobDepth</c>, dynamic own-third/box marking cap (up to 4),
+/// recruiting from held <c>DefensiveLine</c>/<c>Shape</c>, CM/Winger marking outside back-four band, live
+/// kept <c>Marker</c>/<c>CoverDefender</c> anchor refresh, and box-tightened <c>MarkerStandoffMeters</c>.</item>
 /// </list>
 /// </summary>
 public static class SimulationVersion
 {
     /// <summary>Incremented when an AI/physics change makes trajectories differ from the previous version.</summary>
-    public const int AiBehaviour = 71;
+    public const int AiBehaviour = 72;
 
     /// <summary>Version of the <see cref="RandomStreams"/> derivation.</summary>
     public const int RandomStreamsDerivation = 1;
