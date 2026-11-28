@@ -4915,10 +4915,7 @@ public sealed class CandidateGenerator : IAiStateResettable
                 Vector2 toBallDirect = chasePoint - selfXZ;
                 Vector2 pressDir = toBallDirect.LengthSquared() > 1e-4f ? Vector2.Normalize(toBallDirect) : dirToBall;
                 // Audit F18 + ai67: pressing aggression moves the commitment range inside execution's 1.60x tackle reach.
-                float tackleTriggerMultiplier = Math.Clamp(
-                    1.45f + 0.20f * (obs.SelfTendencies.PressingAggression01 - PlayerTendencyBaselines.PressingAggression),
-                    1.30f,
-                    1.58f);
+                float tackleTriggerMultiplier = PressPolicy.TackleTriggerMultiplier(obs.SelfTendencies.PressingAggression01);
                 bool attemptTackle = _tackleCooldown <= 0f &&
                                      distToBallNow <= obs.SelfAttributes.ReachRadius * tackleTriggerMultiplier;
                 if (attemptTackle) _tackleCooldown = TackleCooldownSeconds;
@@ -5093,8 +5090,9 @@ public sealed class CandidateGenerator : IAiStateResettable
             ? (toTarget / distTarget) * Math.Clamp(distTarget / 3.5f, 0.35f, 1.0f)
             : Vector2.Zero;
 
+        bool shapeSprint = obs.PossessingTeam == obs.SelfTeam ? distTarget > 8.0f : distTarget > 4.0f;
         var shapeCmd = new FootballerCommand(
-            moveVec, dirToBall, distTarget > 8.0f, false,
+            moveVec, dirToBall, shapeSprint, false,
             false, false, false, Vector3.Zero, KickIntentType.None, Vector3.UnitX, 0f, 0f);
 
         _lastCandidates.Add(new UtilityCandidate(obs.PossessingTeam == obs.SelfTeam ? "OnsideSupportLane" : "HoldDefensiveZone", 0.88f, shapeCmd)
@@ -5308,17 +5306,24 @@ public sealed class CandidateGenerator : IAiStateResettable
 
             Vector2 toTarget = candidate.TargetXZ - selfXZ;
             float distance = toTarget.Length();
-            Vector2 moveDir = distance > 0.35f
-                ? (toTarget / distance) * Math.Clamp(distance / 3.0f, 0.45f, 1.0f)
-                : Vector2.Zero;
+            bool fullClose = candidate.Action is PressAction.SupportPress or PressAction.Track;
+            Vector2 moveDir = fullClose
+                ? (distance > 0.6f
+                    ? toTarget / distance
+                    : distance > 0.35f
+                        ? (toTarget / distance) * Math.Clamp(distance / 0.6f, 0.45f, 1.0f)
+                        : Vector2.Zero)
+                : (distance > 0.35f
+                    ? (toTarget / distance) * Math.Clamp(distance / 3.0f, 0.45f, 1.0f)
+                    : Vector2.Zero);
 
             // A body challenge is a discrete act: it is emitted once, on the cooldown, and the execution
             // layer still decides whether the contact is in reach (AGENTS §4.4, audit F18).
             bool attemptTackle = candidate.WantsTackle && _tackleCooldown <= 0f;
             if (attemptTackle) _tackleCooldown = TackleCooldownSeconds;
 
-            bool urgent = distance > 4f && candidate.Action is PressAction.SupportPress
-                or PressAction.Cover or PressAction.Track or PressAction.Drop;
+            bool urgent = distance > 2.5f && candidate.Action is PressAction.SupportPress
+                or PressAction.Cover or PressAction.Track or PressAction.Drop or PressAction.Screen;
             var command = new FootballerCommand(
                 moveDir, faceDir, urgent, false, attemptTackle, false, false, Vector3.Zero,
                 KickIntentType.None, Vector3.UnitX, 0f, 0f);
@@ -5563,9 +5568,19 @@ public sealed class CandidateGenerator : IAiStateResettable
             ? (toTarget / distance) * Math.Clamp(distance / 3.5f, 0.35f, 1.0f)
             : Vector2.Zero;
 
-        bool sprint = obs.TacticalJob is TacticalJob.DepthRun or TacticalJob.Overlap
-            ? distance > 4.0f
-            : distance > 10.0f;
+        bool sprint;
+        if (IsDefensiveJob(obs.TacticalJob))
+        {
+            bool ballThreatInOwnHalf = obs.PerceivedBallPosition.X * obs.AttackingDirectionX < 0f &&
+                                       obs.PerceivedBallVelocity.X * obs.AttackingDirectionX < -0.5f;
+            sprint = distance > (ballThreatInOwnHalf ? 2.0f : 3.5f);
+        }
+        else
+        {
+            sprint = obs.TacticalJob is TacticalJob.DepthRun or TacticalJob.Overlap
+                ? distance > 4.0f
+                : distance > 10.0f;
+        }
 
         // AIB-09: one scale, two rules. Both families score the job's own usefulness in [0, 0.60] on top
         // of the 0.90–1.00 job base and pay the same travel cost, so a defensive duty still competes with

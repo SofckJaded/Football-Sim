@@ -705,7 +705,15 @@ public sealed class MatchSimulationEngine
             // One centrally elected ball responder per team, using real time-to-reach. The human is
             // never elected as an AI responder, so an idle human cannot switch the AI off the ball.
             int? humanPlayerId = LockedHumanController?.LockedPlayerId;
-            _ballResponderElection.Update(_players, Ball, _possessionTracker.Current, humanPlayerId);
+            int? homeTrapPresser = _communication.Traps.TryGetLive(TeamId.Home, CurrentTick, out TrapContract homeTrap)
+                ? homeTrap.PresserId
+                : null;
+            int? awayTrapPresser = _communication.Traps.TryGetLive(TeamId.Away, CurrentTick, out TrapContract awayTrap)
+                ? awayTrap.PresserId
+                : null;
+            _ballResponderElection.Update(
+                _players, Ball, _possessionTracker.Current, humanPlayerId,
+                homeDirX, homeTrapPresser, awayTrapPresser);
             BallPossessionSnapshot possession = _possessionTracker.Current;
 
             // AUD-12: the anchor refresh cadence is the configured perception refresh cadence. The

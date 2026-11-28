@@ -202,6 +202,10 @@ public sealed class BallPossessionTracker
 public sealed class BallResponderElection
 {
     private const float RetainMarginSeconds = 0.35f;
+    private const float TrapRetainMarginSeconds = 0.45f;
+    private const float BeatenDefenderPenaltySeconds = 0.55f;
+    private const float BeatenBallSideThresholdMeters = 0.6f;
+    private const float GoalSideHandoffRangeMeters = 6.0f;
 
     /// <summary>Ball pace below which the ball is treated as a stationary point to run at.</summary>
     private const float MovingBallSpeed = 0.75f;
@@ -223,10 +227,20 @@ public sealed class BallResponderElection
         IReadOnlyList<FootballerState> players,
         BallState ball,
         BallPossessionSnapshot possession,
-        int? humanPlayerId)
+        int? humanPlayerId) =>
+        Update(players, ball, possession, humanPlayerId, homeAttackDirX: 1f, homeTrapPresserId: null, awayTrapPresserId: null);
+
+    public void Update(
+        IReadOnlyList<FootballerState> players,
+        BallState ball,
+        BallPossessionSnapshot possession,
+        int? humanPlayerId,
+        float homeAttackDirX,
+        int? homeTrapPresserId,
+        int? awayTrapPresserId)
     {
-        SetResponder(TeamId.Home, ElectTeam(TeamId.Home, players, ball, possession, humanPlayerId));
-        SetResponder(TeamId.Away, ElectTeam(TeamId.Away, players, ball, possession, humanPlayerId));
+        SetResponder(TeamId.Home, ElectTeam(TeamId.Home, players, ball, possession, humanPlayerId, homeAttackDirX, homeTrapPresserId));
+        SetResponder(TeamId.Away, ElectTeam(TeamId.Away, players, ball, possession, humanPlayerId, -homeAttackDirX, awayTrapPresserId));
     }
 
     private int? ElectTeam(
@@ -234,7 +248,9 @@ public sealed class BallResponderElection
         IReadOnlyList<FootballerState> players,
         BallState ball,
         BallPossessionSnapshot possession,
-        int? humanPlayerId)
+        int? humanPlayerId,
+        float attackDirX,
+        int? trapPresserId)
     {
         // The team that controls the ball needs support shape, not a chaser.
         if (possession.IsControlledBy(team))
@@ -255,32 +271,90 @@ public sealed class BallResponderElection
             }
         }
 
+        // Phase 1 (D4): when defending against a controlled carrier, penalize beaten ball-side defenders
+        // so a fresh goal-side teammate takes over immediately instead of watching from behind.
+        bool defendingCarrier = false;
+        Vector2 carrierXZ = default;
+        Vector2 toOwnGoal = default;
+        if (possession.State == BallControlState.Controlled &&
+            possession.PossessionTeam is TeamId carrierTeam &&
+            carrierTeam != team &&
+            possession.ControllingPlayerId is int carrierId)
+        {
+            FootballerState? carrier = FindPlayer(players, carrierId);
+            if (carrier is not null && carrier.IsActiveOnPitch)
+            {
+                defendingCarrier = true;
+                carrierXZ = new Vector2(carrier.Position.X, carrier.Position.Z);
+                Vector2 ownGoalXZ = new(-attackDirX * _pitch.HalfLength, 0f);
+                toOwnGoal = SimMath.SafeNormalize(ownGoalXZ - carrierXZ, new Vector2(-attackDirX, 0f));
+            }
+        }
+
         // Loose ball, opponent control, or an interception: the quickest AI to a meeting with the ball.
         int? best = null;
+        FootballerState? bestPlayer = null;
         float bestTime = float.MaxValue;
 
         foreach (FootballerState player in players)
         {
             if (!IsCandidate(player, team, humanPlayerId)) continue;
             float time = TimeToBall(player, ball);
+            if (defendingCarrier)
+            {
+                Vector2 playerXZ = new(player.Position.X, player.Position.Z);
+                if (Vector2.Dot(playerXZ - carrierXZ, toOwnGoal) < -BeatenBallSideThresholdMeters)
+                    time += BeatenDefenderPenaltySeconds;
+            }
             if (time < bestTime || (MathF.Abs(time - bestTime) < 1e-3f && best.HasValue && player.Id < best.Value))
             {
                 bestTime = time;
                 best = player.Id;
+                bestPlayer = player;
             }
         }
 
         if (best is null) return null;
 
-        // Hysteresis: keep the current responder unless a rival is clearly quicker.
+        // Hysteresis: keep the current responder unless a rival is clearly quicker, waiving retain margin
+        // when a beaten ball-side incumbent has a goal-side teammate within 6 m.
         if (_responders.TryGetValue(team, out int previous) && previous != best.Value)
         {
             FootballerState? incumbent = FindPlayer(players, previous);
             if (incumbent is not null && IsCandidate(incumbent, team, humanPlayerId))
             {
                 float incumbentTime = TimeToBall(incumbent, ball);
-                if (incumbentTime <= bestTime + RetainMarginSeconds)
-                    return previous;
+                bool incumbentBallSide = false;
+                Vector2 incXZ = new(incumbent.Position.X, incumbent.Position.Z);
+                if (defendingCarrier)
+                {
+                    incumbentBallSide = Vector2.Dot(incXZ - carrierXZ, toOwnGoal) < -BeatenBallSideThresholdMeters;
+                    if (incumbentBallSide)
+                        incumbentTime += BeatenDefenderPenaltySeconds;
+                }
+
+                bool waiveForGoalSideHandoff = false;
+                if (defendingCarrier && incumbentBallSide && bestPlayer is not null)
+                {
+                    Vector2 bestXZ = new(bestPlayer.Position.X, bestPlayer.Position.Z);
+                    waiveForGoalSideHandoff = Vector2.Dot(bestXZ - carrierXZ, toOwnGoal) > 0f &&
+                                              Vector2.Distance(bestXZ, carrierXZ) <= GoalSideHandoffRangeMeters;
+                }
+
+                if (!waiveForGoalSideHandoff)
+                {
+                    float retainMargin = RetainMarginSeconds;
+                    if (defendingCarrier &&
+                        trapPresserId == previous &&
+                        !incumbentBallSide &&
+                        Vector2.Distance(incXZ, carrierXZ) <= TrapPolicy.TrapPresserEngageMeters)
+                    {
+                        retainMargin = TrapRetainMarginSeconds;
+                    }
+
+                    if (incumbentTime <= bestTime + retainMargin)
+                        return previous;
+                }
             }
         }
 

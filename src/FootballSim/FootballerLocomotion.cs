@@ -91,11 +91,19 @@ public static class BallContactRules
     public const float ShieldSpeedFactor = 0.72f;
 
     /// <summary>
-    /// Top-speed factor while the ball is at the player's feet. A dribbler is slower than a
-    /// defender running without the ball — without this a carrier at full sprint could never be
-    /// caught from behind (which made one player able to run through a whole defence).
+    /// Top-speed factor while the ball is at the player's feet in open space. A dribbler is slightly
+    /// slower than an off-ball defender so equal-pace defenders can close a recovery gap.
     /// </summary>
-    public const float DribbleSpeedFactor = 0.93f;
+    public const float OpenDribbleSpeedFactor = 0.96f;
+
+    /// <summary>
+    /// Top-speed factor while the ball is at the player's feet with an opponent within
+    /// <see cref="PressedDribbleRadiusMeters"/>.
+    /// </summary>
+    public const float DribbleSpeedFactor = 0.91f;
+
+    /// <summary>Distance within which an opponent forces the tighter pressed-dribble speed factor.</summary>
+    public const float PressedDribbleRadiusMeters = 5.5f;
 
     /// <summary>
     /// True when the ball belongs to this player's team and was last played by someone else (a pass
@@ -405,8 +413,12 @@ public sealed class FootballerExecutionSystem
         bool carryingBall = !ball.HeldByPlayerId.HasValue &&
                             ball.LastTouchedByPlayerId == p.Id &&
                             distToBallXZ <= p.Attributes.ReachRadius * 1.8f;
-        if (carryingBall && NearestOpponentDistance(players, p) <= 4.5f)
-            baseMaxSpeed *= BallContactRules.DribbleSpeedFactor;
+        if (carryingBall)
+        {
+            baseMaxSpeed *= NearestOpponentDistance(players, p) <= BallContactRules.PressedDribbleRadiusMeters
+                ? BallContactRules.DribbleSpeedFactor
+                : BallContactRules.OpenDribbleSpeedFactor;
+        }
 
         // Audit F18: shielding is a real protective stance — the carrier is slower while using their
         // body to keep the ball away from an opponent.

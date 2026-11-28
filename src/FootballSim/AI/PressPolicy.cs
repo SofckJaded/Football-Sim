@@ -215,26 +215,29 @@ public static class PressPolicy
     /// <summary>Goal-side distance at which a team-mate counts as behind the press, in metres.</summary>
     public const float CoverBehindMarginMeters = 0.5f;
 
+    /// <summary>Maximum lateral offset from the carrier-to-own-goal axis for a team-mate to count as behind the press.</summary>
+    public const float CoverMaxLateralMeters = 11f;
+
     /// <summary>
-    /// Depth of the presser's standing point when somebody covers behind him, in metres. Just outside the
-    /// execution layer's contact reach (≈1.24 m), so the presser arrives able to play the ball rather than
-    /// standing in the carrier's body.
+    /// Depth of the presser's standing point when somebody covers behind him, in metres. Inside the execution
+    /// layer's standing-tackle reach (1.60 × 0.75 = 1.20 m) and trigger range (1.30–1.58 × ReachRadius), so the
+    /// presser actually closes into tackle contact instead of braking short.
     /// </summary>
-    public const float PressStandoffMeters = 1.25f;
+    public const float PressStandoffMeters = 0.85f;
 
     /// <summary>
     /// Depth of the presser's standing point when he is alone, in metres. A lone defender jockeys: he
     /// keeps himself between the carrier and the goal instead of committing his body, because losing the
     /// tackle with nobody behind is how an unsupported press is beaten.
     /// </summary>
-    public const float DelayStandoffMeters = 3.2f;
+    public const float DelayStandoffMeters = 2.8f;
 
     /// <summary>
     /// Depth of the presser's standing point when the team has decided to <b>retreat</b> (A6.4), in metres.
     /// Deeper than a jockey on purpose: the side is getting back behind the ball, so the man on the ball
     /// shepherds him rather than holding him at tackling range.
     /// </summary>
-    public const float RetreatStandoffMeters = 5f;
+    public const float RetreatStandoffMeters = 4.5f;
 
     /// <summary>Bypass risk above which the lone presser jockeys instead of closing to contact range.</summary>
     public const float JockeyBypassRisk = 0.30f;
@@ -252,7 +255,13 @@ public static class PressPolicy
     private const float ScreenTravelReferenceMeters = 30f;
 
     /// <summary>Depth of the second defender's standing point, in metres.</summary>
-    public const float SupportStandoffMeters = 1.8f;
+    public const float SupportStandoffMeters = 1.05f;
+
+    /// <summary>Shared standing-tackle trigger multiplier inside execution's 1.60x reach, scaled by pressing aggression.</summary>
+    public static float TackleTriggerMultiplier(float pressingAggression01) => Math.Clamp(
+        1.45f + 0.20f * (pressingAggression01 - PlayerTendencyBaselines.PressingAggression),
+        1.30f,
+        1.58f);
 
     /// <summary>How far a jockeying second defender keeps from the carrier, in metres.</summary>
     public const float SupportDelayStandoffMeters = 3.8f;
@@ -405,7 +414,7 @@ public static class PressPolicy
                        !obs.IsTemporaryResponsibility &&
                        obs.TacticalJob == TacticalJob.CoverDefender;
 
-        bool hasCoverBehind = HasTeammateBehind(obs, presserXZ, goalSide) ||
+        bool hasCoverBehind = HasTeammateBehind(obs, presserXZ, carrierXZ, goalSide) ||
                               // A7.2: the elected second man has told this player he is behind him. The
                               // shout is about the caller's own position, not about the opponent, so it is
                               // the one team fact that can replace a geometry the presser could not see.
@@ -504,7 +513,8 @@ public static class PressPolicy
             {
                 Vector2 target = PressTarget(
                     obs, situation, pitch, SupportStandoffMeters, support: true);
-                float reach = obs.SelfAttributes.ReachRadius * 1.35f;
+                float reach = obs.SelfAttributes.ReachRadius *
+                              TackleTriggerMultiplier(obs.SelfTendencies.PressingAggression01);
                 float ballDistance = Vector2.Distance(
                     selfXZ, new Vector2(obs.PerceivedBallPosition.X, obs.PerceivedBallPosition.Z));
 
@@ -1121,9 +1131,11 @@ public static class PressPolicy
     private static bool HasTeammateBehind(
         in FootballerObservation obs,
         Vector2 presserXZ,
+        Vector2 carrierXZ,
         Vector2 goalSide)
     {
         IReadOnlyList<PerceivedEntity> visible = obs.VisiblePlayers;
+        Vector2 lateralAxis = new(-goalSide.Y, goalSide.X);
 
         for (int i = 0; i < visible.Count; i++)
         {
@@ -1134,6 +1146,9 @@ public static class PressPolicy
 
             Vector2 mateXZ = new(entity.EstimatedPosition.X, entity.EstimatedPosition.Z);
             if (Vector2.Distance(mateXZ, presserXZ) > CoverLinkMeters) continue;
+
+            float lateral = MathF.Abs(Vector2.Dot(mateXZ - carrierXZ, lateralAxis));
+            if (lateral > CoverMaxLateralMeters) continue;
 
             float behind = Vector2.Dot(mateXZ - presserXZ, goalSide);
             if (behind > CoverBehindMarginMeters) return true;

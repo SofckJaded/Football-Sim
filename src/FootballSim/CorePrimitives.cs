@@ -813,12 +813,16 @@ public enum TeamId
 /// <c>crispFlight</c> clamp in <c>CandidateGenerator</c>, 16-step decelerating-ray intercept scan in
 /// <c>IndividualAI.ComputeBallInterceptTarget</c>, live-reach paced <c>OneTwo</c> return weight in
 /// <c>CandidateGenerator</c>, and forward-run momentum preservation in <c>ReceptionPlanner</c> pre-kick guard.</item>
+/// <item><b>69</b> (2026-11-28): Defense Overhaul Phase 1 — <c>PressStandoffMeters</c> (0.85 m) and
+/// <c>SupportStandoffMeters</c> (1.05 m) inside tackle reach, lateral-corridor <c>HasTeammateBehind</c>
+/// (11 m), goal-side-aware <c>BallResponderElection</c> handoff, defensive sprint thresholds &amp; full-speed
+/// press/track closure, and open/pressed ball-carry speed factors (0.96 / 0.91).</item>
 /// </list>
 /// </summary>
 public static class SimulationVersion
 {
     /// <summary>Incremented when an AI/physics change makes trajectories differ from the previous version.</summary>
-    public const int AiBehaviour = 68;
+    public const int AiBehaviour = 69;
 
     /// <summary>Version of the <see cref="RandomStreams"/> derivation.</summary>
     public const int RandomStreamsDerivation = 1;
