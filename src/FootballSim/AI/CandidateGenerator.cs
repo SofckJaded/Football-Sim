@@ -4908,8 +4908,20 @@ public sealed class CandidateGenerator : IAiStateResettable
                 }
                 else
                 {
-                    chasePoint = PursuitPoint(
-                        ReachKinematics.FromObservation(obs), ballXZ, ballVelocityXZ) + ownGoalSide * 0.6f;
+                    if (ballVelocityXZ.LengthSquared() >= 0.5625f)
+                    {
+                        Vector2 interceptXZ = TimeToReachModel.ComputeBallInterceptTarget(
+                            ReachKinematics.FromObservation(obs), ballXZ, ballVelocityXZ, _pitch, out bool reachable);
+                        chasePoint = reachable
+                            ? interceptXZ
+                            : new Vector2(
+                                Math.Clamp(interceptXZ.X + ownGoalSide.X * 0.6f, -_pitch.HalfLength + 1f, _pitch.HalfLength - 1f),
+                                Math.Clamp(interceptXZ.Y + ownGoalSide.Y * 0.6f, -_pitch.HalfWidth + 1f, _pitch.HalfWidth - 1f));
+                    }
+                    else
+                    {
+                        chasePoint = ballXZ + ownGoalSide * 0.6f;
+                    }
                 }
 
                 Vector2 toBallDirect = chasePoint - selfXZ;
@@ -5310,7 +5322,8 @@ public sealed class CandidateGenerator : IAiStateResettable
 
             Vector2 toTarget = candidate.TargetXZ - selfXZ;
             float distance = toTarget.Length();
-            bool fullClose = candidate.Action is PressAction.SupportPress or PressAction.Track;
+            bool fullClose = candidate.Action is PressAction.SupportPress or PressAction.Track
+                or PressAction.Intercept or PressAction.BlockShot;
             Vector2 moveDir = fullClose
                 ? (distance > 0.6f
                     ? toTarget / distance
@@ -5326,10 +5339,17 @@ public sealed class CandidateGenerator : IAiStateResettable
             bool attemptTackle = candidate.WantsTackle && _tackleCooldown <= 0f;
             if (attemptTackle) _tackleCooldown = TackleCooldownSeconds;
 
-            bool urgent = distance > 2.5f && candidate.Action is PressAction.SupportPress
-                or PressAction.Cover or PressAction.Track or PressAction.Drop or PressAction.Screen;
+            bool urgent = candidate.Action == PressAction.Intercept ||
+                          (candidate.Action == PressAction.BlockShot && distance > 1.5f) ||
+                          (distance > 2.5f && candidate.Action is PressAction.SupportPress
+                              or PressAction.Cover or PressAction.Track or PressAction.Drop or PressAction.Screen);
+            Vector2 candidateFaceDir = candidate.Action == PressAction.BlockShot &&
+                                       candidate.TargetPlayerId > 0 &&
+                                       TryGetVisibleEntity(obs, candidate.TargetPlayerId, out Vector2 shooterXZ, out _)
+                ? SimMath.SafeNormalize(shooterXZ - selfXZ, faceDir)
+                : faceDir;
             var command = new FootballerCommand(
-                moveDir, faceDir, urgent, false, attemptTackle, false, false, Vector3.Zero,
+                moveDir, candidateFaceDir, urgent, false, attemptTackle, false, false, Vector3.Zero,
                 KickIntentType.None, Vector3.UnitX, 0f, 0f);
 
             _lastCandidates.Add(new UtilityCandidate(
@@ -5360,6 +5380,8 @@ public sealed class CandidateGenerator : IAiStateResettable
             PressAction.Cover => new CandidateKey(CandidateKind.Shape, TargetTag: "cover"),
             PressAction.Screen => new CandidateKey(CandidateKind.Shape, TargetTag: "screen"),
             PressAction.Track => new CandidateKey(CandidateKind.Job, TargetTag: "track"),
+            PressAction.Intercept => new CandidateKey(CandidateKind.Intercept, TargetTag: "defend"),
+            PressAction.BlockShot => new CandidateKey(CandidateKind.Challenge, candidate.TargetPlayerId, "blockshot"),
             PressAction.Drop => new CandidateKey(CandidateKind.Job, TargetTag: "drop"),
             PressAction.Hold => new CandidateKey(CandidateKind.Shape, TargetTag: "hold"),
             _ => CandidateKey.None

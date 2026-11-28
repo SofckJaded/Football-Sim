@@ -268,6 +268,128 @@ public static class TimeToReachModel
     }
 
     /// <summary>
+    /// Phase 3 (D6): solves where a player meets a rolling/decelerating ground ball when constant-velocity
+    /// <see cref="TrySolveInterception"/> cannot find an interception. Scans forward along the decelerating
+    /// ground-ball ray and reports whether the player reaches a sample point with at least
+    /// <paramref name="minArrivalLeadSeconds"/> to spare.
+    /// </summary>
+    public static bool TrySolveDeceleratingIntercept(
+        in ReachKinematics kinematics,
+        Vector2 ballXZ,
+        Vector2 ballVelocityXZ,
+        out Vector2 meetingPointXZ,
+        out float seconds,
+        float minArrivalLeadSeconds = 0f,
+        float stepSeconds = 0.25f,
+        int steps = 16,
+        bool useFullReachModel = false)
+    {
+        if (!SimMath.IsFinite(ballXZ) || !SimMath.IsFinite(ballVelocityXZ))
+        {
+            meetingPointXZ = ballXZ;
+            seconds = 0f;
+            return false;
+        }
+
+        float ballSpeed = ballVelocityXZ.Length();
+        if (ballSpeed < 0.75f)
+        {
+            meetingPointXZ = ballXZ;
+            seconds = 0f;
+            return false;
+        }
+
+        Vector2 ballDir = ballVelocityXZ / ballSpeed;
+        float sprintCap = MathF.Max(0.5f, SpeedCap(kinematics, sprint: true));
+        float reach = MathF.Max(0.05f, kinematics.ReachRadius);
+        const float approxGroundDecel = 4.6f;
+        float stopTime = ballSpeed / approxGroundDecel;
+        float lead = MathF.Max(0f, minArrivalLeadSeconds);
+
+        Vector2 bestPoint = ballXZ + ballDir * MathF.Min(ballSpeed * 0.5f, 18.0f);
+        float bestTime = MathF.Min(0.5f, stopTime);
+        float bestDeficit = float.PositiveInfinity;
+
+        for (int step = 1; step <= steps; step++)
+        {
+            float t = step * stepSeconds;
+            if (useFullReachModel && t > stopTime + 0.10f) break;
+
+            float tClamped = MathF.Min(t, stopTime);
+            float distAlong = ballSpeed * tClamped - 0.5f * approxGroundDecel * tClamped * tClamped;
+            Vector2 sampleXZ = ballXZ + ballDir * distAlong;
+
+            if (useFullReachModel)
+            {
+                float budget = t - lead;
+                if (budget <= 0f) continue;
+
+                ReachEstimate estimate = ToPoint(kinematics, sampleXZ, horizonSeconds: budget, sprint: true);
+                if (estimate.Reachable && estimate.Seconds <= budget)
+                {
+                    meetingPointXZ = sampleXZ;
+                    seconds = estimate.Seconds;
+                    return true;
+                }
+            }
+            else
+            {
+                float required = MathF.Max(0f, Vector2.Distance(kinematics.PositionXZ, sampleXZ) - reach);
+                float deficit = required - sprintCap * MathF.Max(0f, t - lead);
+                if (deficit <= 0f)
+                {
+                    meetingPointXZ = sampleXZ;
+                    seconds = t;
+                    return true;
+                }
+
+                if (deficit < bestDeficit)
+                {
+                    bestDeficit = deficit;
+                    bestPoint = sampleXZ;
+                    bestTime = t;
+                }
+            }
+        }
+
+        meetingPointXZ = bestPoint;
+        seconds = bestTime;
+        return false;
+    }
+
+    /// <summary>
+    /// Shared ball-intercept point used by both attacking receivers and defending ball responders:
+    /// uses constant-velocity interception when reachable, otherwise falls back to the 16-step
+    /// decelerating-ray scan (never static <paramref name="ballXZ"/> on a fast rolling pass).
+    /// </summary>
+    public static Vector2 ComputeBallInterceptTarget(
+        in ReachKinematics kinematics,
+        Vector2 ballXZ,
+        Vector2 ballVelXZ,
+        PitchDimensions pitch,
+        out bool reachable)
+    {
+        if (!SimMath.IsFinite(ballVelXZ) || ballVelXZ.Length() < 0.75f)
+        {
+            reachable = true;
+            return ClampToPitch(ballXZ, pitch);
+        }
+
+        if (TrySolveInterception(kinematics, ballXZ, ballVelXZ, out Vector2 meeting, out _, DefaultHorizonSeconds))
+        {
+            reachable = true;
+            return ClampToPitch(meeting, pitch);
+        }
+
+        reachable = TrySolveDeceleratingIntercept(kinematics, ballXZ, ballVelXZ, out Vector2 decelPoint, out _);
+        return ClampToPitch(decelPoint, pitch);
+    }
+
+    private static Vector2 ClampToPitch(Vector2 point, PitchDimensions pitch) => new(
+        Math.Clamp(point.X, -pitch.HalfLength + 1f, pitch.HalfLength - 1f),
+        Math.Clamp(point.Y, -pitch.HalfWidth + 1f, pitch.HalfWidth - 1f));
+
+    /// <summary>
     /// Averages <c>0.85 + 0.15 × cos(turn error)</c> over a trip of <paramref name="tripSeconds"/>,
     /// which is what the per-tick facing rotation amounts to when it is integrated. Public for the
     /// locomotion comparison test: the turn cost has to be checkable on its own, not just inferred.

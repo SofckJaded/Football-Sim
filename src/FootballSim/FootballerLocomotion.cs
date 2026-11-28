@@ -284,7 +284,8 @@ public sealed class FootballerExecutionSystem
         float dt,
         Func<int, int, Vector3, float, bool>? onTackleContactCallback = null,
         int tick = 0,
-        ReceptionAssistContext? receptionAssist = null)
+        ReceptionAssistContext? receptionAssist = null,
+        float homeAttackDirX = 1f)
     {
         _currentTick = tick;
         ContactEvents.Clear();
@@ -322,7 +323,7 @@ public sealed class FootballerExecutionSystem
         UpdateHeldBall(players, ball, dt);
 
         ResolvePlayerCollisions(players);
-        ResolveBallInteractions(players, ball, rng, dt, onTackleContactCallback);
+        ResolveBallInteractions(players, ball, rng, dt, onTackleContactCallback, homeAttackDirX);
     }
 
     private static void UpdateHeldBall(IReadOnlyList<FootballerState> players, BallState ball, float dt)
@@ -654,7 +655,8 @@ public sealed class FootballerExecutionSystem
         BallState ball,
         SeededRandom rng,
         float dt,
-        Func<int, int, Vector3, float, bool>? onTackleContactCallback)
+        Func<int, int, Vector3, float, bool>? onTackleContactCallback,
+        float homeAttackDirX = 1f)
     {
         ContactAttempts.Clear();
 
@@ -687,6 +689,7 @@ public sealed class FootballerExecutionSystem
         }
 
         FootballerState? bestChallenger = null;
+        bool bestIsReflexShotBlock = false;
         float bestChallengeScore = float.MinValue;
 
         // Audit F18: shielding is authoritative now. The holder protecting the ball with their body
@@ -694,6 +697,10 @@ public sealed class FootballerExecutionSystem
         // score (a real tackle only half of it). Without this, ShieldBall was written by the
         // controllers and never read.
         int? shieldingHolderId = FindShieldingHolder(players, ball, out TeamId shieldingTeam);
+
+        Vector2 ballVelXZ = new(ball.Velocity.X, ball.Velocity.Z);
+        float ballSpeedXZ = ballVelXZ.Length();
+        bool fastOpponentShot = KickIntents.IsShot(ball.LastPlay.Intent) || ballSpeedXZ > 16.0f;
 
         foreach (var p in players)
         {
@@ -705,43 +712,74 @@ public sealed class FootballerExecutionSystem
             // whole possession used to keep publishing the quality of a touch he made earlier.
             p.ControlQuality01 = 0f;
 
-            // The player who just controlled the ball has a short exclusive claim on it: a plain
-            // touch from anybody else (team-mate or opponent) is not allowed; a deliberate kick or a
-            // tackle is. This is what stops two players on the same spot from taking turns to
-            // teleport the ball between their feet on consecutive ticks.
-            bool plainTouchOnly = p.LastCommand.KickType == KickIntentType.None && !p.LastCommand.RequestTackle;
-            if (plainTouchOnly && _controlLockSeconds > 0f && _controlLockPlayerId >= 0 &&
-                p.Id != _controlLockPlayerId)
-            {
-                continue;
-            }
-
-            // A team-mate never nicks the ball off a player who is still on it. Team-mates used to
-            // compete in the same arbitration as opponents, so a second AI arriving at a loose ball
-            // could repeatedly steal it from its own carrier.
-            if (plainTouchOnly &&
-                p.Id != ball.LastTouchedByPlayerId &&
-                ball.LastTouchedByTeam == p.Team &&
-                ball.LastTouchedByPlayerId is int currentOwnerId &&
-                OwnerIsStillOnTheBall(players, currentOwnerId, ball))
-            {
-                continue;
-            }
-
-            // The player who just won a tackle cannot be tackled straight back: they get a short
-            // protected window to take the ball away or play it. This is what breaks the two-player
-            // tackle exchange (each winner was poked by the dispossessed player once he recovered).
-            if (_tackleShieldSeconds > 0f &&
-                _tackleShieldPlayerId >= 0 &&
-                p.Id != _tackleShieldPlayerId &&
-                p.Team != ball.LastTouchedByTeam &&
-                ball.LastTouchedByPlayerId == _tackleShieldPlayerId)
-            {
-                continue;
-            }
-
             Vector2 toBallXZ = new(ball.Position.X - p.Position.X, ball.Position.Z - p.Position.Z);
             float planarDist = toBallXZ.Length();
+            float verticalDelta = ball.Position.Y - p.Position.Y;
+            float facingAlignment = planarDist > 1e-4f
+                ? Vector2.Dot(toBallXZ / planarDist, p.FacingXZ)
+                : 1.0f;
+
+            bool plainTouchOnly = p.LastCommand.KickType == KickIntentType.None && !p.LastCommand.RequestTackle;
+
+            // Phase 3 (D11): reflex body block/deflection when a fast opponent shot enters a square-on
+            // defender's body cylinder (up to PlayerHeight), even during KickRecoveryTimer or control lock.
+            bool isReflexShotBlock = false;
+            if (plainTouchOnly &&
+                p.Role != TacticalRole.Goalkeeper &&
+                p.TackleRecoveryTimer <= 0f &&
+                fastOpponentShot &&
+                ballSpeedXZ > 0.5f &&
+                ball.LastTouchedByTeam is TeamId lastTeam &&
+                lastTeam != p.Team &&
+                planarDist <= p.Attributes.ReachRadius * 1.35f &&
+                verticalDelta >= BallContactRules.MinContactHeightDelta &&
+                verticalDelta <= FootballerState.PlayerHeight &&
+                facingAlignment >= -0.20f)
+            {
+                float defDirX = p.Team == TeamId.Home ? homeAttackDirX : -homeAttackDirX;
+                Vector2 ownGoalXZ = new(-defDirX * _pitch.HalfLength, 0f);
+                Vector2 ballXZ = new(ball.Position.X, ball.Position.Z);
+                Vector2 toOwnGoal = SimMath.SafeNormalize(ownGoalXZ - ballXZ, new Vector2(-defDirX, 0f));
+                if (Vector2.Dot(ballVelXZ / ballSpeedXZ, toOwnGoal) > 0.30f)
+                    isReflexShotBlock = true;
+            }
+
+            if (!isReflexShotBlock)
+            {
+                // The player who just controlled the ball has a short exclusive claim on it: a plain
+                // touch from anybody else (team-mate or opponent) is not allowed; a deliberate kick or a
+                // tackle is. This is what stops two players on the same spot from taking turns to
+                // teleport the ball between their feet on consecutive ticks.
+                if (plainTouchOnly && _controlLockSeconds > 0f && _controlLockPlayerId >= 0 &&
+                    p.Id != _controlLockPlayerId)
+                {
+                    continue;
+                }
+
+                // A team-mate never nicks the ball off a player who is still on it. Team-mates used to
+                // compete in the same arbitration as opponents, so a second AI arriving at a loose ball
+                // could repeatedly steal it from its own carrier.
+                if (plainTouchOnly &&
+                    p.Id != ball.LastTouchedByPlayerId &&
+                    ball.LastTouchedByTeam == p.Team &&
+                    ball.LastTouchedByPlayerId is int currentOwnerId &&
+                    OwnerIsStillOnTheBall(players, currentOwnerId, ball))
+                {
+                    continue;
+                }
+
+                // The player who just won a tackle cannot be tackled straight back: they get a short
+                // protected window to take the ball away or play it. This is what breaks the two-player
+                // tackle exchange (each winner was poked by the dispossessed player once he recovered).
+                if (_tackleShieldSeconds > 0f &&
+                    _tackleShieldPlayerId >= 0 &&
+                    p.Id != _tackleShieldPlayerId &&
+                    p.Team != ball.LastTouchedByTeam &&
+                    ball.LastTouchedByPlayerId == _tackleShieldPlayerId)
+                {
+                    continue;
+                }
+            }
 
             // A6.6: the keeper's handling privileges are a law, not a role. Outside his own penalty area, or
             // for a ball he may not handle (a team-mate's deliberate kick, his own release), he is an outfield
@@ -754,16 +792,20 @@ public sealed class FootballerExecutionSystem
             bool isReceivingOrDribbling = BallContactRules.IsReceivingOrDribbling(
                 ball.LastTouchedByTeam, ball.LastTouchedByPlayerId, p.Team, p.Id);
 
-            float effectiveReach = BallContactRules.ReachRadius(
-                p.Attributes.ReachRadius,
-                keeperMayHandle,
-                p.IsDiving,
-                p.LastCommand.RequestTackle,
-                isReceivingOrDribbling);
+            float effectiveReach = isReflexShotBlock
+                ? p.Attributes.ReachRadius * 1.35f
+                : BallContactRules.ReachRadius(
+                    p.Attributes.ReachRadius,
+                    keeperMayHandle,
+                    p.IsDiving,
+                    p.LastCommand.RequestTackle,
+                    isReceivingOrDribbling);
 
-            float maxVerticalReach = BallContactRules.MaxContactHeight(
-                keeperMayHandle,
-                p.IsJumping || p.LastCommand.KickType == KickIntentType.Header);
+            float maxVerticalReach = isReflexShotBlock
+                ? FootballerState.PlayerHeight
+                : BallContactRules.MaxContactHeight(
+                    keeperMayHandle,
+                    p.IsJumping || p.LastCommand.KickType == KickIntentType.Header);
 
             if (planarDist > effectiveReach)
             {
@@ -771,7 +813,6 @@ public sealed class FootballerExecutionSystem
                 continue;
             }
 
-            float verticalDelta = ball.Position.Y - p.Position.Y;
             if (!BallContactRules.IsHeightReachable(ball.Position.Y, p.Position.Y, maxVerticalReach))
             {
                 NoteAttempt(
@@ -783,11 +824,8 @@ public sealed class FootballerExecutionSystem
                 continue;
             }
 
-            float facingAlignment = planarDist > 1e-4f
-                ? Vector2.Dot(toBallXZ / planarDist, p.FacingXZ)
-                : 1.0f;
-
-            if (!BallContactRules.IsFacingTheBall(facingAlignment, isReceivingOrDribbling, keeperMayHandle))
+            if (!isReflexShotBlock &&
+                !BallContactRules.IsFacingTheBall(facingAlignment, isReceivingOrDribbling, keeperMayHandle))
             {
                 NoteAttempt(p, ContactRejectionReason.FacingAway, wantedContact);
                 continue;
@@ -799,7 +837,7 @@ public sealed class FootballerExecutionSystem
                 0.15f, 1.0f);
             p.ControlQuality01 = control;
 
-            if (!p.AvailableToKick)
+            if (!isReflexShotBlock && !p.AvailableToKick)
             {
                 NoteAttempt(p, ContactRejectionReason.InRecovery, wantedContact);
                 continue;
@@ -808,7 +846,7 @@ public sealed class FootballerExecutionSystem
             bool wantsImmediateStrike = p.LastCommand.KickType != KickIntentType.None ||
                                         p.LastCommand.RequestTackle ||
                                         keeperMayHandle;
-            if (!wantsImmediateStrike && p.DribbleTouchTimer > 0f && ball.LastTouchedByPlayerId == p.Id)
+            if (!isReflexShotBlock && !wantsImmediateStrike && p.DribbleTouchTimer > 0f && ball.LastTouchedByPlayerId == p.Id)
                 continue;
 
             // Give active tacklers a decisive +0.65 priority so defenders actually dispossess dribblers!
@@ -828,6 +866,7 @@ public sealed class FootballerExecutionSystem
 
             float challengeScore = control
                 + (p.LastCommand.RequestTackle ? 0.65f : 0f)
+                + (isReflexShotBlock ? 0.55f : 0f)
                 + (keeperMayHandle ? 0.35f : 0f)
                 + (ball.LastTouchedByPlayerId == p.Id ? 0.12f : 0f)
                 + shieldAdjustment
@@ -840,6 +879,7 @@ public sealed class FootballerExecutionSystem
             {
                 bestChallengeScore = challengeScore;
                 bestChallenger = p;
+                bestIsReflexShotBlock = isReflexShotBlock;
             }
         }
 
@@ -879,8 +919,38 @@ public sealed class FootballerExecutionSystem
             return;
         }
 
-        ExecuteBallContact(bestChallenger, players, ball, rng);
+        if (bestIsReflexShotBlock)
+            ExecuteReflexShotBlock(bestChallenger, ball, homeAttackDirX);
+        else
+            ExecuteBallContact(bestChallenger, players, ball, rng);
         MarkAttemptExecuted(bestChallenger.Id);
+    }
+
+    private void ExecuteReflexShotBlock(FootballerState player, BallState ball, float homeAttackDirX)
+    {
+        float defDirX = player.Team == TeamId.Home ? homeAttackDirX : -homeAttackDirX;
+        Vector2 ownGoalXZ = new(-defDirX * _pitch.HalfLength, 0f);
+        Vector2 ballXZ = new(ball.Position.X, ball.Position.Z);
+        Vector2 playerXZ = new(player.Position.X, player.Position.Z);
+        Vector2 awayFromOwnGoal = SimMath.SafeNormalize(ballXZ - ownGoalXZ, new Vector2(defDirX, 0f));
+        Vector2 offBody = SimMath.SafeNormalize(ballXZ - playerXZ, player.FacingXZ);
+        float lateralSign = ballXZ.Y >= 0f ? 1f : -1f;
+        Vector2 deflectDir = SimMath.SafeNormalize(
+            awayFromOwnGoal * 0.60f + offBody * 0.45f + new Vector2(0f, lateralSign * 0.35f),
+            awayFromOwnGoal);
+
+        float incomingSpeed = new Vector2(ball.Velocity.X, ball.Velocity.Z).Length();
+        float deflectSpeed = Math.Clamp(incomingSpeed * 0.32f, 3.5f, 9.5f);
+        float deflectY = Math.Clamp(ball.Velocity.Y * 0.25f, 0.5f, 3.5f);
+
+        ball.Velocity = new Vector3(deflectDir.X * deflectSpeed, deflectY, deflectDir.Y * deflectSpeed);
+        ball.AngularVelocity = Vector3.Zero;
+        ball.LastTouchedByPlayerId = player.Id;
+        ball.LastTouchedByTeam = player.Team;
+        player.DribbleTouchTimer = 0.08f;
+        player.KickRecoveryTimer = 0.12f;
+        player.LastExecutionDiagnostic = "ReflexShotBlock";
+        EmitContact(player, BallContactKind.Collection, ball);
     }
 
     /// <summary>

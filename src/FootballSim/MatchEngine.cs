@@ -863,7 +863,8 @@ public sealed class MatchSimulationEngine
                 _players, Ball, _executionRng, dt,
                 _tackleFoulCallback,
                 CurrentTick,
-                new ReceptionAssistContext(possession.State, possession.IntendedReceiverId, humanPlayerId));
+                new ReceptionAssistContext(possession.State, possession.IntendedReceiverId, humanPlayerId),
+                homeDirX);
 
             // Audit F14: the first touch after a restart IS the restart's play. Stamp it with the
             // restart kind so the rules engine can apply the Law 11 exemptions (no offside from a
@@ -977,7 +978,7 @@ public sealed class MatchSimulationEngine
         TeamBelief belief = team == TeamId.Home ? _homeBelief : _awayBelief;
         int elected = PressPolicy.ElectSupportPresser(
             team, _players, belief,
-            _ballResponderElection.GetResponder(team), carrierId, humanPlayerId);
+            _ballResponderElection.GetResponder(team), carrierId, humanPlayerId, _pitch);
 
         // Zero is a real answer ("nobody may step in"): publish it so the observation does not fall back
         // to each defender's noisy independent resolution.

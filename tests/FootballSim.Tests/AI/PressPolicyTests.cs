@@ -213,7 +213,8 @@ public sealed class PressPolicyTests
         {
             Opponent(CarrierId, TacticalRole.CentralMidfielder, carrierXZ),
             Opponent(21, TacticalRole.Striker, new Vector2(-25f, 6f)),
-            Mate(PresserId, TacticalRole.DefensiveMidfielder, new Vector2(-11f, 1f))
+            Mate(PresserId, TacticalRole.DefensiveMidfielder, new Vector2(-11f, 1f)),
+            Mate(CoverMateId, TacticalRole.CenterBack, new Vector2(-13f, -2f))
         };
 
         var observation = Observe(
@@ -221,7 +222,7 @@ public sealed class PressPolicyTests
             carrierXZ: carrierXZ, jobAnchor: new Vector3(0f, 0f, -5f));
 
         PressSituation situation = PressPolicy.BuildSituation(observation, Pitch);
-        Assert.False(situation.IsSupport, "a central midfielder is not one of the two second-man roles");
+        Assert.False(situation.IsSupport, "the nearer centre-back is the elected second man");
         Assert.False(situation.IsCover);
 
         Span<PressCandidate> buffer = stackalloc PressCandidate[PressPolicy.MaxCandidates];

@@ -821,12 +821,16 @@ public enum TeamId
 /// ball-side horizontal shift and tighter defending <c>widthScale</c> in <c>ComputePlayerAnchor</c>, live
 /// <c>Anchor.Z</c> refresh with weak-side full-back far-post tuck in <c>TeamJobCoordinator</c>, and scoping
 /// 8.5 m spacing repulsion to in-possession only (2.2 m personal separation when defending).</item>
+/// <item><b>71</b> (2026-11-28): Defense Overhaul Phase 3 — shared decelerating-ray intercept solver in
+/// <c>TimeToReachModel</c>, defending responder decelerating intercept, non-responder <c>PressAction.Intercept</c>
+/// (at most 1 per pass), <c>PressAction.BlockShot</c> + <c>ReflexShotBlock</c> body deflection in
+/// <c>FootballerLocomotion</c>, and expanded <c>PressPolicy</c> support/screen roles (<c>MaxCandidates = 2</c>).</item>
 /// </list>
 /// </summary>
 public static class SimulationVersion
 {
     /// <summary>Incremented when an AI/physics change makes trajectories differ from the previous version.</summary>
-    public const int AiBehaviour = 70;
+    public const int AiBehaviour = 71;
 
     /// <summary>Version of the <see cref="RandomStreams"/> derivation.</summary>
     public const int RandomStreamsDerivation = 1;

@@ -275,7 +275,7 @@ public sealed class TacticalUtilityAiController : IFootballerController, IAiStat
         // Only the receiving branch of the off-ball candidate set reads this (a press target comes from the
         // press model), so the defending fallback is the ball's own position and carries no lead.
         Vector2 myInterceptXZ = obs.PossessingTeam == obs.SelfTeam
-            ? ComputeBallInterceptTarget(ReachKinematics.FromObservation(obs), ballXZ, ballVelXZ, _pitch)
+            ? TimeToReachModel.ComputeBallInterceptTarget(ReachKinematics.FromObservation(obs), ballXZ, ballVelXZ, _pitch, out _)
             : ballXZ;
 
         // Audit F10: responder election is match-level (one per team, time-to-reach + hysteresis,
@@ -554,7 +554,7 @@ public sealed class TacticalUtilityAiController : IFootballerController, IAiStat
         }
 
         float myInterceptXZ = Vector2.Distance(selfXZ, obs.PossessingTeam == obs.SelfTeam
-            ? ComputeBallInterceptTarget(ReachKinematics.FromObservation(obs), ballXZ, ballVelXZ, _pitch)
+            ? TimeToReachModel.ComputeBallInterceptTarget(ReachKinematics.FromObservation(obs), ballXZ, ballVelXZ, _pitch, out _)
             : ballXZ + ballVelXZ * 0.12f);
         bool selfJustPassedBall = obs.BallLastTouchedByPlayerId == obs.SelfId && ballVelXZ.Length() > 9.5f;
         float myEffectiveDist = myInterceptXZ + (selfJustPassedBall ? 18.0f : 0f);
@@ -564,7 +564,7 @@ public sealed class TacticalUtilityAiController : IFootballerController, IAiStat
             if (entity.Team != obs.SelfTeam || entity.Role == TacticalRole.Goalkeeper) continue;
             Vector2 mateXZ = new(entity.EstimatedPosition.X, entity.EstimatedPosition.Z);
             Vector2 mateInterceptXZ = obs.PossessingTeam == obs.SelfTeam
-                ? ComputeBallInterceptTarget(ReachKinematics.FromEntity(entity), ballXZ, ballVelXZ, _pitch)
+                ? TimeToReachModel.ComputeBallInterceptTarget(ReachKinematics.FromEntity(entity), ballXZ, ballVelXZ, _pitch, out _)
                 : ballXZ + ballVelXZ * 0.12f;
 
             float mateDistToBall = Vector2.Distance(mateXZ, ballXZ);
@@ -579,64 +579,6 @@ public sealed class TacticalUtilityAiController : IFootballerController, IAiStat
         }
 
         return true;
-    }
-
-    private static Vector2 ComputeBallInterceptTarget(
-        in ReachKinematics kinematics,
-        Vector2 ballXZ,
-        Vector2 ballVelXZ,
-        PitchDimensions pitch)
-    {
-        // A ball barely moving is not a moving target: aiming at where it is keeps the chase honest
-        // and avoids solving a meeting that the reach model would report as already reached.
-        if (!SimMath.IsFinite(ballVelXZ) || ballVelXZ.Length() < 0.75f)
-            return ClampToPitch(ballXZ, pitch);
-
-        // A2.1: the meeting is solved with the same reach model the responder election uses, so the
-        // player who was elected is also the player who was measured as able to get there.
-        if (TimeToReachModel.TrySolveInterception(
-                kinematics, ballXZ, ballVelXZ, out Vector2 meeting, out _,
-                TimeToReachModel.DefaultHorizonSeconds))
-        {
-            return ClampToPitch(meeting, pitch);
-        }
-
-        // Constant-velocity interception returned unreachable (often because grass deceleration is not
-        // modelled in TrySolveInterception). Scan forward along the decelerating ground-ball ray across
-        // 0.25..4.00 s to find the earliest reachable convergence point (or minimum-deficit point),
-        // avoiding early local-minimum traps that steer laterally back toward the passer.
-        float ballSpeed = ballVelXZ.Length();
-        Vector2 ballDir = ballVelXZ / ballSpeed;
-        float sprintCap = MathF.Max(0.5f, TimeToReachModel.SpeedCap(kinematics, sprint: true));
-        float reach = MathF.Max(0.05f, kinematics.ReachRadius);
-        // Effective rolling deceleration on grass across 10-19 m/s ground passes (~4.6 m/s^2).
-        const float approxGroundDecel = 4.6f;
-        float stopTime = ballSpeed / approxGroundDecel;
-
-        Vector2 bestPoint = ballXZ + ballDir * MathF.Min(ballSpeed * 0.5f, 18.0f);
-        float bestDeficit = float.PositiveInfinity;
-        for (int step = 1; step <= 16; step++)
-        {
-            float t = step * 0.25f;
-            float tClamped = MathF.Min(t, stopTime);
-            float distAlong = ballSpeed * tClamped - 0.5f * approxGroundDecel * tClamped * tClamped;
-            Vector2 sampleXZ = ballXZ + ballDir * distAlong;
-            float required = MathF.Max(0f, Vector2.Distance(kinematics.PositionXZ, sampleXZ) - reach);
-            float deficit = required - sprintCap * t;
-            if (deficit <= 0f)
-            {
-                bestPoint = sampleXZ;
-                break;
-            }
-
-            if (deficit < bestDeficit)
-            {
-                bestDeficit = deficit;
-                bestPoint = sampleXZ;
-            }
-        }
-
-        return ClampToPitch(bestPoint, pitch);
     }
 
     private static Vector2 ClampToPitch(Vector2 point, PitchDimensions pitch) => new(
