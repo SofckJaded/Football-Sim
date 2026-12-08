@@ -379,9 +379,15 @@ public sealed class FootballerExecutionSystem
 
         bool sprinting = cmd.Sprint && cmd.DesiredMoveDirectionXZ.LengthSquared() > 0.05f && p.TackleRecoveryTimer <= 0f;
         if (sprinting)
-            p.Stamina01 = MathF.Max(0.15f, p.Stamina01 - (0.011f / p.Attributes.StaminaCapacity) * dt);
+        {
+            p.Stamina01 = MathF.Max(0.15f, p.Stamina01 - (0.0031f / p.Attributes.StaminaCapacity) * dt);
+        }
         else
-            p.Stamina01 = MathF.Min(1.0f, p.Stamina01 + 0.0045f * dt);
+        {
+            float horizSpeedSq = p.Velocity.X * p.Velocity.X + p.Velocity.Z * p.Velocity.Z;
+            float recoverRate = horizSpeedSq <= 2.25f ? 0.0072f : 0.0052f;
+            p.Stamina01 = MathF.Min(1.0f, p.Stamina01 + recoverRate * dt);
+        }
 
         Vector2 desiredFace = cmd.DesiredFacingDirectionXZ.LengthSquared() > 1e-4f
             ? Vector2.Normalize(cmd.DesiredFacingDirectionXZ)
@@ -419,9 +425,10 @@ public sealed class FootballerExecutionSystem
                             distToBallXZ <= p.Attributes.ReachRadius * 1.8f;
         if (carryingBall)
         {
+            float dribbling01 = p.Attributes.Dribbling01;
             baseMaxSpeed *= NearestOpponentDistance(players, p) <= BallContactRules.PressedDribbleRadiusMeters
-                ? BallContactRules.DribbleSpeedFactor
-                : BallContactRules.OpenDribbleSpeedFactor;
+                ? (0.86f + 0.08f * dribbling01)
+                : (0.93f + 0.05f * dribbling01);
         }
 
         // Audit F18: shielding is a real protective stance — the carrier is slower while using their
@@ -463,10 +470,12 @@ public sealed class FootballerExecutionSystem
             Vector2 toIntercept = interceptSpotXZ - new Vector2(p.Position.X, p.Position.Z);
             float interceptDist = toIntercept.Length();
 
-            if (interceptDist > 0.20f && interceptDist < 3.8f)
+            float assistSkill01 = Math.Clamp((p.Attributes.FirstTouch01 - 0.48f) / 0.34f, 0f, 1f);
+            float maxAssistDist = 1.60f + 2.20f * assistSkill01;
+            if (interceptDist > 0.20f && interceptDist < maxAssistDist)
             {
                 Vector2 assistDir = toIntercept / interceptDist;
-                float assistBlend = 0.78f;
+                float assistBlend = 0.36f + 0.42f * assistSkill01;
 
                 if (receptionAssist is { } context && context.HumanPlayerId == p.Id)
                 {
@@ -859,7 +868,8 @@ public sealed class FootballerExecutionSystem
                 float holderSpeed = new Vector2(p.Velocity.X, p.Velocity.Z).Length();
                 // Full shield leverage when planted/slow (<= 2.0 m/s); reduced to half when driving forward at pace (>= 4.0 m/s).
                 float shieldStanceScale = 1f - 0.5f * Math.Clamp((holderSpeed - 2.0f) / 2.0f, 0f, 1f);
-                shieldAdjustment += BallContactRules.ShieldContestBonus * shieldStanceScale;
+                shieldAdjustment += BallContactRules.ShieldContestBonus * shieldStanceScale
+                                    * (0.75f + 0.30f * p.Attributes.Dribbling01);
             }
             if (shieldingHolderId is int shieldedId && p.Id != shieldedId && p.Team != shieldingTeam)
             {
@@ -868,10 +878,10 @@ public sealed class FootballerExecutionSystem
             }
 
             float challengeScore = control
-                + (p.LastCommand.RequestTackle ? 0.65f : 0f)
+                + (p.LastCommand.RequestTackle ? (0.42f + 0.30f * p.Attributes.Tackling01) : 0f)
                 + (isReflexShotBlock ? 0.55f : 0f)
                 + (keeperMayHandle ? 0.35f : 0f)
-                + (ball.LastTouchedByPlayerId == p.Id ? 0.12f : 0f)
+                + (ball.LastTouchedByPlayerId == p.Id ? (0.06f + 0.08f * p.Attributes.Dribbling01) : 0f)
                 + shieldAdjustment
                 + rng.NextRange(-0.02f, 0.02f);
 
@@ -908,7 +918,8 @@ public sealed class FootballerExecutionSystem
                     other.KickRecoveryTimer = 0.55f;
                     other.Balance01 = MathF.Max(0.25f, other.Balance01 - 0.40f);
                     float speed = bestChallenger.Velocity.Length();
-                    float severity = (speed / 8.5f) * (1.05f - bestChallenger.ControlQuality01);
+                    float tackleTechniqueScale = 1.20f - 0.25f * bestChallenger.Attributes.Tackling01;
+                    float severity = (speed / 8.5f) * (1.05f - bestChallenger.ControlQuality01) * tackleTechniqueScale;
                     restartTriggered |= onTackleContactCallback?.Invoke(bestChallenger.Id, other.Id, other.Position, severity) == true;
                 }
             }
@@ -1221,15 +1232,24 @@ public sealed class FootballerExecutionSystem
                 strikeNote = acrossBody ? " OffFoot" : " StrongFoot";
             }
 
-            float effectiveAccuracy = player.Attributes.FootAccuracy01 *
-                                      alignmentQuality *
-                                      footPenalty *
-                                      (1.0f - 0.15f * pressure01 * (1.0f - player.Attributes.Composure01));
+            float fatigue01 = 1.0f - Math.Clamp(player.Stamina01, 0f, 1f);
+            float pressurePenalty = 0.32f * pressure01 * (1.0f - player.Attributes.Composure01);
+            float fatiguePenalty = _cognitiveError ? 0.14f * fatigue01 : 0f;
+            float effectiveAccuracy = Math.Clamp(
+                player.Attributes.FootAccuracy01 * alignmentQuality * footPenalty * (1.0f - pressurePenalty - fatiguePenalty),
+                0.15f, 1.0f);
 
             player.FacingXZ = aimXZ;
 
-            float maxAngularErrorRad = (1.0f - effectiveAccuracy) * 0.04f;
-            float angularError = rng.NextGaussian(0f, maxAngularErrorRad * 0.4f);
+            // Non-linear execution scatter: elite/default passers (>= 0.78) stay crisp (~0.8° 1σ), while
+            // lower-tier players (< 0.78) accumulate noticeably wider directional and pass-weight errors.
+            float skillDeficit = MathF.Max(0f, 0.78f - effectiveAccuracy);
+            float maxAngularErrorRad = (1.0f - effectiveAccuracy) * (isShotIntent ? 0.24f : 0.18f)
+                                       + skillDeficit * (isShotIntent ? 0.90f : 1.15f);
+            float angularError = Math.Clamp(
+                rng.NextGaussian(0f, maxAngularErrorRad * 0.50f),
+                -maxAngularErrorRad * 1.45f,
+                maxAngularErrorRad * 1.45f);
             float cosE = MathF.Cos(angularError);
             float sinE = MathF.Sin(angularError);
             Vector2 actualDirXZ = new(
@@ -1237,6 +1257,18 @@ public sealed class FootballerExecutionSystem
                 aimXZ.X * sinE + aimXZ.Y * cosE);
 
             float power01 = Math.Clamp(cmd.KickPower01, 0.15f, 1.0f);
+            bool isPassIntent = cmd.KickType is KickIntentType.GroundPass or KickIntentType.ThroughPass
+                or KickIntentType.DrivenPass or KickIntentType.LoftedPass
+                or KickIntentType.LobbedThroughPass or KickIntentType.Cross;
+            if (isPassIntent)
+            {
+                float maxPowerError = (1.0f - effectiveAccuracy) * 0.18f + skillDeficit * 1.15f;
+                float powerNoise = Math.Clamp(
+                    rng.NextGaussian(0f, maxPowerError * 0.50f),
+                    -maxPowerError * 1.45f,
+                    maxPowerError * 1.45f);
+                power01 = Math.Clamp(power01 + powerNoise, 0.15f, 1.0f);
+            }
 
             Vector3 launchVel;
             Vector3 launchSpin = Vector3.Zero;
@@ -1364,7 +1396,9 @@ public sealed class FootballerExecutionSystem
         // the ball away on its first touch and made the ball jitter whenever players converged.
         bool isMoving = cmd.DesiredMoveDirectionXZ.LengthSquared() > 1e-4f;
         Vector2 controlDirXZ = isMoving ? Vector2.Normalize(cmd.DesiredMoveDirectionXZ) : player.FacingXZ;
-        float sweetSpotLeadDist = !isMoving ? 0.30f : (cmd.Sprint ? 0.53f : 0.42f);
+        float sweetSpotLeadDist = !isMoving
+            ? 0.30f
+            : (cmd.Sprint ? 0.53f + (1.0f - player.Attributes.Dribbling01) * 0.14f : 0.42f);
 
         Vector2 ballXZ = new(ball.Position.X, ball.Position.Z);
         Vector2 playerXZ = new(player.Position.X, player.Position.Z);
@@ -1400,10 +1434,11 @@ public sealed class FootballerExecutionSystem
             Vector2 incomingXZ = new(ball.Velocity.X, ball.Velocity.Z);
             float incomingSpeed = incomingXZ.Length();
 
-            // Incoming pace retained by the touch: near zero for a clean trap, up to ~30 % for a
-            // bad one — never the whole pass speed.
+            // Incoming pace retained by the touch: near zero for a clean trap, heavier bobble for low-touch
+            // or pressed amateurs (neutral for controlQuality >= 0.72 so elite/default touches stay crisp).
+            float bobbleScale = 0.30f + 0.65f * MathF.Max(0f, 0.72f - controlQuality);
             Vector2 retained = incomingSpeed > 1e-4f
-                ? incomingXZ * ((1f - controlQuality) * 0.30f)
+                ? incomingXZ * ((1f - controlQuality) * bobbleScale)
                 : Vector2.Zero;
 
             // Gentle settle velocity toward the sweet spot (no position jump): a ball already past

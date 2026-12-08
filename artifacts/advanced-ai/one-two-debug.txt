@@ -1,0 +1,197 @@
+=== One-Two / Tight-Space Debug Report (ai81-rs1) ===
+Scenario     : one-two debug (space-sprint)
+Ticks run    : 360 (6.00s)
+Combinations : published=0 (OneTwo=0), continued=0 (OneTwo=0), expired=0, abandonedInit=0, abandonedRecv=0, possEnded=0
+Passes       : total=2, completed=2, ballEarly(dEta<-0.15s)=0
+
+--- PASS TABLE ---
+No  Tick  Pass      Tag         Pwr  Spd   Dist  BallETA RecvETA dETA   Overrun Outcome
+#1      1 # 7->#8   ToFeet      0.35  11.9   4.9   0.43s   0.00s  +0.43  +26.8m COMPLETED
+#2     42 # 8->#7   ToSpace     0.60  14.8  16.6   1.62s   1.58s  +0.04  +24.0m COMPLETED
+
+--- PASS FORENSICS ---
+Pass #1 @ t=1 (0.02s): #7(id 107) -> #8(id 108) action=Pass(GroundPass)ToPartner tag=ToFeet intent=GroundPass score=1.00 [heuristic]
+  Geom     : passer=(-8.0,19.4) origin=(-8.0,18.9) target=(-8.0,14.0) recv=(-8.0,14.0) recvVel=(0.0,0.0) opp=(-5.0,17.2)
+  Timing   : pwr=0.35 spd=11.9m/s dist=4.9m recvStartToTgt=0.0m ballETA=0.43s(closest=0.08m) recvETA=0.00s dETA=+0.43s rest=(-7.9,-12.8) overrun=+26.8m
+  Contract : none
+  Outcome  : COMPLETED (by #108(Collection) at (-8.0,15.1) dTarget=1.1m) | minBallToRecv=1.06m recvDistToTgtAtEnd=0.02m recvAct=StaticTrap recvRef=
+Pass #2 @ t=42 (0.70s): #8(id 108) -> #7(id 107) action=Pass(ThroughPass)To#107 tag=ToSpace intent=ThroughPass score=0.66 [P=0.63 G=1.03 L=0.92 Pref=+0.36]
+  Geom     : passer=(-8.0,14.0) origin=(-7.9,14.3) target=(7.9,19.4) recv=(-6.0,19.4) recvVel=(5.5,0.0) opp=(-5.0,17.2)
+  Timing   : pwr=0.60 spd=14.8m/s dist=16.6m recvStartToTgt=13.9m ballETA=1.62s(closest=0.04m) recvETA=1.58s dETA=+0.04s rest=(30.7,26.9) overrun=+24.0m
+  Contract : none
+  Outcome  : COMPLETED (by #107(Collection) at (9.5,20.0) dTarget=1.7m) | minBallToRecv=1.21m recvDistToTgtAtEnd=0.78m recvAct=ReceiveStride recvRef=
+  RunnerUp : DriveWithBall:forward(#0)=0.88 [P=1.00 G=0.89 L=0.00 Pr=-0.01] | TakeOnDefender:beat(#0)=0.50 [P=1.00 G=0.51 L=0.00 Pr=-0.01]
+
+--- EVENT TIMELINE ---
+  t=    1 PASS #1  #7->#8 tag=ToFeet intent=GroundPass pwr=0.35 spd=11.9m/s dist=4.9m ballEta=0.43s recvEta=0.00s dEta=+0.43s overrun=+26.8m
+  t=   21 PASS #1  RESULT=COMPLETED (by #108(Collection) at (-8.0,15.1) dTarget=1.1m) minBallToRecv=1.06m recvAct=StaticTrap recvRef=
+  t=   42 PASS #2  #8->#7 tag=ToSpace intent=ThroughPass pwr=0.60 spd=14.8m/s dist=16.6m ballEta=1.62s recvEta=1.58s dEta=+0.04s overrun=+24.0m
+  t=  158 PASS #2  RESULT=COMPLETED (by #107(Collection) at (9.5,20.0) dTarget=1.7m) minBallToRecv=1.21m recvAct=ReceiveStride recvRef=
+
+--- PERIODIC AI SNAPSHOTS ---
+  t=   1 ball=(-8.0,18.7) poss=InFlightPass(#0) | #7@(-8.0,19.4)[Pass(GroundPass)ToPartner:ToFeet=1.00] | #8@(-8.0,14.0)[StaticWait=0.00]
+  t=  20 ball=(-8.0,15.2) poss=InFlightPass(#0) | #7@(-7.5,19.4)[DrillForwardRun=1.00] | #8@(-8.0,14.0)[StaticTrap=0.00]
+  t=  40 ball=(-7.9,14.3) poss=Controlled(#108) | #7@(-6.2,19.4)[DrillForwardRun=1.00] | #8@(-8.0,14.0)[WaitSpacePass=0.00 bestPass=none rej=space-race-lost,space-race-lost,space-race-lost]
+  t=  60 ball=(-3.7,15.6) poss=InFlightPass(#0) | #7@(-4.4,19.4)[ReceiveStride:stride=0.55] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t=  80 ball=(0.0,16.9) poss=InFlightPass(#0) | #7@(-1.9,19.5)[ReceiveEscape:escape=0.70] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 100 ball=(3.2,17.9) poss=InFlightPass(#0) | #7@(0.9,19.5)[ReceiveKill:kill=0.44] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 120 ball=(5.8,18.8) poss=InFlightPass(#0) | #7@(3.3,19.7)[ReceiveStride:stride=0.41] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 140 ball=(7.9,19.5) poss=InFlightPass(#0) | #7@(6.0,19.8)[ReceiveStride:stride=0.40] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 160 ball=(9.9,20.1) poss=Controlled(#107) | #7@(8.7,20.0)[Job:BallResponder:BallResponder=1.59 bestPass=none] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 180 ball=(11.6,19.8) poss=Controlled(#107) | #7@(11.0,20.0)[DriveWithBall:forward=1.28 bestPass=none rej=space-race-lost] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 200 ball=(13.8,18.9) poss=Controlled(#107) | #7@(13.3,19.2)[DriveWithBall:forward=1.28 bestPass=none rej=lane-blocked,low-completion] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 220 ball=(16.2,17.5) poss=Controlled(#107) | #7@(15.6,17.9)[DriveWithBall:forward=1.12 bestPass=none rej=lane-blocked,low-completion] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 240 ball=(18.4,16.2) poss=Controlled(#107) | #7@(17.9,16.5)[DriveWithBall:forward=1.28 bestPass=none rej=lane-blocked,low-completion] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 260 ball=(20.7,14.8) poss=Controlled(#107) | #7@(20.2,15.1)[DriveWithBall:forward=1.12 bestPass=none rej=lane-blocked,low-completion] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 280 ball=(23.0,13.4) poss=Controlled(#107) | #7@(22.5,13.8)[DriveWithBall:forward=1.28 bestPass=none rej=lane-blocked,low-completion] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 300 ball=(25.3,12.1) poss=Controlled(#107) | #7@(24.8,12.4)[DriveWithBall:forward=1.28 bestPass=none rej=out-of-range] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+
+=== One-Two / Tight-Space Debug Report (ai81-rs1) ===
+Scenario     : one-two debug (one-two-contract)
+Ticks run    : 360 (6.00s)
+Combinations : published=1 (OneTwo=1), continued=1 (OneTwo=1), expired=0, abandonedInit=0, abandonedRecv=0, possEnded=0
+Passes       : total=2, completed=2, ballEarly(dEta<-0.15s)=0
+
+--- PASS TABLE ---
+No  Tick  Pass      Tag         Pwr  Spd   Dist  BallETA RecvETA dETA   Overrun Outcome
+#1      1 # 7->#8   ToFeet      0.35  11.9   4.9   0.45s   0.00s  +0.45  +26.8m COMPLETED
+#2     38 # 8->#7   ToRun       0.45  13.1  11.6   1.17s   1.00s  +0.16  +23.7m COMPLETED
+
+--- PASS FORENSICS ---
+Pass #1 @ t=1 (0.02s): #7(id 107) -> #8(id 108) action=Pass(GroundPass)ToPartner tag=ToFeet intent=GroundPass score=1.00 [heuristic]
+  Geom     : passer=(-8.0,19.4) origin=(-8.0,18.9) target=(-8.0,14.0) recv=(-8.0,14.0) recvVel=(0.0,0.0) opp=(-5.0,17.2)
+  Timing   : pwr=0.35 spd=11.9m/s dist=4.9m recvStartToTgt=0.0m ballETA=0.45s(closest=0.05m) recvETA=0.00s dETA=+0.45s rest=(-8.3,-12.8) overrun=+26.8m
+  Contract : AS_INIT OneTwo #1 team Home: #107→#108 region (2.5,19.4) r3.0 meet t106 t1 (heard t19, until t196) conf 0.88
+  Outcome  : COMPLETED (by #108(Collection) at (-8.0,15.1) dTarget=1.1m) | minBallToRecv=1.07m recvDistToTgtAtEnd=0.04m recvAct=StaticTrap recvRef=
+Pass #2 @ t=38 (0.63s): #8(id 108) -> #7(id 107) action=Pass(ThroughPass)To#107 tag=ToRun intent=ThroughPass score=0.82 [P=0.73 G=0.99 L=0.92 Pref=+0.36]
+  Geom     : passer=(-8.0,14.0) origin=(-7.9,14.3) target=(2.5,19.4) recv=(-6.4,19.4) recvVel=(5.0,0.0) opp=(-5.0,17.2)
+  Timing   : pwr=0.45 spd=13.1m/s dist=11.6m recvStartToTgt=8.9m ballETA=1.17s(closest=0.04m) recvETA=1.00s dETA=+0.16s rest=(23.8,29.7) overrun=+23.7m
+  Contract : none
+  Outcome  : COMPLETED (by #107(Collection) at (1.2,18.8) dTarget=1.4m) | minBallToRecv=1.23m recvDistToTgtAtEnd=2.43m recvAct=ReceiveStride recvRef=
+  RunnerUp : DriveWithBall:forward(#0)=0.98 [P=1.00 G=0.99 L=0.00 Pr=-0.01] | TakeOnDefender:beat(#0)=0.50 [P=1.00 G=0.51 L=0.00 Pr=-0.01]
+
+--- EVENT TIMELINE ---
+  t=    1 CONTRACT_PUB  #1 OneTwo init=#107(-8.0,19.4) -> recv=#108(-8.0,14.0) return=(2.5,19.4) r=3.0m meet=t106 (+1.75s) heard=t19 conf=0.88
+  t=    1 PASS #1  #7->#8 tag=ToFeet intent=GroundPass pwr=0.35 spd=11.9m/s dist=4.9m ballEta=0.45s recvEta=0.00s dEta=+0.45s overrun=+26.8m
+  t=   21 PASS #1  RESULT=COMPLETED (by #108(Collection) at (-8.0,15.1) dTarget=1.1m) minBallToRecv=1.07m recvAct=StaticTrap recvRef=
+  t=   38 CONTRACT_CONT totalContinued=1 (OneTwo=1)
+  t=   38 PASS #2  #8->#7 tag=ToRun intent=ThroughPass pwr=0.45 spd=13.1m/s dist=11.6m ballEta=1.17s recvEta=1.00s dEta=+0.16s overrun=+23.7m
+  t=   98 PASS #2  RESULT=COMPLETED (by #107(Collection) at (1.2,18.8) dTarget=1.4m) minBallToRecv=1.23m recvAct=ReceiveStride recvRef=
+  t=  197 CONTRACT_END  reason=Continued total=1
+
+--- PERIODIC AI SNAPSHOTS ---
+  t=   1 ball=(-8.0,18.7) poss=InFlightPass(#0) | #7@(-8.0,19.4)[Pass(GroundPass)ToPartner:ToFeet=1.00] | #8@(-8.0,14.0)[StaticWait=0.00]
+  t=  20 ball=(-8.0,15.2) poss=InFlightPass(#0) | #7@(-7.5,19.4)[DrillForwardRun=1.00] | #8@(-8.0,14.0)[StaticTrap=0.00]
+  t=  40 ball=(-7.3,14.6) poss=InFlightPass(#0) | #7@(-6.2,19.4)[ReceiveEscape:escape=0.80] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t=  60 ball=(-3.8,16.3) poss=InFlightPass(#0) | #7@(-4.5,19.0)[ReceiveStride:stride=0.54] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t=  80 ball=(-0.8,17.7) poss=InFlightPass(#0) | #7@(-2.4,18.8)[ReceiveEscape:escape=0.71] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 100 ball=(1.6,18.9) poss=Controlled(#107) | #7@(0.4,19.0)[Job:BallResponder:BallResponder=1.46 bestPass=none] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 120 ball=(3.3,18.9) poss=Controlled(#107) | #7@(2.7,19.1)[DriveWithBall:forward=1.28 bestPass=none rej=space-race-lost,space-race-lost] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 140 ball=(5.6,18.2) poss=Controlled(#107) | #7@(5.0,18.5)[DriveWithBall:forward=1.28 bestPass=Lofted(-0.57) rej=lane-blocked,space-race-lost,space-race-lost] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 160 ball=(7.9,16.9) poss=Controlled(#107) | #7@(7.4,17.2)[DriveWithBall:forward=1.12 bestPass=none rej=lane-blocked,space-race-lost,low-completion] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 180 ball=(10.3,15.6) poss=Controlled(#107) | #7@(9.7,15.9)[DriveWithBall:forward=1.28 bestPass=none rej=lane-blocked,space-race-lost,low-completion] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 200 ball=(12.6,14.3) poss=Controlled(#107) | #7@(12.1,14.6)[DriveWithBall:forward=1.12 bestPass=none rej=lane-blocked,low-completion] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 220 ball=(15.0,13.0) poss=Controlled(#107) | #7@(14.4,13.3)[DriveWithBall:forward=1.28 bestPass=none rej=lane-blocked,low-completion] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 240 ball=(17.4,11.7) poss=Controlled(#107) | #7@(16.8,12.1)[DriveWithBall:forward=1.28 bestPass=none rej=lane-blocked,low-completion] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 260 ball=(19.7,10.5) poss=Controlled(#107) | #7@(19.1,10.8)[DriveWithBall:forward=1.12 bestPass=none rej=lane-blocked,low-completion] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 280 ball=(22.1,9.2) poss=Controlled(#107) | #7@(21.5,9.5)[DriveWithBall:forward=1.28 bestPass=none rej=lane-blocked,low-completion] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 300 ball=(24.4,7.9) poss=Controlled(#107) | #7@(23.8,8.2)[DriveWithBall:forward=1.12 bestPass=none rej=out-of-range] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+
+=== One-Two / Tight-Space Debug Report (ai81-rs1) ===
+Scenario     : one-two debug (space-tight-opp)
+Ticks run    : 360 (6.00s)
+Combinations : published=0 (OneTwo=0), continued=0 (OneTwo=0), expired=0, abandonedInit=0, abandonedRecv=0, possEnded=0
+Passes       : total=2, completed=2, ballEarly(dEta<-0.15s)=0
+
+--- PASS TABLE ---
+No  Tick  Pass      Tag         Pwr  Spd   Dist  BallETA RecvETA dETA   Overrun Outcome
+#1      1 # 7->#8   ToFeet      0.30  11.4   4.3   0.40s   0.00s  +0.40  +25.7m COMPLETED
+#2     53 # 8->#7   ToSpace     0.65  15.4  17.4   1.63s   1.52s  +0.11  +24.9m COMPLETED
+
+--- PASS FORENSICS ---
+Pass #1 @ t=1 (0.02s): #7(id 107) -> #8(id 108) action=Pass(GroundPass)ToPartner tag=ToFeet intent=GroundPass score=1.00 [heuristic]
+  Geom     : passer=(-8.0,18.8) origin=(-8.0,18.3) target=(-8.0,14.0) recv=(-8.0,14.0) recvVel=(0.0,0.0) opp=(-5.2,16.6)
+  Timing   : pwr=0.30 spd=11.4m/s dist=4.3m recvStartToTgt=0.0m ballETA=0.40s(closest=0.03m) recvETA=0.00s dETA=+0.40s rest=(-7.9,-11.7) overrun=+25.7m
+  Contract : none
+  Outcome  : COMPLETED (by #108(Collection) at (-8.0,15.0) dTarget=1.0m) | minBallToRecv=0.97m recvDistToTgtAtEnd=0.04m recvAct=StaticTrap recvRef=
+Pass #2 @ t=53 (0.88s): #8(id 108) -> #7(id 107) action=Pass(ThroughPass)To#107 tag=ToSpace intent=ThroughPass score=0.85 [P=0.71 G=1.04 L=0.92 Pref=+0.38]
+  Geom     : passer=(-8.0,14.0) origin=(-7.8,14.3) target=(9.0,18.8) recv=(-4.9,18.8) recvVel=(6.9,0.0) opp=(-5.2,16.6)
+  Timing   : pwr=0.65 spd=15.4m/s dist=17.4m recvStartToTgt=13.9m ballETA=1.63s(closest=0.01m) recvETA=1.52s dETA=+0.11s rest=(33.0,25.4) overrun=+24.9m
+  Contract : none
+  Outcome  : COMPLETED (by #107(Collection) at (12.1,19.7) dTarget=3.2m) | minBallToRecv=1.19m recvDistToTgtAtEnd=2.13m recvAct=ReceiveKill recvRef=
+  RunnerUp : DriveWithBall:forward(#0)=0.86 [P=1.00 G=0.87 L=0.00 Pr=-0.01] | TakeOnDefender:beat(#0)=0.52 [P=1.00 G=0.54 L=0.00 Pr=-0.01] | ShieldBall:pressure(#0)=0.37 [P=1.00 G=0.37 L=0.00 Pr=+0.00]
+  Refused  : #107:lane-blocked, #107:lane-blocked
+
+--- EVENT TIMELINE ---
+  t=    1 PASS #1  #7->#8 tag=ToFeet intent=GroundPass pwr=0.30 spd=11.4m/s dist=4.3m ballEta=0.40s recvEta=0.00s dEta=+0.40s overrun=+25.7m
+  t=   19 PASS #1  RESULT=COMPLETED (by #108(Collection) at (-8.0,15.0) dTarget=1.0m) minBallToRecv=0.97m recvAct=StaticTrap recvRef=
+  t=   53 PASS #2  #8->#7 tag=ToSpace intent=ThroughPass pwr=0.65 spd=15.4m/s dist=17.4m ballEta=1.63s recvEta=1.52s dEta=+0.11s overrun=+24.9m
+  t=  184 PASS #2  RESULT=COMPLETED (by #107(Collection) at (12.1,19.7) dTarget=3.2m) minBallToRecv=1.19m recvAct=ReceiveKill recvRef=
+
+--- PERIODIC AI SNAPSHOTS ---
+  t=   1 ball=(-8.0,18.1) poss=InFlightPass(#0) | #7@(-8.0,18.8)[Pass(GroundPass)ToPartner:ToFeet=1.00] | #8@(-8.0,14.0)[StaticWait=0.00]
+  t=  20 ball=(-8.0,15.0) poss=Controlled(#108) | #7@(-7.5,18.8)[DrillForwardRun=1.00] | #8@(-8.0,14.0)[WaitSpacePass=0.00 bestPass=none]
+  t=  40 ball=(-7.9,14.3) poss=Controlled(#108) | #7@(-6.2,18.8)[DrillForwardRun=1.00] | #8@(-8.0,14.0)[WaitSpacePass=0.00 bestPass=none rej=space-race-lost,space-race-lost,lane-blocked]
+  t=  60 ball=(-5.9,14.8) poss=InFlightPass(#0) | #7@(-4.1,18.7)[ReceiveKill:kill=0.49] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t=  80 ball=(-1.6,16.0) poss=InFlightPass(#0) | #7@(-2.2,18.2)[ReceiveEscape:escape=0.81] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 100 ball=(2.1,17.0) poss=InFlightPass(#0) | #7@(0.2,18.0)[ReceiveKill:kill=0.35] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 120 ball=(5.2,17.8) poss=InFlightPass(#0) | #7@(2.6,18.4)[ReceiveStride:stride=0.52] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 140 ball=(7.8,18.5) poss=InFlightPass(#0) | #7@(5.2,18.7)[ReceiveStride:stride=0.40] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 160 ball=(9.9,19.1) poss=InFlightPass(#0) | #7@(7.8,19.0)[ReceiveStride:stride=0.50] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 180 ball=(11.9,19.6) poss=InFlightPass(#0) | #7@(10.5,19.5)[ReceiveKill:kill=0.38] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 200 ball=(13.1,19.6) poss=Controlled(#107) | #7@(12.6,19.8)[DriveWithBall:forward=1.32 bestPass=none] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 220 ball=(15.2,19.1) poss=Controlled(#107) | #7@(14.6,19.4)[DriveWithBall:forward=1.28 bestPass=none rej=lane-blocked,low-completion] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 240 ball=(17.4,17.9) poss=Controlled(#107) | #7@(16.9,18.3)[DriveWithBall:forward=1.12 bestPass=none rej=lane-blocked,low-completion] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 260 ball=(19.7,16.6) poss=Controlled(#107) | #7@(19.2,16.9)[DriveWithBall:forward=1.28 bestPass=none rej=lane-blocked,low-completion] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 280 ball=(22.1,15.2) poss=Controlled(#107) | #7@(21.5,15.5)[DriveWithBall:forward=1.28 bestPass=none rej=lane-blocked,low-completion] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 300 ball=(24.4,13.8) poss=Controlled(#107) | #7@(23.8,14.2)[DriveWithBall:forward=1.12 bestPass=none rej=out-of-range] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+
+=== One-Two / Tight-Space Debug Report (ai81-rs1) ===
+Scenario     : one-two debug (space-jogging)
+Ticks run    : 360 (6.00s)
+Combinations : published=0 (OneTwo=0), continued=0 (OneTwo=0), expired=0, abandonedInit=0, abandonedRecv=0, possEnded=0
+Passes       : total=2, completed=2, ballEarly(dEta<-0.15s)=0
+
+--- PASS TABLE ---
+No  Tick  Pass      Tag         Pwr  Spd   Dist  BallETA RecvETA dETA   Overrun Outcome
+#1      1 # 7->#8   ToFeet      0.35  11.9   4.9   0.43s   0.00s  +0.43  +26.8m COMPLETED
+#2     42 # 8->#7   ToSpace     0.55  14.2  13.8   1.30s   1.22s  +0.08  +25.1m COMPLETED
+
+--- PASS FORENSICS ---
+Pass #1 @ t=1 (0.02s): #7(id 107) -> #8(id 108) action=Pass(GroundPass)ToPartner tag=ToFeet intent=GroundPass score=1.00 [heuristic]
+  Geom     : passer=(-8.0,19.4) origin=(-8.0,18.9) target=(-8.0,14.0) recv=(-8.0,14.0) recvVel=(0.0,0.0) opp=(-5.0,17.2)
+  Timing   : pwr=0.35 spd=11.9m/s dist=4.9m recvStartToTgt=0.0m ballETA=0.43s(closest=0.08m) recvETA=0.00s dETA=+0.43s rest=(-7.8,-12.8) overrun=+26.8m
+  Contract : none
+  Outcome  : COMPLETED (by #108(Collection) at (-8.0,15.1) dTarget=1.1m) | minBallToRecv=1.07m recvDistToTgtAtEnd=0.03m recvAct=StaticTrap recvRef=
+Pass #2 @ t=42 (0.70s): #8(id 108) -> #7(id 107) action=Pass(ThroughPass)To#107 tag=ToSpace intent=ThroughPass score=0.55 [P=0.61 G=1.01 L=0.92 Pref=+0.30]
+  Geom     : passer=(-8.0,14.0) origin=(-7.9,14.3) target=(4.9,19.4) recv=(-6.0,19.4) recvVel=(5.5,0.0) opp=(-5.0,17.2)
+  Timing   : pwr=0.55 spd=14.2m/s dist=13.8m recvStartToTgt=10.9m ballETA=1.30s(closest=0.09m) recvETA=1.22s dETA=+0.08s rest=(28.1,28.9) overrun=+25.1m
+  Contract : none
+  Outcome  : COMPLETED (by #107(Collection) at (7.2,20.5) dTarget=2.5m) | minBallToRecv=1.18m recvDistToTgtAtEnd=1.56m recvAct=ReceiveKill recvRef=
+  RunnerUp : DriveWithBall:forward(#0)=0.88 [P=1.00 G=0.89 L=0.00 Pr=-0.01] | TakeOnDefender:beat(#0)=0.50 [P=1.00 G=0.51 L=0.00 Pr=-0.01]
+  Refused  : #107:space-race-lost
+
+--- EVENT TIMELINE ---
+  t=    1 PASS #1  #7->#8 tag=ToFeet intent=GroundPass pwr=0.35 spd=11.9m/s dist=4.9m ballEta=0.43s recvEta=0.00s dEta=+0.43s overrun=+26.8m
+  t=   21 PASS #1  RESULT=COMPLETED (by #108(Collection) at (-8.0,15.1) dTarget=1.1m) minBallToRecv=1.07m recvAct=StaticTrap recvRef=
+  t=   42 PASS #2  #8->#7 tag=ToSpace intent=ThroughPass pwr=0.55 spd=14.2m/s dist=13.8m ballEta=1.30s recvEta=1.22s dEta=+0.08s overrun=+25.1m
+  t=  146 PASS #2  RESULT=COMPLETED (by #107(Collection) at (7.2,20.5) dTarget=2.5m) minBallToRecv=1.18m recvAct=ReceiveKill recvRef=
+
+--- PERIODIC AI SNAPSHOTS ---
+  t=   1 ball=(-8.0,18.7) poss=InFlightPass(#0) | #7@(-8.0,19.4)[Pass(GroundPass)ToPartner:ToFeet=1.00] | #8@(-8.0,14.0)[StaticWait=0.00]
+  t=  20 ball=(-8.0,15.2) poss=InFlightPass(#0) | #7@(-7.5,19.4)[DrillForwardRun=1.00] | #8@(-8.0,14.0)[StaticTrap=0.00]
+  t=  40 ball=(-7.9,14.3) poss=Controlled(#108) | #7@(-6.2,19.4)[DrillForwardRun=1.00] | #8@(-8.0,14.0)[WaitSpacePass=0.00 bestPass=none rej=space-race-lost,space-race-lost,space-race-lost]
+  t=  60 ball=(-4.0,15.9) poss=InFlightPass(#0) | #7@(-4.5,19.3)[ReceiveStride:stride=0.55] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t=  80 ball=(-0.5,17.3) poss=InFlightPass(#0) | #7@(-2.4,19.3)[ReceiveEscape:escape=0.70] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 100 ball=(2.4,18.5) poss=InFlightPass(#0) | #7@(0.3,19.5)[ReceiveKill:kill=0.44] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 120 ball=(4.8,19.5) poss=InFlightPass(#0) | #7@(2.8,19.9)[ReceiveStride:stride=0.41] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 140 ball=(6.8,20.3) poss=InFlightPass(#0) | #7@(5.4,20.2)[ReceiveKill:kill=0.36] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 160 ball=(8.1,20.4) poss=Controlled(#107) | #7@(7.5,20.6)[DriveWithBall:forward=1.32 bestPass=none rej=space-race-lost] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 180 ball=(10.0,20.1) poss=Controlled(#107) | #7@(9.5,20.4)[DriveWithBall:forward=1.28 bestPass=none rej=lane-blocked,space-race-lost,low-completion] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 200 ball=(12.2,19.0) poss=Controlled(#107) | #7@(11.7,19.3)[DriveWithBall:forward=1.12 bestPass=none rej=lane-blocked,low-completion] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 220 ball=(14.5,17.6) poss=Controlled(#107) | #7@(14.0,17.9)[DriveWithBall:forward=1.28 bestPass=none rej=lane-blocked,low-completion] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 240 ball=(16.8,16.2) poss=Controlled(#107) | #7@(16.2,16.5)[DriveWithBall:forward=1.28 bestPass=none rej=lane-blocked,low-completion] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 260 ball=(19.1,14.8) poss=Controlled(#107) | #7@(18.5,15.1)[DriveWithBall:forward=1.12 bestPass=none rej=lane-blocked,low-completion] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 280 ball=(21.4,13.4) poss=Controlled(#107) | #7@(20.8,13.7)[DriveWithBall:forward=1.28 bestPass=none rej=lane-blocked,low-completion] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+  t= 300 ball=(23.7,12.0) poss=Controlled(#107) | #7@(23.1,12.4)[DriveWithBall:forward=1.12 bestPass=none rej=lane-blocked,low-completion] | #8@(-8.0,14.0)[StaticAfterReturn=0.00]
+

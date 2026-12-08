@@ -1,0 +1,12 @@
+﻿Command: dotnet test tests\FootballSim.Tests\FootballSim.Tests.csproj --nologo
+Captured: 2026-11-26T16:04:27.4056525+03:00
+---
+  Determining projects to restore...
+  All projects are up-to-date for restore.
+  FootballSim -> C:\Games\geminiball\src\FootballSim\bin\Debug\net8.0\FootballSim.dll
+  FootballSim.Presentation -> C:\Games\geminiball\src\FootballSim.Presentation\bin\Debug\net8.0\FootballSim.Presentation.dll
+  FootballSim.Tests -> C:\Games\geminiball\tests\FootballSim.Tests\bin\Debug\net8.0\FootballSim.Tests.dll
+Test run for C:\Games\geminiball\tests\FootballSim.Tests\bin\Debug\net8.0\FootballSim.Tests.dll (.NETCoreApp,Version=v8.0)
+A total of 1 test files matched the specified pattern.
+
+Passed!  - Failed:     0, Passed:  1417, Skipped:     0, Total:  1417, Duration: 1 m 20 s - FootballSim.Tests.dll (net8.0)

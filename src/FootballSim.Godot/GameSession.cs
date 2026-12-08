@@ -26,6 +26,15 @@ public static class GameSession
     public static string PendingDrillId { get; set; } = FreeTrainingDrill.DrillId;
 
     /// <summary>
+    /// Optional debug scenario key (from <see cref="FootballSim.Scenarios.DebugScenarios"/>) loaded by
+    /// <see cref="MatchClientNode"/> instead of a standard 11v11 match. Null for normal matches.
+    /// </summary>
+    public static string? PendingScenarioKey { get; set; }
+
+    /// <summary>Selected layout variation for <see cref="PendingScenarioKey"/>.</summary>
+    public static int PendingScenarioVariant { get; set; }
+
+    /// <summary>
     /// The career currently being played, or null when the player is in the quick-match/practice part of the
     /// game. The Career Hub, the live-match handoff and the autosave all read this one session.
     /// </summary>
@@ -86,6 +95,14 @@ public static class GameSession
         {
             if (args[index] == "--boot-quick-match") DevBootQuickMatch = true;
             if (args[index] == "--boot-career-match") DevBootCareerMatch = true;
+            if (args[index] == "--scenario" && index + 1 < args.Length)
+            {
+                PendingScenarioKey = args[index + 1];
+                if (index + 2 < args.Length && int.TryParse(args[index + 2], out int variant))
+                    PendingScenarioVariant = variant;
+                else
+                    PendingScenarioVariant = 0;
+            }
         }
 
         if (DevBootQuickMatch && !DevBootCareerMatch)
@@ -94,7 +111,8 @@ public static class GameSession
             PendingMatch = new MatchSetupOptions
             {
                 HumanPlayerId = MatchPositions.DefaultPlayerId,
-                HalfDurationSeconds = 20f
+                HalfDurationSeconds = 20f,
+                Seed = 20260818UL
             };
             return true;
         }

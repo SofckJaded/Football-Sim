@@ -1,0 +1,35 @@
+﻿=== Defense overhaul diagnostic probe: 4 seeds x 600 s ===
+Simulation version : ai76-rs1
+Profiles           : home Possession / Positional Play | away Direct Counterattack
+
+Seed 20260818: FT in 36165 ticks | score 0-0 (0 goals) | shots 5, blocks 4
+  tackles : req 75 exec 59 | refused OOR 12, LostArb 3, FacingAway 0, InRec 1
+  passes  : 288/321 (89.7%) | interceptions 26 | beaten-presser 199/18749
+  shape   : unmarked-in-box 0.01/sample | compactness X 32.6 m, Z 30.4 m
+
+Seed 20268737: FT in 36245 ticks | score 0-0 (0 goals) | shots 1, blocks 1
+  tackles : req 75 exec 58 | refused OOR 9, LostArb 5, FacingAway 0, InRec 2
+  passes  : 261/298 (87.6%) | interceptions 30 | beaten-presser 358/18841
+  shape   : unmarked-in-box 0.01/sample | compactness X 33.8 m, Z 31.3 m
+
+Seed 20276656: FT in 36149 ticks | score 0-0 (0 goals) | shots 1, blocks 1
+  tackles : req 83 exec 58 | refused OOR 12, LostArb 2, FacingAway 0, InRec 9
+  passes  : 306/333 (91.9%) | interceptions 20 | beaten-presser 350/18094
+  shape   : unmarked-in-box 0.01/sample | compactness X 32.6 m, Z 30.1 m
+
+Seed 20284575: FT in 36243 ticks | score 0-1 (1 goals) | shots 2, blocks 1
+  tackles : req 79 exec 58 | refused OOR 14, LostArb 2, FacingAway 0, InRec 5
+  passes  : 292/326 (89.6%) | interceptions 23 | beaten-presser 161/17839
+  shape   : unmarked-in-box 0.01/sample | compactness X 32.5 m, Z 31.0 m
+
+=== Totals over 4 seeds (4 completed) ===
+Tackles requested  : 312 | executed 233 (74.7%)
+Tackles refused    : OutOfReach 47, LostArbitration 12, FacingAway 0, InRecovery 17, Other 3
+Pass completion    : 1147/1278 (89.7%) | interceptions 99
+Shots & blocks     : 9 shots | 7 outfield blocks | 1 goals
+Goals by range     : <8m 1 | 8-16m 0 | >16m 0
+Goals by type      : 1v1 1 | cutback/box 0 | rebound 0 | set-piece 0
+Beaten-presser     : 1068/73523 ticks (1.45%)
+Unmarked box atk   : 0.01 mean/sample (over 24000 samples)
+Defending span     : X 32.9 m | Z 30.7 m
+RESULT: PASS -- defense diagnostic complete

@@ -1,0 +1,21 @@
+Presentation: 120 FPS cap, FPS readout, near-field capture and marking AA fix
+
+- Cap the game at 120 FPS with vsync disabled (project.godot). The simulation already renders
+  between fixed 60 Hz ticks, so 120 gives each tick two evenly spaced frames; vsync is off
+  because the reference display is 180 Hz, where leaving it on would pace to 180 Hz and make
+  the 120 limiter uneven. Verified: the match reports 120 FPS / 8.33 ms for every sampled second.
+  The dev bench clears the cap for its own process (Engine.MaxFps = 0) so its percentiles keep
+  measuring the renderer rather than the limiter.
+- FpsCounter: small translucent top-right readout of smoothed FPS + mean frame time, refreshed
+  four times a second from real frame deltas, attached to both gameplay scenes only. Reads no
+  simulation state and has a fixed footprint so a changing string never reflows it.
+- PitchBenchNode --closeup: near-field review stills at 1 m eye height, 1 m grazing, 1 m looking
+  down and 0.35 m macro. These deliberately break the broadcast framing (close-up quality is out
+  of the plan's G0-G3 scope; blades are the design-only G5 tier) and are the evidence for that
+  accepted trade.
+- Marking AA: the coverage-preserving transition had an 8 mm / 4 mm minimum width. Sub-pixel at
+  18-65 m, but a 1 m review camera magnified it into a visibly airbrushed painted edge. Floor is
+  now 1.5 mm, and paint keeps more turf normal relief (1 - paint * 0.45) so a line reads as paint
+  over grass. Broadcast look re-measured unchanged: mean #376134, 13.5 % band contrast.
+
+Presentation only: full suite 1423/1423 green, no SimulationVersion bump.

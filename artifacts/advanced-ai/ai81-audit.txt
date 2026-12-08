@@ -1,0 +1,85 @@
+=== Pass & Tackle Diagnostic Audit (600s, seed 20260818, ai81-rs1) ===
+
+--- PASS BREAKDOWN ---
+ALL PASSES          : 303/345 (87.8%) [intended=272, otherMate=31] | FAILS=42 (Close=9, MidLane=7, Arrival=9, RollPast=9, GK=3, Out=5)
+PROGRESSIVE (>=4m)  : 133/158 (84.2%) [intended=120, otherMate=13] | FAILS=25 (Close=5, MidLane=3, Arrival=4, RollPast=7, GK=3, Out=3)
+
+Tag                 Att Comp    Pct | Close MidLn Arriv RollP   GK  Out
+ToFeet              177  168  94.9% |     4     0     5     0    0    0
+ToRun                83   73  88.0% |     0     1     0     6    1    2
+ToSpace              31   26  83.9% |     0     0     0     1    1    3
+Lofted               16   14  87.5% |     2     0     0     0    0    0
+Driven               12    6  50.0% |     1     1     2     2    0    0
+Restart:ThrowIn       6    1  16.7% |     0     5     0     0    0    0
+LobToSpace            6    5  83.3% |     0     0     0     0    1    0
+Restart:Kickoff       5    5 100.0% |     0     0     0     0    0    0
+GKDist                5    3  60.0% |     2     0     0     0    0    0
+Recycle               2    2 100.0% |     0     0     0     0    0    0
+Cross                 2    0   0.0% |     0     0     2     0    0    0
+Receiver moved away (>2.5m) during pass flight: 22
+
+Sample failed passes:
+  t= 2741 Away ToSpace   ThroughPass #18->#13 dist=13.5m fwd= 12.7m spd=13.6m/s P= 92% rStartD=13.9m minBallR=2.5m rAct=ReceiveShield rRef= FAIL=RollPast    by #2(FullBack) at 2.18s along=18.2m past=+4.7m recvD=2.4m
+  t= 4925 Away Driven    DrivenPass  #22->#20 dist=13.7m fwd=  0.9m spd=22.9m/s P= 61% rStartD=7.6m minBallR=8.0m rAct=ReceiveEscape rRef= FAIL=MidLane     by #6(DefensiveMidfielder) at 0.38s along=9.4m past=-4.3m recvD=8.0m
+  t= 5179 Home ToSpace   ThroughPass # 4-># 2 dist=20.9m fwd= 10.2m spd=18.8m/s P= 88% rStartD=10.8m minBallR=1.4m rAct=ReceiveKill rRef= FAIL=Out/Exp     phase=ThrowIn after 2.75s
+  t= 6298 Home Lofted    LoftedPass  #11->#10 dist=16.4m fwd=-16.0m spd=13.5m/s P= 65% rStartD=6.7m minBallR=20.1m rAct=ReceiveKill rRef= FAIL=CloseLaunch by #22(Winger) at 0.15s along=2.1m past=-14.4m recvD=20.1m
+  t= 6539 Home ToFeet    GroundPass  #10->#11 dist=10.1m fwd=  4.1m spd=13.1m/s P= 74% rStartD=2.4m minBallR=0.8m rAct=ReceiveShield rRef= FAIL=Arrival     by #21(CentralMidfielder) at 0.83s along=9.5m past=-0.5m recvD=0.7m
+  t= 6601 Away ToRun     ThroughPass #21->#22 dist= 8.8m fwd=  4.2m spd=13.1m/s P= 74% rStartD=4.0m minBallR=3.1m rAct=ReceiveEscape rRef= FAIL=MidLane     by #10(CentralMidfielder) at 0.33s along=4.2m past=-4.6m recvD=3.1m
+  t= 6712 Away ToRun     ThroughPass #21->#14 dist=16.9m fwd= -7.2m spd=17.1m/s P= 95% rStartD=11.2m minBallR=1.8m rAct=ReceiveStride rRef= FAIL=Out/Exp     phase=ThrowIn after 1.97s
+  t= 6958 Away ToRun     ThroughPass #21->#14 dist= 6.0m fwd=  2.7m spd=12.5m/s P= 90% rStartD=4.9m minBallR=1.5m rAct=ReceiveEscape rRef= FAIL=RollPast    by #10(CentralMidfielder) at 0.78s along=8.1m past=+2.1m recvD=1.5m
+  t= 8631 Away ToSpace   ThroughPass #19->#22 dist=25.5m fwd= 11.8m spd=19.4m/s P= 64% rStartD=13.8m minBallR=1.3m rAct=ReceiveEscape rRef= FAIL=Out/Exp     phase=ThrowIn after 3.83s
+  t= 8879 Home Restart:ThrowIn GroundPass  # 6->#11 dist=12.9m fwd=  4.4m spd=15.9m/s P=  0% rStartD=0.0m minBallR=3.9m rAct=ReceiveShield rRef= FAIL=MidLane     by #22(Winger) at 0.55s along=7.9m past=-5.0m recvD=3.9m
+  t= 9688 Away ToFeet    GroundPass  #22->#21 dist= 9.1m fwd= -3.5m spd=14.2m/s P= 72% rStartD=2.1m minBallR=2.6m rAct=ReceiveShield rRef= FAIL=Arrival     by #11(Winger) at 0.53s along=6.7m past=-2.4m recvD=2.6m
+  t=10206 Home ToFeet    GroundPass  # 3->#10 dist= 3.6m fwd= -0.1m spd=11.9m/s P= 93% rStartD=1.3m minBallR=1.5m rAct=ReceiveShield rRef= FAIL=CloseLaunch by #22(Winger) at 0.23s along=2.7m past=-0.9m recvD=1.5m
+  t=13247 Home Driven    DrivenPass  # 3-># 6 dist=13.8m fwd=  1.3m spd=22.9m/s P= 77% rStartD=1.1m minBallR=12.4m rAct=ReceiveKill rRef= FAIL=CloseLaunch by #19(CentralMidfielder) at 0.10s along=2.3m past=-11.6m recvD=12.4m
+  t=14747 Away ToRun     ThroughPass #20->#22 dist= 9.9m fwd=  9.7m spd=14.2m/s P= 68% rStartD=7.7m minBallR=1.7m rAct=ReceiveShield rRef= FAIL=Keeper      by #1(Goalkeeper) at 1.83s along=17.0m past=+7.1m recvD=2.0m
+  t=14857 Home GKDist    LoftedPass  # 1-># 0 dist=10.0m fwd= 10.0m spd=17.7m/s P=  0% rStartD=0.0m minBallR=340282346638528859811704183484516925440.0m rAct= rRef= FAIL=CloseLaunch by #22(Winger) at 0.05s along=0.8m past=-9.2m recvD=-1.0m
+  t=15277 Home Driven    DrivenPass  # 7-># 9 dist=13.6m fwd= 13.4m spd=22.9m/s P= 80% rStartD=8.1m minBallR=1.8m rAct=ReceiveStride rRef= FAIL=RollPast    by #15(CenterBack) at 1.58s along=21.9m past=+8.3m recvD=2.7m
+  t=17509 Home Cross     Cross       # 7-># 9 dist=24.1m fwd= -5.5m spd=21.6m/s P= 36% rStartD=6.6m minBallR=2.5m rAct=ReceiveShield rRef= FAIL=Arrival     by #21(CentralMidfielder) at 1.20s along=22.6m past=-1.6m recvD=2.4m
+  t=19576 Home Driven    DrivenPass  #11-># 6 dist=15.4m fwd=  9.2m spd=18.9m/s P= 85% rStartD=12.4m minBallR=4.3m rAct=ReceiveEscape rRef= FAIL=Arrival     by #20(Striker) at 1.33s along=15.0m past=-0.3m recvD=4.2m
+  t=20861 Away ToRun     ThroughPass #22->#21 dist=17.5m fwd= 16.3m spd=17.6m/s P= 88% rStartD=12.0m minBallR=1.4m rAct=ReceiveEscape rRef= FAIL=RollPast    by #3(FullBack) at 1.97s along=22.8m past=+5.3m recvD=1.4m
+  t=22403 Home Cross     Cross       # 7-># 9 dist=25.9m fwd=  9.9m spd=22.8m/s P= 49% rStartD=8.5m minBallR=0.0m rAct=InterceptPassRay rRef= FAIL=Arrival     by #16(CenterBack) at 1.38s along=27.5m past=+1.6m recvD=7.6m
+  t=22615 Away Lofted    LoftedPass  #22->#19 dist=23.9m fwd=  5.1m spd=16.3m/s P= 62% rStartD=4.9m minBallR=19.7m rAct=ReceiveKill rRef= FAIL=CloseLaunch by #10(CentralMidfielder) at 0.13s along=2.9m past=-21.0m recvD=19.6m
+  t=23779 Home ToFeet    GroundPass  #10-># 4 dist=11.4m fwd=  0.6m spd=14.2m/s P= 89% rStartD=2.4m minBallR=1.6m rAct=ReceiveShield rRef= FAIL=Arrival     by #20(Striker) at 0.68s along=8.4m past=-3.0m recvD=1.6m
+  t=23931 Away ToSpace   ThroughPass #21->#20 dist=18.7m fwd= 18.5m spd=18.2m/s P= 67% rStartD=10.8m minBallR=1.4m rAct=ReceiveEscape rRef= FAIL=Keeper      by #1(Goalkeeper) at 2.25s along=26.0m past=+7.3m recvD=8.2m
+  t=24277 Home ToRun     ThroughPass #11-># 3 dist=19.4m fwd=  4.2m spd=18.2m/s P= 87% rStartD=16.0m minBallR=4.4m rAct=ReceiveStride rRef= FAIL=Out/Exp     phase=ThrowIn after 2.15s
+  t=25712 Home ToFeet    GroundPass  #11->#10 dist=23.3m fwd=-20.3m spd=19.4m/s P= 88% rStartD=2.4m minBallR=21.3m rAct=ReceiveKill rRef= FAIL=CloseLaunch by #22(Winger) at 0.18s along=3.4m past=-20.0m recvD=21.3m
+
+--- TACKLE BREAKDOWN ---
+Executed tackles on controlled carrier: 26 (plus 18 on loose/in-flight balls)
+Hold duration at tackle: 0-5t=2 | 6-20t=3 | 21-45t=7 | 46+t=14
+Pass availability      : anyPass=20 (>=0.30=3, >=0.40=3) | NO pass=6 | Carry>BestPass=14
+Tackler approach angle : front(<=60d)=3 | side(60-120d)=6 | behind(>120d)=17
+Perception / Turning   : stale(>4t/unseen)=0 | posErr(>1m)=0 | carryTurn>=60d=8
+Victim action at tackle:
+  ShieldBall            : 16
+  DriveWithBall         : 8
+  Job:BallResponder     : 1
+  OnsideSupportLane     : 1
+
+Sample tackles on carrier:
+  t=  993 victim=# 7(Winger    ) hold=36t act=ShieldBall       carry=0.10 bestPass=NONE(#2:out-of-range,#3:out-of-range,#4:out-of-range) oppD=0.76m arr=0.00s ang=171deg turn= 41deg age=0t err=0.13m cRem=0.00s
+  t= 1711 victim=#11(Winger    ) hold=90t act=ShieldBall       carry=-0.09 bestPass=Lofted#10=-0.70    oppD=0.72m arr=0.00s ang=171deg turn= 58deg age=0t err=0.13m cRem=0.00s
+  t= 2067 victim=#22(Winger    ) hold= 1t act=Job:BallResponder carry=n/a bestPass=NONE()             oppD=1.41m arr=0.01s ang= 35deg turn=  0deg age=0t err=0.12m cRem=0.11s
+  t= 2387 victim=#11(Winger    ) hold=51t act=ShieldBall       carry=0.06 bestPass=Lofted#3=-0.61     oppD=0.73m arr=0.00s ang=171deg turn= 69deg age=0t err=0.13m cRem=0.00s
+  t= 4080 victim=# 2(FullBack  ) hold=40t act=ShieldBall       carry=-0.13 bestPass=Lofted#4=-0.67     oppD=0.72m arr=0.00s ang=177deg turn= 35deg age=0t err=0.07m cRem=0.00s
+  t= 6446 victim=#22(Winger    ) hold=14t act=ShieldBall       carry=-0.06 bestPass=Lofted#15=-0.05    oppD=1.53m arr=0.00s ang=  6deg turn= 84deg age=0t err=0.10m cRem=0.15s
+  t= 6651 victim=#10(CentralMidfielder) hold=30t act=ShieldBall       carry=-0.08 bestPass=Lofted#3=-0.72     oppD=0.72m arr=0.00s ang=179deg turn= 72deg age=0t err=0.02m cRem=0.00s
+  t= 7819 victim=#18(Winger    ) hold=48t act=ShieldBall       carry=0.08 bestPass=Lofted#22=-0.54    oppD=0.72m arr=0.00s ang=171deg turn= 11deg age=0t err=0.13m cRem=0.00s
+  t= 8450 victim=#11(Winger    ) hold=69t act=ShieldBall       carry=0.03 bestPass=Lofted#10=-0.55    oppD=0.71m arr=0.00s ang=176deg turn= 39deg age=0t err=0.10m cRem=0.00s
+  t=10591 victim=#18(Winger    ) hold=119t act=DriveWithBall    carry=0.07 bestPass=Lofted#22=-0.40    oppD=0.73m arr=0.00s ang=119deg turn= 16deg age=0t err=0.13m cRem=0.00s
+  t=12220 victim=#22(Winger    ) hold=335t act=DriveWithBall    carry=0.06 bestPass=Lofted#18=-0.23    oppD=0.72m arr=0.00s ang=154deg turn=  8deg age=0t err=0.10m cRem=0.00s
+  t=14867 victim=#22(Winger    ) hold= 7t act=OnsideSupportLane carry=n/a bestPass=NONE()             oppD=0.72m arr=0.00s ang= 98deg turn=  0deg age=0t err=0.14m cRem=0.10s
+  t=19490 victim=#22(Winger    ) hold=112t act=DriveWithBall    carry=0.36 bestPass=Lofted#17=-0.90    oppD=0.72m arr=0.00s ang=121deg turn= 34deg age=0t err=0.10m cRem=0.00s
+  t=19802 victim=#21(CentralMidfielder) hold=96t act=ShieldBall       carry=-0.65 bestPass=ToFeet#17=0.64     oppD=0.72m arr=0.00s ang=173deg turn=151deg age=0t err=0.10m cRem=0.00s
+  t=20399 victim=#11(Winger    ) hold=28t act=ShieldBall       carry=-0.09 bestPass=Lofted#2=0.07      oppD=0.72m arr=0.00s ang=173deg turn=146deg age=0t err=0.11m cRem=0.00s
+  t=23587 victim=#22(Winger    ) hold=352t act=DriveWithBall    carry=0.09 bestPass=NONE(#13:out-of-range,#14:out-of-range,#15:out-of-range) oppD=0.72m arr=0.00s ang=111deg turn=  0deg age=0t err=0.14m cRem=0.00s
+  t=26002 victim=#19(CentralMidfielder) hold= 4t act=ShieldBall       carry=0.05 bestPass=Lofted#13=0.13     oppD=1.20m arr=0.00s ang= 58deg turn= 19deg age=0t err=0.13m cRem=0.18s
+  t=26670 victim=#22(Winger    ) hold=224t act=DriveWithBall    carry=0.08 bestPass=Lofted#15=-0.85    oppD=0.72m arr=0.00s ang=114deg turn= 10deg age=0t err=0.13m cRem=0.00s
+  t=26705 victim=#22(Winger    ) hold=28t act=ShieldBall       carry=-0.03 bestPass=Lofted#16=-0.82    oppD=1.03m arr=0.00s ang= 90deg turn= 71deg age=0t err=0.13m cRem=0.00s
+  t=30186 victim=#22(Winger    ) hold=153t act=DriveWithBall    carry=0.09 bestPass=Lofted#15=-0.81    oppD=0.72m arr=0.00s ang=129deg turn= 10deg age=0t err=0.11m cRem=0.01s
+  t=31011 victim=#11(Winger    ) hold=167t act=DriveWithBall    carry=0.31 bestPass=Lofted#2=-0.64     oppD=0.72m arr=0.00s ang=123deg turn= 17deg age=0t err=0.10m cRem=0.00s
+  t=31584 victim=#14(FullBack  ) hold= 8t act=ShieldBall       carry=-0.23 bestPass=Lofted#13=0.66     oppD=1.06m arr=0.00s ang=177deg turn= 96deg age=0t err=0.12m cRem=0.10s
+  t=33073 victim=#22(Winger    ) hold=265t act=DriveWithBall    carry=0.09 bestPass=NONE(#13:out-of-range,#18:out-of-range,#19:space-contested) oppD=0.89m arr=0.00s ang=100deg turn=  0deg age=0t err=0.14m cRem=0.00s
+  t=33709 victim=#11(Winger    ) hold=86t act=ShieldBall       carry=-0.16 bestPass=ToFeet#3=0.46      oppD=0.78m arr=0.00s ang=172deg turn=160deg age=0t err=0.12m cRem=0.00s
+  t=35026 victim=#22(Winger    ) hold=22t act=ShieldBall       carry=0.17 bestPass=NONE(#13:out-of-range,#14:out-of-range,#15:out-of-range) oppD=0.72m arr=0.00s ang=174deg turn= 51deg age=0t err=0.12m cRem=0.03s

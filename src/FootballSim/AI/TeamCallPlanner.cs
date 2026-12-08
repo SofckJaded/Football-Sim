@@ -212,9 +212,13 @@ public static class TeamCallPlanner
 
         if (!TryBuild(obs, out TeamCallDraft draft)) return;
 
+        float cohesion = obs.TeamProfile?.TacticalCohesion01 ?? 0.85f;
+        int effectiveDelayTicks = (int)MathF.Round(
+            ai.TeamCallCommunicationDelayTicks * (1.0f + 1.4f * MathF.Max(0f, 0.85f - cohesion)));
+
         board.Publish(
             obs.SelfTeam, draft.Kind, obs.SelfId, draft.TargetPlayerId, draft.NamedPlayerId,
-            draft.Strength01, obs.Tick, ai.TeamCallCommunicationDelayTicks, LifetimeTicks(draft.Kind));
+            draft.Strength01, obs.Tick, effectiveDelayTicks, LifetimeTicks(draft.Kind));
     }
 
     /// <summary>

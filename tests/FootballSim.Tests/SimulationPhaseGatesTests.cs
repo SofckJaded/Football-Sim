@@ -283,6 +283,7 @@ public sealed class SimulationPhaseGatesTests
     /// (PROGRESS.md warning 3) even on the attacking measure.
     /// </summary>
     [Fact]
+    [Trait("Category", "Slow")]
     public void Phase6_PossessionTeam_ExhibitsWiderShape_ThanDirectCounterTeam()
     {
         var sim = new MatchSimulationEngine(new PreMatchConfig

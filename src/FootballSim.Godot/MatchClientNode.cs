@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using Godot;
 using FootballSim;
@@ -10,6 +11,7 @@ using FootballSim.Input;
 using FootballSim.Locomotion;
 using FootballSim.Physics;
 using FootballSim.Presentation;
+using FootballSim.Scenarios;
 using FootballSim.World.Bridge;
 using FootballSim.World.Career;
 using FootballSim.World.Simulation;
@@ -68,6 +70,16 @@ public partial class MatchClientNode : Node3D
     private float _halfDurationSeconds = MatchSetupOptions.DefaultHalfDurationSeconds;
     private float _ballRadius = BallGeometry.DefaultRadius;
 
+    // Interactive debug scenario state (null/inert for normal and career matches).
+    private string? _scenarioKey;
+    private int _scenarioVariant;
+    private OneTwoDebugRecorder? _scenarioRecorder;
+    private int _scenarioDeadBallTicks;
+    private int _scenarioLastLoggedPassCount;
+    private int _scenarioLastLoggedResolvedCount;
+    private float _scenarioSaveFlashSeconds;
+    private string _scenarioLogPath = string.Empty;
+
     // ---------------------------------------------------------------------------------------------
     // W7 career match state. All of it is null/inert for a quick match, which keeps that path identical.
     // ---------------------------------------------------------------------------------------------
@@ -124,8 +136,20 @@ public partial class MatchClientNode : Node3D
             }
         }
 
-        _careerMatch = GameSession.PendingCareerMatch;
-        if (_careerMatch is not null)
+        _scenarioKey = GameSession.PendingScenarioKey;
+        _scenarioVariant = GameSession.PendingScenarioVariant;
+        _careerMatch = _scenarioKey is null ? GameSession.PendingCareerMatch : null;
+        if (_scenarioKey is not null && DebugScenarios.Find(_scenarioKey) is { } scenarioDef)
+        {
+            _scenarioVariant = ((_scenarioVariant % scenarioDef.VariantCount) + scenarioDef.VariantCount) % scenarioDef.VariantCount;
+            _engine = scenarioDef.CreateEngine(_scenarioVariant);
+            _humanPlayerId = null;
+            _halfDurationSeconds = _engine.Config.HalfDurationSeconds;
+            _debugMode = true;
+            _scenarioRecorder = new OneTwoDebugRecorder(_engine, _engine.Scenario?.Name ?? scenarioDef.Key);
+            _scenarioLogPath = ResolveScenarioLogPath();
+        }
+        else if (_careerMatch is not null)
         {
             _careerSession = GameSession.ActiveCareer;
             if (_careerSession is null)
@@ -144,14 +168,16 @@ public partial class MatchClientNode : Node3D
         }
         else
         {
+            _scenarioKey = null;
             MatchSetupOptions setup = GameSession.PendingMatch;
             _humanPlayerId = setup.HumanPlayerId;
             _halfDurationSeconds = setup.HalfDurationSeconds;
             _debugMode = setup.DebugMode;
 
+            ulong matchSeed = setup.Seed ?? GenerateLiveMatchSeed();
             var config = new PreMatchConfig
             {
-                Seed = 20260818UL,
+                Seed = matchSeed,
                 PlayersPerTeam = 11,
                 HalfDurationSeconds = setup.HalfDurationSeconds,
                 DesignatedHumanPlayerId = setup.HumanPlayerId,
@@ -164,12 +190,21 @@ public partial class MatchClientNode : Node3D
 
         // Audit F22: never index the squad by player id — a short-handed or spectated match has fewer
         // players than the default striker's shirt number.
-        _inspectedPlayerId = MatchPositions.ResolveInspectedPlayerId(_humanPlayerId, _engine.Players.Count);
+        _inspectedPlayerId = _scenarioKey is not null
+            ? (_engine.Possession.ControllingPlayerId ?? _engine.Players[0].Id)
+            : MatchPositions.ResolveInspectedPlayerId(_humanPlayerId, _engine.Players.Count);
         _ballRadius = _engine.BallRadius;
 
         BuildLightingAndPitchVisuals();
         BuildPlayerAndBallVisuals();
         BuildCameraAndHud();
+        if (_scenarioKey is not null)
+        {
+            BroadcastCamera.SnapTo(
+                _camera,
+                new Vector3(_engine.Ball.Position.X * 0.72f, 0f, _engine.Ball.Position.Z * 0.60f),
+                CameraZoomHeight);
+        }
         UpdateDebugStatus();
 
         if (GameSession.DevBootQuickMatch)
@@ -250,7 +285,15 @@ public partial class MatchClientNode : Node3D
         {
             steps = _clock.Advance(delta, (float)timeScale);
             for (int i = 0; i < steps; i++)
+            {
                 _engine.StepTick();
+                _scenarioRecorder?.AfterTick();
+            }
+        }
+
+        if (_scenarioRecorder is not null)
+        {
+            UpdateDebugScenarioLifecycle(steps, frameDelta);
         }
 
         // The pose solver advances on simulated time, not wall clock: paused frames pass zero, slow-mo a
@@ -281,13 +324,15 @@ public partial class MatchClientNode : Node3D
                     return;
                 }
 
+                FlushScenarioReport();
+                GameSession.PendingScenarioKey = null;
                 GetTree().ChangeSceneToFile(GameSession.MainMenuScene);
                 GetViewport().SetInputAsHandled();
                 return;
             }
 
             // The Match Setup option persists; F5 and F4 are the in-match convenience switches, and while the
-            // overlay is on F1/F2/F3 drive the debug-only time controls.
+            // overlay is on F1/F2/F3/F6/F7/F8 drive the debug-only time and layer controls.
             if (HandleDebugShortcutKey(keyEvent.Keycode))
             {
                 GetViewport().SetInputAsHandled();
@@ -298,20 +343,30 @@ public partial class MatchClientNode : Node3D
         if (@event is InputEventMouseButton mouseButton && mouseButton.Pressed)
         {
             if (mouseButton.ButtonIndex == MouseButton.WheelUp)
+            {
                 CameraZoomHeight = Mathf.Clamp(CameraZoomHeight - 2.5f,
                     BroadcastCamera.MinZoomHeight, BroadcastCamera.MaxZoomHeight);
+            }
             else if (mouseButton.ButtonIndex == MouseButton.WheelDown)
+            {
                 CameraZoomHeight = Mathf.Clamp(CameraZoomHeight + 2.5f,
                     BroadcastCamera.MinZoomHeight, BroadcastCamera.MaxZoomHeight);
+            }
+            else if (mouseButton.ButtonIndex == MouseButton.Left && _debugMode)
+            {
+                if (_debugView.TrySelectPlayerAtScreenPoint(mouseButton.Position, _camera))
+                {
+                    UpdateDebugStatus();
+                    GetViewport().SetInputAsHandled();
+                }
+            }
         }
     }
 
     /// <summary>
     /// Handles the debug-only shortcut keys. F5 toggles the on-pitch overlay and F4 switches the inspected
-    /// team (both convenience, nothing is saved). While the overlay is on, F1 slows the live tick by 0.25,
-    /// F2 pauses/unpauses it and F3 speeds it up by 0.25 (0.25×–2×). The controls only change the presentation
-    /// cadence: the same fixed ticks are simulated, so pausing and resuming is deterministic and does not
-    /// touch the half clock, stamina or any timer.
+    /// team. While the overlay is on, F1/F2/F3 control simulation playback speed and F6/F7/F8 toggle debug
+    /// layers (Decision Rays, Off-Ball Jobs, Territory Grid).
     /// </summary>
     private bool HandleDebugShortcutKey(Key keycode)
     {
@@ -319,6 +374,7 @@ public partial class MatchClientNode : Node3D
         {
             _debugMode = !_debugMode;
             _debugView.SetEnabled(_debugMode);
+            _visuals.SetDebugBadgesVisible(_debugMode);
             if (!_debugMode)
             {
                 _debugPaused = false;
@@ -347,6 +403,25 @@ public partial class MatchClientNode : Node3D
             case Key.F4:
                 _debugView.ToggleWatchedTeam();
                 break;
+            case Key.F6:
+                _debugView.ToggleDecisionRays();
+                break;
+            case Key.F7:
+                _debugView.ToggleOffBallJobs();
+                break;
+            case Key.F8:
+                _debugView.ToggleSpatialGrid();
+                break;
+            case Key.F9 when _scenarioKey is not null:
+                ResetDebugScenario(_scenarioVariant);
+                break;
+            case Key.F10 when _scenarioKey is not null:
+                ResetDebugScenario(_scenarioVariant + 1);
+                break;
+            case Key.F11 when _scenarioKey is not null:
+                FlushScenarioReport();
+                _scenarioSaveFlashSeconds = 2.0f;
+                break;
             default:
                 return false;
         }
@@ -356,8 +431,8 @@ public partial class MatchClientNode : Node3D
     }
 
     /// <summary>
-    /// Pushes the debug-only time status to the overlay: nothing at normal speed (no permanent text on the
-    /// pitch), the speed multiplier when slowed/sped up, and "PAUSED" while frozen.
+    /// Pushes the debug-only status bar to the top centre of the screen (speed/pause, watched team, and
+    /// active layer toggles).
     /// </summary>
     private void UpdateDebugStatus()
     {
@@ -368,12 +443,130 @@ public partial class MatchClientNode : Node3D
         }
 
         string speed = _debugTimeScale.ToString("0.##");
-        string status = _debugPaused
-            ? $"PAUSED · {speed}× · F2 resumes"
-            : Mathf.Abs(_debugTimeScale - 1f) > 0.001f
-                ? $"{speed}× SPEED · F1 SLOW / F3 FAST"
-                : string.Empty;
-        _debugView.SetStatus(status);
+        string timePart = _debugPaused
+            ? $"PAUSED ({speed}×)"
+            : $"{speed}×";
+        string teamPart = $"TEAM: {(_debugView.WatchedTeam == TeamId.Home ? "HOME" : "AWAY")}";
+        string raysPart = _debugView.ShowDecisionRays ? "F6:RAYS ON" : "F6:RAYS OFF";
+        string jobsPart = _debugView.ShowOffBallJobs ? "F7:JOBS ON" : "F7:JOBS OFF";
+        string gridPart = _debugView.ShowSpatialGrid ? "F8:GRID ON" : "F8:GRID OFF";
+        if (_scenarioKey is not null && _scenarioRecorder is not null)
+        {
+            DebugScenarios.VariantInfo info = DebugScenarios.GetOneTwoVariantInfo(_scenarioVariant);
+            string savedPart = _scenarioSaveFlashSeconds > 0f ? "  ·  LOG SAVED" : string.Empty;
+            _debugView.SetStatus(
+                $"{timePart}  ·  1-2 [{info.Index + 1}/{DebugScenarios.OneTwoVariants.Count} {info.Code}]  ·  " +
+                $"PASS {_scenarioRecorder.CompletedPasses}/{_scenarioRecorder.TotalPasses} (EARLY {_scenarioRecorder.EarlyBallPasses})  ·  " +
+                $"F9:RESET  ·  F10:VAR  ·  F11:LOG{savedPart}");
+            return;
+        }
+        _debugView.SetStatus($"{timePart}  ·  {teamPart}  ·  SEED {_engine.Config.Seed}  ·  {raysPart}  ·  {jobsPart}  ·  {gridPart}");
+    }
+
+    private static ulong GenerateLiveMatchSeed()
+    {
+        ulong z = unchecked((ulong)Random.Shared.NextInt64())
+                  ^ unchecked((ulong)System.Diagnostics.Stopwatch.GetTimestamp() * 0x9E3779B97F4A7C15UL);
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
+        z ^= z >> 31;
+        return z == 0UL ? 0x9E3779B97F4A7C15UL : z;
+    }
+
+    public override void _ExitTree()
+    {
+        FlushScenarioReport();
+    }
+
+    private void UpdateDebugScenarioLifecycle(int steps, float frameDelta)
+    {
+        if (_scenarioRecorder is null) return;
+
+        bool statusDirty = false;
+        if (_scenarioSaveFlashSeconds > 0f)
+        {
+            _scenarioSaveFlashSeconds = MathF.Max(0f, _scenarioSaveFlashSeconds - frameDelta);
+            if (_scenarioSaveFlashSeconds <= 0f) statusDirty = true;
+        }
+
+        int total = _scenarioRecorder.TotalPasses;
+        int resolved = 0;
+        for (int i = 0; i < total; i++)
+            if (_scenarioRecorder.Passes[i].Resolved) resolved++;
+
+        if (total != _scenarioLastLoggedPassCount || resolved != _scenarioLastLoggedResolvedCount)
+        {
+            _scenarioLastLoggedPassCount = total;
+            _scenarioLastLoggedResolvedCount = resolved;
+            FlushScenarioReport();
+            statusDirty = true;
+        }
+
+        if (_engine.Rules.IsPlaySuspended)
+        {
+            _scenarioDeadBallTicks += steps;
+            if (_scenarioDeadBallTicks >= 90)
+            {
+                ResetDebugScenario(_scenarioVariant);
+                return;
+            }
+        }
+        else
+        {
+            _scenarioDeadBallTicks = 0;
+        }
+
+        if (statusDirty) UpdateDebugStatus();
+    }
+
+    private void ResetDebugScenario(int nextVariant)
+    {
+        if (_scenarioKey is null || DebugScenarios.Find(_scenarioKey) is not { } scenarioDef) return;
+
+        FlushScenarioReport();
+
+        _scenarioVariant = ((nextVariant % scenarioDef.VariantCount) + scenarioDef.VariantCount) % scenarioDef.VariantCount;
+        GameSession.PendingScenarioVariant = _scenarioVariant;
+        _engine = scenarioDef.CreateEngine(_scenarioVariant);
+        _scenarioRecorder = new OneTwoDebugRecorder(_engine, _engine.Scenario?.Name ?? scenarioDef.Key);
+        _scenarioDeadBallTicks = 0;
+        _scenarioLastLoggedPassCount = 0;
+        _scenarioLastLoggedResolvedCount = 0;
+        _inspectedPlayerId = _engine.Possession.ControllingPlayerId ?? _engine.Players[0].Id;
+
+        _visuals.Clear();
+        foreach (FootballerState p in _engine.Players)
+            _visuals.Register(this, p, isHuman: false);
+        _visuals.SetDebugBadgesVisible(_debugMode);
+
+        _debugView.Reset();
+        BroadcastCamera.SnapTo(
+            _camera,
+            new Vector3(_engine.Ball.Position.X * 0.72f, 0f, _engine.Ball.Position.Z * 0.60f),
+            CameraZoomHeight);
+        UpdateDebugStatus();
+    }
+
+    private void FlushScenarioReport()
+    {
+        if (_scenarioRecorder is null || string.IsNullOrWhiteSpace(_scenarioLogPath)) return;
+        try
+        {
+            _scenarioRecorder.WriteReportToFile(_scenarioLogPath);
+        }
+        catch (IOException exception)
+        {
+            GD.PushWarning($"Could not write one-two debug log to {_scenarioLogPath}: {exception.Message}");
+        }
+    }
+
+    private static string ResolveScenarioLogPath()
+    {
+        string projectDir = ProjectSettings.GlobalizePath("res://");
+        string repoCandidate = Path.GetFullPath(Path.Combine(projectDir, "..", "..", "artifacts", "advanced-ai", "one-two-debug.txt"));
+        if (Directory.Exists(Path.GetFullPath(Path.Combine(projectDir, "..", "..", "src"))))
+            return repoCandidate;
+        return Path.Combine(OS.GetUserDataDir(), "one-two-debug.txt");
     }
 
     private void SyncVisualTransforms(float alpha, float deltaSeconds, float simulatedDelta)
@@ -437,7 +630,7 @@ public partial class MatchClientNode : Node3D
             IsBallCarrier(focus));
 
         if (_debugMode)
-            _debugView.Refresh(_engine, active);
+            _debugView.Refresh(_engine, active, _visuals);
 
         if (ShowDebugOverlay)
         {
@@ -764,6 +957,7 @@ public partial class MatchClientNode : Node3D
         _debugView = new MatchDebugView();
         AddChild(_debugView);
         _debugView.SetEnabled(_debugMode);
+        _visuals.SetDebugBadgesVisible(_debugMode);
     }
 
     // ---------------------------------------------------------------------------------------------

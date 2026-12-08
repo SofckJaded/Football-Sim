@@ -94,8 +94,17 @@ public static class PlayerCognitiveState
     /// <summary>Evaluation error per unit of composure below <see cref="ComposureReference01"/>.</summary>
     public const float ComposureEvaluationGain = 1.20f;
 
+    /// <summary>Tactical IQ at which a player's tactical reading is unimpaired (matches default attribute).</summary>
+    public const float TacticalIQReference01 = 0.80f;
+
+    /// <summary>Evaluation error per unit of tactical IQ below <see cref="TacticalIQReference01"/>.</summary>
+    public const float TacticalIQEvaluationGain = 0.85f;
+
+    /// <summary>Extra positional observation noise per unit of tactical IQ below <see cref="TacticalIQReference01"/>.</summary>
+    public const float TacticalIQObservationNoiseGain = 0.75f;
+
     /// <summary>Utility points the evaluation error can move a candidate at error 1 (utility scale ~0..1).</summary>
-    public const float EvaluationUtilitySpan = 0.08f;
+    public const float EvaluationUtilitySpan = 0.22f;
 
     /// <summary>First-touch quality lost at full contact pressure by a player with no composure at all.</summary>
     public const float PressureExecutionGain = 0.90f;
@@ -104,17 +113,24 @@ public static class PlayerCognitiveState
     public const float FatigueExecutionGain = 0.20f;
 
     /// <summary>
-    /// The player's picture-of-the-game error, from stamina (fatigue) and composure (calm).
+    /// The player's picture-of-the-game error, from stamina (fatigue), composure (calm), and tactical IQ.
     /// </summary>
     public static CognitiveState Compute(in PlayerAttributes attributes, float stamina01)
     {
         float fatigue = 1f - Math.Clamp(stamina01, 0f, 1f);
         float composure = Math.Clamp(attributes.Composure01, 0f, 1f);
+        float tacticalIQ = Math.Clamp(attributes.TacticalIQ01, 0f, 1f);
         float composureGap = MathF.Max(0f, ComposureReference01 - composure);
+        float iqGap = MathF.Max(0f, TacticalIQReference01 - tacticalIQ);
 
-        float observationScale = 1f + FatigueObservationNoiseGain * fatigue;
+        float observationScale = 1f
+            + FatigueObservationNoiseGain * fatigue
+            + TacticalIQObservationNoiseGain * iqGap;
         float evaluationError = Math.Clamp(
-            FatigueEvaluationGain * fatigue + ComposureEvaluationGain * composureGap, 0f, 1f);
+            FatigueEvaluationGain * fatigue
+            + ComposureEvaluationGain * composureGap
+            + TacticalIQEvaluationGain * iqGap,
+            0f, 1f);
         float reactionDelay = attributes.ReactionDelaySeconds * (1f + FatigueReactionGain * fatigue);
 
         return new CognitiveState(observationScale, evaluationError, reactionDelay);
@@ -141,7 +157,7 @@ public static class PlayerCognitiveState
     /// hash (which .NET randomises per process) and never a random stream (which would couple the error to
     /// the number of candidates scored).
     /// </summary>
-    public static float EvaluationBias(int playerId, int tick, in CandidateKey key)
+    public static float EvaluationBias(int playerId, int tick, in CandidateKey key, ulong decisionSeed = 0UL)
     {
         uint hash = 2166136261u;
         hash = Mix(hash, (uint)key.Kind);
@@ -152,6 +168,11 @@ public static class PlayerCognitiveState
             hash = Mix(hash, tag[i]);
         hash = Mix(hash, (uint)playerId);
         hash = Mix(hash, (uint)tick);
+        if (decisionSeed != 0UL)
+        {
+            hash = Mix(hash, (uint)decisionSeed);
+            hash = Mix(hash, (uint)(decisionSeed >> 32));
+        }
 
         // Avalanche the result before using it: FNV's multiply spreads low bits upward, so the low 24 bits
         // of the running hash are still strongly correlated with a small sequential input like the tick.

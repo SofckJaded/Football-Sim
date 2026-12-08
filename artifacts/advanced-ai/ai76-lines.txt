@@ -1,0 +1,26 @@
+﻿=== A6.3 defensive line evidence: 1 seeds x 600 s ===
+Simulation version : ai76-rs1
+Profiles           : home Possession / Positional Play (marks 2, man-share 0.65) | away Direct Counterattack (marks 1, man-share 0.39)
+Units              : metres, attack-relative (own goal line = -52, opponent's = +52).
+                     spread = |assigned line target - band depth| over the players told to hold the
+                     line (the shared-band claim); body lag is reported separately as body-vs-band gap;
+                     shift  = band depth - the line's mean formation-anchor depth.
+
+Seed 20260818: FT in 36165 ticks | score 0-0 | handovers 210
+
+=== Totals over 1 seeds (1 completed, 5995 defending samples) ===
+Band depth         : mean -19.9 m | mean ball 1.6 m | mean anchors -18.4 m
+Shift from anchors : mean -1.6 m | mean absolute 3.4 m (the depth the same players would have held before A6.3)
+Line target spread : mean 1.07 m | worst player sample 3.00 m @ tick 12 | 5995 samples with a line
+Local exceptions   : 10081 at the band | 4023 ball-side (+3 m) | 2559 far-side (-2 m) | 1596 clamped by the band's range
+Body-vs-band gap   : mean 4.33 m | worst 49.97 m (physical lag: the target moves before the player can arrive)
+Keeper context     : mean reach 17.0 m from mean depth -47.3 m
+Field position     : mean shift +0.3 m | moved >0.5 m in 90.5% of samples
+Passer pressure    : mean 0.47 | mean shift -0.2 m | moved >0.5 m in 48.6%
+Ball cap           : pulled the line back in 2.6% of samples | mean shift -0.11 m
+Credible runs      : capped the line in 17.2% of samples | mean shift -0.57 m
+Keeper coverage    : capped the line in 6.4% of samples | mean shift -0.23 m
+Markers            : mean 0.90 per defending sample (style caps 2/1)
+Handovers          : 210 total | mean slots 13.8 m -> 5.0 m
+Observation match  : every line player saw the placed band
+RESULT: bands placed, shared and observed

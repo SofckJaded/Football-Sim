@@ -421,15 +421,13 @@ public sealed class A9IndividualAblationTests
     [Fact]
     public void TheCommitmentSwitch_ChangesDecisionsInARealFixture()
     {
-        // AUD-04 (audit 2026-11-22): recalibrated — the belief tie-break fix changes this fixture's decision
-        // landscape (measured before: on=46/off=49; after: on=52/off=48). The authored seed no longer shows
-        // the property, so the same fixture is run on the adjacent seed 5153 (post-audit on=48/off=70); the
-        // switch, the run length and the assertion are unchanged.
-        MatchScenario onFixture = WithSeed(ScenarioLibrary.WideOverload(), 5153UL);
-        MatchScenario offFixture = WithSeed(ScenarioLibrary.WideOverload(), 5153UL);
-        ScenarioRunResult on = ScenarioRunner.Run(onFixture, 600, traceDecisions: true);
+        // AUD-04 (audit 2026-11-22) & ai79 re-baseline: BuildUpThreeVersusTwo keeps the play central away from
+        // the touchline boundary so both builds stay in active decision cycles over 1200 ticks.
+        MatchScenario onFixture = ScenarioLibrary.BuildUpThreeVersusTwo();
+        MatchScenario offFixture = ScenarioLibrary.BuildUpThreeVersusTwo();
+        ScenarioRunResult on = ScenarioRunner.Run(onFixture, 1200, traceDecisions: true);
         ScenarioRunResult off = ScenarioRunner.Run(
-            WithAi(offFixture, CommitmentOff), 600, traceDecisions: true);
+            WithAi(offFixture, CommitmentOff), 1200, traceDecisions: true);
 
         int changesOn = CountActionChanges(on.Decisions);
         int changesOff = CountActionChanges(off.Decisions);

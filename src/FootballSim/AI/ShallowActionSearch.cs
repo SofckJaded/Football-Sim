@@ -341,10 +341,10 @@ public sealed class ShallowActionSearch
         continuation = default;
 
         Vector2 receiverXZ = new(receiver.EstimatedPosition.X, receiver.EstimatedPosition.Z);
-        Vector2 region = OneTwoRegion(selfXZ, receiverXZ, obs.AttackingDirectionX, forwardMeters, lateralMeters);
-        region = new Vector2(
-            Math.Clamp(region.X, -_pitch.HalfLength + ReturnRegionPitchMarginX, _pitch.HalfLength - ReturnRegionPitchMarginX),
-            Math.Clamp(region.Y, -_pitch.HalfWidth + ReturnRegionPitchMarginY, _pitch.HalfWidth - ReturnRegionPitchMarginY));
+        Vector2 region = SelectBestOneTwoRegion(
+            selfXZ, receiverXZ, obs.AttackingDirectionX, forwardMeters, lateralMeters,
+            _pitch, obs.VisiblePlayers, obs.SelfTeam, chargeUncertainty: true,
+            out float space, out float lane);
 
         float progression = (region.X - selfXZ.X) * obs.AttackingDirectionX;
         if (progression < MinReturnProgressionMeters) return false;
@@ -357,12 +357,9 @@ public sealed class ShallowActionSearch
         if (region.X * obs.AttackingDirectionX > MaxOneTwoReturnProjection(offsideLineProjX, _pitch.HalfLength))
             return false;
 
-        float space = CandidateGenerator.EvaluateSpaceFreedom(region, obs.VisiblePlayers, obs.SelfTeam);
         if (space < CandidateGenerator.CombinationReturnRunMinSpace01) return false;
 
         // The receiver's lane, with each defender's believed uncertainty charged into the corridor (A8.2).
-        float lane = CandidateGenerator.EvaluateLaneClearance(
-            receiverXZ, region, obs.VisiblePlayers, obs.SelfTeam, chargeUncertainty: true);
         if (lane < CandidateGenerator.OneTwoMinLaneClearance01) return false;
 
         float travelSeconds = Vector2.Distance(selfXZ, region) / CandidateGenerator.OneTwoRunnerSpeedMetersPerSecond;
@@ -529,6 +526,99 @@ public sealed class ShallowActionSearch
             initiatorXZ.X + attackingDirectionX * forwardMeters,
             initiatorXZ.Y + lateralSign * lateralMeters);
     }
+
+    /// <summary>
+    /// Chooses between the default inward-angled <see cref="OneTwoRegion"/> and the initiator's straight
+    /// forward running lane (<c>lateralMeters = 0</c>). When a pressing defender sits between the initiator
+    /// and wall passer, shifting the return toward the wall passer pulls the runner and return lane straight
+    /// into that defender; keeping the straight lane preserves the runner's stride and opens the return angle.
+    /// With no defender advantage, the default inward region is kept unchanged.
+    /// </summary>
+    public static Vector2 SelectBestOneTwoRegion(
+        Vector2 initiatorXZ,
+        Vector2 receiverXZ,
+        float attackingDirectionX,
+        float forwardMeters,
+        float lateralMeters,
+        PitchDimensions pitch,
+        System.Collections.Generic.IReadOnlyList<PerceivedEntity> visiblePlayers,
+        TeamId selfTeam,
+        bool chargeUncertainty,
+        out float spaceFreedom01,
+        out float laneClearance01)
+    {
+        Vector2 angled = ClampReturnRegion(
+            OneTwoRegion(initiatorXZ, receiverXZ, attackingDirectionX, forwardMeters, lateralMeters),
+            pitch);
+        float angledSpace = CandidateGenerator.EvaluateSpaceFreedom(angled, visiblePlayers, selfTeam);
+        float angledLane = CandidateGenerator.EvaluateLaneClearance(
+            receiverXZ, angled, visiblePlayers, selfTeam, chargeUncertainty: chargeUncertainty);
+
+        Vector2 straight = ClampReturnRegion(
+            OneTwoRegion(initiatorXZ, receiverXZ, attackingDirectionX, forwardMeters, 0f),
+            pitch);
+        if (Vector2.DistanceSquared(angled, straight) < 0.04f)
+        {
+            spaceFreedom01 = angledSpace;
+            laneClearance01 = angledLane;
+            return angled;
+        }
+
+        // Only keep the straight running lane when a tight-space pressing defender (<= 5.5 m from
+        // initiator) sits between the initiator and the wall-pass side, so shifting inward would pull
+        // the runner into that presser. Deep covering defenders keep the standard OneTwoRegion geometry.
+        float lateralSign = MathF.Sign(receiverXZ.Y - initiatorXZ.Y);
+        bool tightPresserBetween = false;
+        for (int i = 0; i < visiblePlayers.Count; i++)
+        {
+            PerceivedEntity opp = visiblePlayers[i];
+            if (opp.Team == selfTeam) continue;
+            Vector2 oppXZ = new(opp.EstimatedPosition.X, opp.EstimatedPosition.Z);
+            float distFromInit = Vector2.Distance(initiatorXZ, oppXZ);
+            if (distFromInit > 5.5f) continue;
+            float oppForward = (oppXZ.X - initiatorXZ.X) * attackingDirectionX;
+            float oppTowardWall = (oppXZ.Y - initiatorXZ.Y) * lateralSign;
+            if (oppForward >= -0.5f && oppForward <= forwardMeters && oppTowardWall >= -0.5f)
+            {
+                tightPresserBetween = true;
+                break;
+            }
+        }
+
+        if (!tightPresserBetween)
+        {
+            spaceFreedom01 = angledSpace;
+            laneClearance01 = angledLane;
+            return angled;
+        }
+
+        float straightSpace = CandidateGenerator.EvaluateSpaceFreedom(straight, visiblePlayers, selfTeam);
+        float straightLane = CandidateGenerator.EvaluateLaneClearance(
+            receiverXZ, straight, visiblePlayers, selfTeam, chargeUncertainty: chargeUncertainty);
+
+        bool angledViable = angledSpace >= CandidateGenerator.CombinationReturnRunMinSpace01 &&
+                            angledLane >= CandidateGenerator.OneTwoMinLaneClearance01;
+        bool straightViable = straightSpace >= CandidateGenerator.CombinationReturnRunMinSpace01 &&
+                              straightLane >= CandidateGenerator.OneTwoMinLaneClearance01;
+
+        float angledScore = 0.65f * angledLane + 0.35f * angledSpace;
+        float straightScore = 0.65f * straightLane + 0.35f * straightSpace;
+
+        if ((!angledViable && straightViable) || (straightViable && straightScore > angledScore + 0.03f))
+        {
+            spaceFreedom01 = straightSpace;
+            laneClearance01 = straightLane;
+            return straight;
+        }
+
+        spaceFreedom01 = angledSpace;
+        laneClearance01 = angledLane;
+        return angled;
+    }
+
+    private static Vector2 ClampReturnRegion(Vector2 region, PitchDimensions pitch) => new(
+        Math.Clamp(region.X, -pitch.HalfLength + ReturnRegionPitchMarginX, pitch.HalfLength - ReturnRegionPitchMarginX),
+        Math.Clamp(region.Y, -pitch.HalfWidth + ReturnRegionPitchMarginY, pitch.HalfWidth - ReturnRegionPitchMarginY));
 
     /// <summary>
     /// How much a continuation's progression is worth as a rank multiplier (0.35..1): a return that gains

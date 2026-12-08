@@ -1,0 +1,30 @@
+﻿# Benchmark: res://MainMatchScene.tscn at 1280x720 (vsync bypassed)
+# Captured: 2026-11-23 14:34:42 +03:00
+# Command line:
+#   "C:\Games\Godot_v4.7.2-stable_mono_win64\Godot_v4.7.2-stable_mono_win64.exe" --path C:\Games\geminiball\src\FootballSim.Godot --scene res://MainMatchScene.tscn --resolution 1280x720 --position 0,0 --windowed --disable-vsync --print-fps --quit-after 19000
+# Frames requested via --quit-after: 19000
+# Wall-clock elapsed: 17347 ms (includes ~1478 ms engine/C# startup measured separately)
+# Window probe (sampled ~1.2 s after window appeared): client=1280x720; windowrect=1296x759 at (-8,-31); foreground=False
+# Exit code:  ; HasExited: True
+#
+---- STDOUT (engine console) ----
+Godot Engine v4.7.2.stable.mono.official.ed1daf0bf - https://godotengine.org
+Vulkan 1.4.359 - Forward+ - Using Device #0: AMD - AMD Radeon RX 7800 XT
+Requested V-Sync mode: Disabled
+
+Project FPS: 1239 (0.80 mspf)
+Project FPS: 1267 (0.78 mspf)
+Project FPS: 1256 (0.79 mspf)
+Project FPS: 1242 (0.80 mspf)
+Project FPS: 1242 (0.80 mspf)
+Project FPS: 1127 (0.88 mspf)
+Project FPS: 1160 (0.86 mspf)
+Project FPS: 1216 (0.82 mspf)
+Project FPS: 994 (1.00 mspf)
+Project FPS: 1241 (0.80 mspf)
+Project FPS: 1308 (0.76 mspf)
+Project FPS: 1265 (0.79 mspf)
+Project FPS: 1096 (0.91 mspf)
+Project FPS: 1122 (0.89 mspf)
+---- STDERR ----
+(empty)

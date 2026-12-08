@@ -1,0 +1,27 @@
+﻿# Benchmark: res://FreeTrainingScene.tscn at 2560x1440 (vsync bypassed with --disable-vsync)
+# Captured: 2026-11-23 14:36:18 +03:00
+# Command line:
+#   "C:\Games\Godot_v4.7.2-stable_mono_win64\Godot_v4.7.2-stable_mono_win64.exe" --path C:\Games\geminiball\src\FootballSim.Godot --scene res://FreeTrainingScene.tscn --resolution 2560x1440 --position 0,0 --windowed --disable-vsync --print-fps --quit-after 19000
+# Frames requested via --quit-after: 19000
+# Wall-clock elapsed: 14427 ms (includes ~1478 ms engine/C# startup measured separately)
+# Window probe (sampled ~1.2 s after window appeared): client=2560x1421; windowrect=2576x1460 at (-8,-31); foreground=False
+# Process exited: True
+#
+---- STDOUT (engine console) ----
+Godot Engine v4.7.2.stable.mono.official.ed1daf0bf - https://godotengine.org
+Vulkan 1.4.359 - Forward+ - Using Device #0: AMD - AMD Radeon RX 7800 XT
+Requested V-Sync mode: Disabled
+
+Project FPS: 1565 (0.63 mspf)
+Project FPS: 1588 (0.62 mspf)
+Project FPS: 1552 (0.64 mspf)
+Project FPS: 1562 (0.64 mspf)
+Project FPS: 1518 (0.65 mspf)
+Project FPS: 1548 (0.64 mspf)
+Project FPS: 1634 (0.61 mspf)
+Project FPS: 1454 (0.68 mspf)
+Project FPS: 1009 (0.99 mspf)
+Project FPS: 995 (1.00 mspf)
+Project FPS: 1240 (0.80 mspf)
+---- STDERR ----
+(empty)

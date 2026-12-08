@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Text;
+using System.Threading.Tasks;
 using FootballSim.World.Core;
 using FootballSim.World.Data;
 using FootballSim.World.Players;
@@ -88,6 +89,7 @@ public sealed class WorldSoakTests
     // =============================================================================================
 
     [Fact]
+    [Trait("Category", "Slow")]
     public void TwentySeasons_StayHealthyAndDeterministic()
     {
         WorldState world = WorldGenerator.Generate(Pack, SoakSeed);
@@ -267,13 +269,19 @@ public sealed class WorldSoakTests
     [Fact]
     public void TwoSeasons_AreDeterministicForTheSameSeed()
     {
-        TwoSeasonRun expected = TwoSeasonRun.Play(SoakSeed);
-        TwoSeasonRun actual = TwoSeasonRun.Play(SoakSeed);
+        _ = FullPack.Value;
+        TwoSeasonRun expected = null!;
+        TwoSeasonRun actual = null!;
+        TwoSeasonRun other = null!;
+
+        Parallel.Invoke(
+            () => expected = TwoSeasonRun.Play(SoakSeed),
+            () => actual = TwoSeasonRun.Play(SoakSeed),
+            () => other = TwoSeasonRun.Play(OtherSeed));
 
         AssertTwoSeasonRunsAreIdentical(expected, actual);
 
         // A different world seed must change the simulated season (champion, tables or top scorer).
-        TwoSeasonRun other = TwoSeasonRun.Play(OtherSeed);
         bool differs = false;
 
         for (int season = 0; season < 2 && !differs; season++)

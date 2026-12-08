@@ -1,0 +1,22 @@
+G2-G3: procedural turf textures, painted-line realism, quality tiers
+
+- PitchTextureFactory: deterministic packed RGBA8 detail (normal/albedo/AO), R8 macro
+  variation and unmipped R8 wear mask, cached per pitch and tier; 5.75 MB High, 29.97 ms
+  cold generation, 0.28 ms cached. Fixes a cross-level race in the parallel mip-chain
+  builder that corrupted every mip above 0 and rendered the pitch about 4x too dark.
+- pitch_surface.gdshader: two-scale packed detail with per-band parity UV offset,
+  Toksvig-style roughness raise as detail fades, macro variation, tangent blade tilt with a
+  world-space view sheen on isotropic GGX, matte painted lines with wear scuffing, analytic
+  ball contact shadow, run-off fade into the apron colour.
+- Sky IBL via ProceduralSkyMaterial (background stays a solid colour), sun at -36 deg pitch
+  with 150 m two-split shadows and tuned bias; goal meshes consolidated to two MultiMesh
+  draws; the floating ball-shadow cylinder is replaced by the shader's analytic shadow.
+- PitchQuality/PitchQualitySettings tiers (one shader, uniform branching), a persisted
+  Settings row "Pitch detail" (schema v3 with the gamepad migration split onto its own
+  version so existing bindings survive), viewport AA per tier (SMAA default).
+- Dev-only harness: PitchBenchScene/Node (pinned presets, CPU/GPU percentiles, A/B toggles,
+  pan and ball-height captures), PitchCaptureScene/Node and PitchTextureDumpScene/Node.
+
+Measured at 2560x1440 (pitch bench, High+SMAA): p50 GPU 0.505 ms / p95 0.523 ms, grass
+increment 0.374 ms, 4 colour draw calls; match scene 1106-1173 FPS, unchanged from the
+pre-grass baseline. Presentation only: full suite 1423/1423 green, no SimulationVersion bump.

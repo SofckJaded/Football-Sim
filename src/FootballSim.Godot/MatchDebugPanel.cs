@@ -1,34 +1,36 @@
+using System;
 using Godot;
 using FootballSim.AI;
+using FootballSim.Core;
 
 namespace FootballSim.GodotClient;
 
 /// <summary>
-/// The four-line decision readout requested alongside the frozen option lines: title plus the winner and
-/// up to three runners-up/rejections, with only the few numbers that produced the score. It is a debug
-/// panel (top-right, only while debug mode is on), not part of the player HUD.
+/// Compact top-right AI Decision Inspector card (debug mode only).
 ///
-/// The rows are chosen by the view so the readout can show the winner, the best alternative and the most
-/// useful refusal in a fixed order, while every considered option still gets its own frozen line on the
-/// pitch. The decision stays legible for three seconds after it was made — long enough to read even when
-/// the carrier has already played the ball — so the header carries a countdown instead of silently looking
-/// live.
+/// Positioned directly below <see cref="FpsCounter"/> in the right corner so it never collides with
+/// the FPS counter or the top-centre status pill. Shows the inspected player's tactical context, job
+/// duty, gaze/memory state, top 4 utility candidates with value decomposition, and grouped refusals.
 /// </summary>
 public partial class MatchDebugPanel : Control
 {
-    private static readonly Color PanelBackground = new(0.024f, 0.040f, 0.058f, 0.95f);
-    private static readonly Color PanelBorder = new(1f, 1f, 1f, 0.085f);
-    private static readonly Color TitleColour = new(0.95f, 0.97f, 1f);
-    private static readonly Color FrozenColour = new(0.58f, 0.66f, 0.76f);
-    private static readonly Color ChosenColour = new(0.26f, 0.98f, 0.48f);
+    private static readonly Color PanelBackground = new(0.022f, 0.036f, 0.054f, 0.92f);
+    private static readonly Color PanelBorder = new(1f, 1f, 1f, 0.10f);
+    private static readonly Color DividerColour = new(1f, 1f, 1f, 0.08f);
+    private static readonly Color TitleColour = new(0.96f, 0.98f, 1f);
+    private static readonly Color HomeBadgeColour = new(0.42f, 0.76f, 1.00f);
+    private static readonly Color AwayBadgeColour = new(1.00f, 0.50f, 0.46f);
+    private static readonly Color LockedColour = new(1.00f, 0.84f, 0.24f);
+    private static readonly Color MutedColour = new(0.56f, 0.65f, 0.75f);
+    private static readonly Color ChosenColour = new(0.24f, 0.98f, 0.48f);
     private static readonly Color RunnerUpColour = new(0.98f, 0.84f, 0.26f);
-    private static readonly Color RejectedColour = new(0.99f, 0.34f, 0.34f);
-    private static readonly Color DetailColour = new(0.66f, 0.74f, 0.82f);
+    private static readonly Color RejectedColour = new(0.99f, 0.38f, 0.38f);
+    private static readonly Color DetailColour = new(0.72f, 0.80f, 0.88f);
 
-    private const float Margin = 18f;
-    private const float PanelWidth = 548f;
-    private const float RowHeight = 17f;
-    private const int MaxRows = 3;
+    private const float RightMargin = 14f;
+    private const float TopMargin = 40f; // Clears FpsCounter (14..36 px) cleanly
+    private const float PanelWidth = 388f;
+    private const float RowHeight = 14.5f;
 
     private Font _font = null!;
     private StyleBoxFlat _panelStyle = null!;
@@ -65,46 +67,113 @@ public partial class MatchDebugPanel : Control
         if (_font is null || _snapshot is null) return;
 
         Vector2 viewport = Size;
-        if (viewport.X < PanelWidth + Margin * 2f || viewport.Y < 180f) return;
+        if (viewport.X < PanelWidth + RightMargin * 2f || viewport.Y < 200f) return;
 
-        DecisionSnapshot snapshot = _snapshot;
-        int rows = Mathf.Min(MaxRows, snapshot.PanelRows.Count);
-        float height = 36f + rows * RowHeight + 10f;
-        var panel = new Rect2(viewport.X - Margin - PanelWidth, Margin, PanelWidth, height);
+        DecisionSnapshot s = _snapshot;
+        int candidateRows = Mathf.Min(4, s.PanelRows.Count);
+        int refusalRows = Mathf.Min(2, s.RefusalRows.Count);
+        int totalRows = candidateRows + refusalRows;
+
+        float headerHeight = 58f;
+        float footerHeight = 18f;
+        float height = headerHeight + MathF.Max(1, totalRows) * RowHeight + footerHeight;
+        var panel = new Rect2(viewport.X - RightMargin - PanelWidth, TopMargin, PanelWidth, height);
         DrawStyleBox(_panelStyle, panel);
 
         float left = panel.Position.X;
+        float right = panel.End.X;
         float top = panel.Position.Y;
 
-        DrawText(snapshot.Title, new Vector2(left + 12f, top + 7f), 13, TitleColour);
-        DrawTextRight($"FROZEN {snapshot.SecondsLeft:F1}s", panel.End.X - 12f, top + 9f, 9, FrozenColour);
-        DrawRect(new Rect2(left + 12f, top + 26f, PanelWidth - 24f, 1f), new Color(1f, 1f, 1f, 0.08f));
+        Color teamColour = s.Team == TeamId.Home ? HomeBadgeColour : AwayBadgeColour;
+        DrawRect(new Rect2(left + 1f, top + 6f, 2.5f, height - 12f), teamColour);
 
-        for (int index = 0; index < rows; index++)
+        // --- Row 1: Identity + Mode --------------------------------------------------------------
+        string teamTag = s.Team == TeamId.Home ? "H" : "A";
+        string archTag = string.IsNullOrEmpty(s.ArchetypeLabel) ? string.Empty : $" · {s.ArchetypeLabel}";
+        string header = $"#{s.ShirtNumber} {s.PositionCode} ({teamTag}{archTag}) → {s.Title}";
+        DrawText(header, new Vector2(left + 10f, top + 5f), 10, TitleColour);
+
+        string modeBadge = s.IsLockedSelection
+            ? "LOCKED"
+            : s.IsFrozenWindow
+                ? $"FROZEN {s.SecondsLeft:F1}s"
+                : "LIVE";
+        Color modeColour = s.IsLockedSelection ? LockedColour : MutedColour;
+        DrawTextRight(modeBadge, right - 9f, top + 6f, 8, modeColour);
+
+        // --- Row 2: Tactical Context & Assigned Job ----------------------------------------------
+        string dutyPrefix = s.IsTemporaryDuty
+            ? $"TEMP {s.JobLabel}({s.ResponsibilitySourceLabel})"
+            : s.JobLabel;
+        string reasonSuffix = string.IsNullOrEmpty(s.JobReason) ? string.Empty : $" · {s.JobReason}";
+        string contextLine = $"{s.PhaseLabel} · {s.TransitionLabel} · {dutyPrefix}{reasonSuffix}";
+        DrawText(contextLine, new Vector2(left + 10f, top + 19f), 9, DetailColour);
+
+        // --- Row 3: Perception, Gaze, Commitment & First Touch -----------------------------------
+        string commitText = s.CommitmentSecondsLeft > 0.01f
+            ? $"{s.CommittedAction}({s.CommitmentSecondsLeft:F1}s)"
+            : "None";
+        string touchText = string.IsNullOrEmpty(s.ReceptionPlanLabel) ? "None" : s.ReceptionPlanLabel;
+        string perceptionLine =
+            $"Gaze {s.HeadYawDegrees:+0;-0;0}° · Opp {s.KnownOpponents}/{s.TotalOpponents} ({s.OldestBeliefTicks}t) · " +
+            $"Commit {commitText} · Touch {touchText}";
+        DrawText(perceptionLine, new Vector2(left + 10f, top + 31f), 9, MutedColour);
+
+        DrawRect(new Rect2(left + 10f, top + 44f, PanelWidth - 19f, 1f), DividerColour);
+
+        // --- Column Headers ----------------------------------------------------------------------
+        float colHeaderY = top + 46f;
+        DrawText("RANK", new Vector2(left + 10f, colHeaderY), 8, MutedColour);
+        DrawText("ACTION", new Vector2(left + 44f, colHeaderY), 8, MutedColour);
+        DrawText("SCORE", new Vector2(left + 178f, colHeaderY), 8, MutedColour);
+        DrawText("BREAKDOWN", new Vector2(left + 220f, colHeaderY), 8, MutedColour);
+
+        // --- Ranked Candidates (Top 4) -----------------------------------------------------------
+        float cursorY = top + headerHeight;
+        for (int index = 0; index < candidateRows; index++)
         {
-            DecisionOption option = snapshot.PanelRows[index];
-            float rowTop = top + 33f + index * RowHeight;
-            Color colour = option.Rejected ? RejectedColour : option.Chosen ? ChosenColour : RunnerUpColour;
-            string rank = option.Chosen ? "[WIN]" : option.Rejected ? "[ X ]" : $"[ {index + 1} ]";
-            string score = option.Rejected ? "SKIP" : option.Score.ToString("F2");
-            string detail = option.Rejected ? $"({option.Reason})" : TermsText(option.Terms);
+            DecisionOption option = s.PanelRows[index];
+            Color colour = option.Chosen ? ChosenColour : RunnerUpColour;
+            string rank = option.Chosen ? "[WIN]" : $"[{index + 1}]";
+            string action = string.IsNullOrEmpty(option.VariantTag)
+                ? option.ActionLabel
+                : $"{option.ActionLabel} ({option.VariantTag})";
+            string score = option.Score.ToString("F2");
+            string detail = TermsText(option.Terms);
 
-            DrawText(rank, new Vector2(left + 12f, rowTop), 10, colour);
-            DrawText(option.ActionLabel, new Vector2(left + 62f, rowTop), 10, colour);
-            DrawText(score, new Vector2(left + 208f, rowTop), 10, colour);
-            DrawText(detail, new Vector2(left + 256f, rowTop), 10, DetailColour);
+            DrawText(rank, new Vector2(left + 10f, cursorY), 9, colour);
+            DrawText(action, new Vector2(left + 44f, cursorY), 9, colour);
+            DrawText(score, new Vector2(left + 178f, cursorY), 9, colour);
+            DrawText(detail, new Vector2(left + 220f, cursorY), 9, DetailColour);
+            cursorY += RowHeight;
         }
+
+        // --- Deduplicated Refusals ---------------------------------------------------------------
+        for (int index = 0; index < refusalRows; index++)
+        {
+            GroupedRejection refusal = s.RefusalRows[index];
+            string countSuffix = refusal.VariantCount > 1 ? $" ×{refusal.VariantCount}" : string.Empty;
+            DrawText("[X]", new Vector2(left + 10f, cursorY), 9, RejectedColour);
+            DrawText($"PASS {refusal.TargetLabel}", new Vector2(left + 44f, cursorY), 9, RejectedColour);
+            DrawText("SKIP", new Vector2(left + 178f, cursorY), 9, RejectedColour);
+            DrawText($"{refusal.SummaryReason}{countSuffix}", new Vector2(left + 220f, cursorY), 9, DetailColour);
+            cursorY += RowHeight;
+        }
+
+        // --- Compact Controls Footer -------------------------------------------------------------
+        float footerY = panel.End.Y - 14f;
+        DrawRect(new Rect2(left + 10f, footerY - 3f, PanelWidth - 19f, 1f), DividerColour);
+        DrawText(
+            "LMB Inspect · F1-F3 Speed · F4 Team · F6 Rays · F7 Jobs · F8 Grid",
+            new Vector2(left + 10f, footerY),
+            8,
+            MutedColour);
     }
 
-    /// <summary>
-    /// The score is <c>p × gain − (1 − p) × loss + preference</c> (A4.6): those are the only numbers that
-    /// explain it, so the readout prints exactly the first three and nothing else. Capitals keep the three
-    /// letters distinguishable from the bar separators at this tiny size.
-    /// </summary>
     private static string TermsText(ValueTerms terms) =>
         terms.IsPresent
-            ? $"(P {terms.Probability01:F2} | G {terms.Gain:F2} | L {terms.Loss:F2})"
-            : string.Empty;
+            ? $"P{terms.Probability01 * 100f:F0}% G{terms.Gain:F2} L{terms.Loss:F2} {terms.Preference:+0.00;-0.00;+0.00}"
+            : "heuristic";
 
     private void DrawText(string text, Vector2 topLeft, int fontSize, Color color)
     {

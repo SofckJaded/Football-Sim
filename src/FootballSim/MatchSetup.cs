@@ -123,6 +123,12 @@ public sealed class MatchSetupOptions
     public float HalfDurationSeconds { get; init; } = DefaultHalfDurationSeconds;
 
     /// <summary>
+    /// Optional explicit simulation seed. When <c>null</c> (the normal quick-match default), the match
+    /// client generates a fresh seed at launch so consecutive full-AI matches do not replay identically.
+    /// </summary>
+    public ulong? Seed { get; init; }
+
+    /// <summary>
     /// Match setting: draw the AI's plans as an on-pitch visual overlay instead of the old debug text
     /// lines. Off by default, so a normal match is the clean HUD only.
     /// </summary>

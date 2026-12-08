@@ -1,0 +1,3678 @@
+﻿{
+  "moving_receiver": {
+    "plannerMaxDistance": 37.626396,
+    "plan": {
+      "Feasible": true,
+      "AimDirectionXZ": {},
+      "TargetXZ": {},
+      "Power01": 0.9,
+      "FlightTimeSeconds": 1.8000001,
+      "DistanceMeters": 22.378561
+    },
+    "commandedAim": {
+      "x": 0.88143754,
+      "y": 0,
+      "z": 0.47230056
+    },
+    "KickPower01": 0.9,
+    "closestDistanceMeters": 0.14973928,
+    "closestTimeSeconds": 1.7666668
+  },
+  "keeper_catch_facing_-1": {
+    "firstDiagnostic": "GK:CleanCatch",
+    "catchPos": {
+      "x": -52.2,
+      "y": 1.05,
+      "z": -2.6226834E-08
+    },
+    "heldByAfterCatch": 1,
+    "ownGoal": false,
+    "goalTick": 0,
+    "finalBall": {
+      "x": -37.423035,
+      "y": 3.865104,
+      "z": 5.0656657
+    },
+    "finalDiagnostic": "Kick:LoftedPass Pwr=72% Align=100%",
+    "timeline": [
+      {
+        "tick": 10,
+        "keeper": {
+          "x": -51.9,
+          "y": 0,
+          "z": 0
+        },
+        "ball": {
+          "x": -51.78087,
+          "y": 1.05,
+          "z": -0.27533072
+        },
+        "velocity": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "heldBy": 1,
+        "holdRemaining": 0.38,
+        "KickRecoveryTimer": 0,
+        "state": "HoldingBall",
+        "command": "GK:HoldingBall(0.40s)",
+        "execution": "GK:CleanCatch"
+      },
+      {
+        "tick": 20,
+        "keeper": {
+          "x": -51.9,
+          "y": 0,
+          "z": 0
+        },
+        "ball": {
+          "x": -51.600002,
+          "y": 1.05,
+          "z": 0
+        },
+        "velocity": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "heldBy": 1,
+        "holdRemaining": 0.22,
+        "KickRecoveryTimer": 0,
+        "state": "HoldingBall",
+        "command": "GK:HoldingBall(0.23s)",
+        "execution": "GK:CleanCatch"
+      },
+      {
+        "tick": 30,
+        "keeper": {
+          "x": -51.9,
+          "y": 0,
+          "z": 0
+        },
+        "ball": {
+          "x": -51.600002,
+          "y": 1.05,
+          "z": 0
+        },
+        "velocity": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "heldBy": 1,
+        "holdRemaining": 0.05,
+        "KickRecoveryTimer": 0,
+        "state": "HoldingBall",
+        "command": "GK:HoldingBall(0.07s)",
+        "execution": "GK:CleanCatch"
+      },
+      {
+        "tick": 34,
+        "keeper": {
+          "x": -51.897953,
+          "y": 0,
+          "z": 0.00071759464
+        },
+        "ball": {
+          "x": -51.194336,
+          "y": 0.2490747,
+          "z": 0.24695866
+        },
+        "velocity": {
+          "x": 16.695988,
+          "y": 8.272941,
+          "z": 5.842097
+        },
+        "heldBy": null,
+        "holdRemaining": 0,
+        "KickRecoveryTimer": 0.3,
+        "state": "Distribution",
+        "command": "GK:SafeDistribution",
+        "execution": "Kick:LoftedPass Pwr=72% Align=100%"
+      },
+      {
+        "tick": 40,
+        "keeper": {
+          "x": -51.845425,
+          "y": 0,
+          "z": 0.026327882
+        },
+        "ball": {
+          "x": -49.550343,
+          "y": 1.0255834,
+          "z": 0.82220924
+        },
+        "velocity": {
+          "x": 16.202326,
+          "y": 7.284664,
+          "z": 5.6693616
+        },
+        "heldBy": null,
+        "holdRemaining": 0,
+        "KickRecoveryTimer": 0.19999999,
+        "state": "Recovering",
+        "command": "GK:AngleBisect",
+        "execution": "Kick:LoftedPass Pwr=72% Align=100%"
+      },
+      {
+        "tick": 50,
+        "keeper": {
+          "x": -51.621532,
+          "y": 0,
+          "z": 0.17560066
+        },
+        "ball": {
+          "x": -46.91396,
+          "y": 2.1036382,
+          "z": 1.744699
+        },
+        "velocity": {
+          "x": 15.460587,
+          "y": 5.6851373,
+          "z": 5.40982
+        },
+        "heldBy": null,
+        "holdRemaining": 0,
+        "KickRecoveryTimer": 0.03333333,
+        "state": "Recovering",
+        "command": "GK:AngleBisect",
+        "execution": "Kick:LoftedPass Pwr=72% Align=100%"
+      },
+      {
+        "tick": 60,
+        "keeper": {
+          "x": -51.36251,
+          "y": 0,
+          "z": 0.3974596
+        },
+        "ball": {
+          "x": -44.39403,
+          "y": 2.9192574,
+          "z": 2.6264443
+        },
+        "velocity": {
+          "x": 14.801569,
+          "y": 4.1357617,
+          "z": 5.179223
+        },
+        "heldBy": null,
+        "holdRemaining": 0,
+        "KickRecoveryTimer": 0,
+        "state": "Positioning",
+        "command": "GK:AngleBisect",
+        "execution": "Kick:LoftedPass Pwr=72% Align=100%"
+      },
+      {
+        "tick": 70,
+        "keeper": {
+          "x": -51.304485,
+          "y": 0,
+          "z": 0.45548677
+        },
+        "ball": {
+          "x": -41.97824,
+          "y": 3.4803526,
+          "z": 3.47175
+        },
+        "velocity": {
+          "x": 14.2071295,
+          "y": 2.6292162,
+          "z": 4.971223
+        },
+        "heldBy": null,
+        "holdRemaining": 0,
+        "KickRecoveryTimer": 0,
+        "state": "Positioning",
+        "command": "GK:AngleBisect",
+        "execution": "Kick:LoftedPass Pwr=72% Align=100%"
+      },
+      {
+        "tick": 80,
+        "keeper": {
+          "x": -51.32335,
+          "y": 0,
+          "z": 0.44440153
+        },
+        "ball": {
+          "x": -39.65713,
+          "y": 3.7935348,
+          "z": 4.2839313
+        },
+        "velocity": {
+          "x": 13.663582,
+          "y": 1.1617049,
+          "z": 4.78103
+        },
+        "heldBy": null,
+        "holdRemaining": 0,
+        "KickRecoveryTimer": 0,
+        "state": "Positioning",
+        "command": "GK:AngleBisect",
+        "execution": "Kick:LoftedPass Pwr=72% Align=100%"
+      },
+      {
+        "tick": 90,
+        "keeper": {
+          "x": -51.245655,
+          "y": 0,
+          "z": 0.45145494
+        },
+        "ball": {
+          "x": -37.423035,
+          "y": 3.865104,
+          "z": 5.0656657
+        },
+        "velocity": {
+          "x": 13.16215,
+          "y": -0.26798633,
+          "z": 4.6055746
+        },
+        "heldBy": null,
+        "holdRemaining": 0,
+        "KickRecoveryTimer": 0,
+        "state": "Positioning",
+        "command": "GK:AngleBisect",
+        "execution": "Kick:LoftedPass Pwr=72% Align=100%"
+      }
+    ]
+  },
+  "keeper_catch_facing_1": {
+    "firstDiagnostic": "GK:CleanCatch",
+    "catchPos": {
+      "x": -51.600002,
+      "y": 1.05,
+      "z": 0
+    },
+    "heldByAfterCatch": 1,
+    "ownGoal": false,
+    "goalTick": 0,
+    "finalBall": {
+      "x": -37.423035,
+      "y": 3.865104,
+      "z": 5.0656657
+    },
+    "finalDiagnostic": "Kick:LoftedPass Pwr=72% Align=100%",
+    "timeline": [
+      {
+        "tick": 10,
+        "keeper": {
+          "x": -51.9,
+          "y": 0,
+          "z": 0
+        },
+        "ball": {
+          "x": -51.600002,
+          "y": 1.05,
+          "z": 0
+        },
+        "velocity": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "heldBy": 1,
+        "holdRemaining": 0.38,
+        "KickRecoveryTimer": 0,
+        "state": "HoldingBall",
+        "command": "GK:HoldingBall(0.40s)",
+        "execution": "GK:CleanCatch"
+      },
+      {
+        "tick": 20,
+        "keeper": {
+          "x": -51.9,
+          "y": 0,
+          "z": 0
+        },
+        "ball": {
+          "x": -51.600002,
+          "y": 1.05,
+          "z": 0
+        },
+        "velocity": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "heldBy": 1,
+        "holdRemaining": 0.22,
+        "KickRecoveryTimer": 0,
+        "state": "HoldingBall",
+        "command": "GK:HoldingBall(0.23s)",
+        "execution": "GK:CleanCatch"
+      },
+      {
+        "tick": 30,
+        "keeper": {
+          "x": -51.9,
+          "y": 0,
+          "z": 0
+        },
+        "ball": {
+          "x": -51.600002,
+          "y": 1.05,
+          "z": 0
+        },
+        "velocity": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "heldBy": 1,
+        "holdRemaining": 0.05,
+        "KickRecoveryTimer": 0,
+        "state": "HoldingBall",
+        "command": "GK:HoldingBall(0.07s)",
+        "execution": "GK:CleanCatch"
+      },
+      {
+        "tick": 34,
+        "keeper": {
+          "x": -51.897953,
+          "y": 0,
+          "z": 0.00071759464
+        },
+        "ball": {
+          "x": -51.194336,
+          "y": 0.2490747,
+          "z": 0.24695866
+        },
+        "velocity": {
+          "x": 16.695988,
+          "y": 8.272941,
+          "z": 5.842097
+        },
+        "heldBy": null,
+        "holdRemaining": 0,
+        "KickRecoveryTimer": 0.3,
+        "state": "Distribution",
+        "command": "GK:SafeDistribution",
+        "execution": "Kick:LoftedPass Pwr=72% Align=100%"
+      },
+      {
+        "tick": 40,
+        "keeper": {
+          "x": -51.845425,
+          "y": 0,
+          "z": 0.026327882
+        },
+        "ball": {
+          "x": -49.550343,
+          "y": 1.0255834,
+          "z": 0.82220924
+        },
+        "velocity": {
+          "x": 16.202326,
+          "y": 7.284664,
+          "z": 5.6693616
+        },
+        "heldBy": null,
+        "holdRemaining": 0,
+        "KickRecoveryTimer": 0.19999999,
+        "state": "Recovering",
+        "command": "GK:AngleBisect",
+        "execution": "Kick:LoftedPass Pwr=72% Align=100%"
+      },
+      {
+        "tick": 50,
+        "keeper": {
+          "x": -51.621532,
+          "y": 0,
+          "z": 0.17560066
+        },
+        "ball": {
+          "x": -46.91396,
+          "y": 2.1036382,
+          "z": 1.744699
+        },
+        "velocity": {
+          "x": 15.460587,
+          "y": 5.6851373,
+          "z": 5.40982
+        },
+        "heldBy": null,
+        "holdRemaining": 0,
+        "KickRecoveryTimer": 0.03333333,
+        "state": "Recovering",
+        "command": "GK:AngleBisect",
+        "execution": "Kick:LoftedPass Pwr=72% Align=100%"
+      },
+      {
+        "tick": 60,
+        "keeper": {
+          "x": -51.36251,
+          "y": 0,
+          "z": 0.3974596
+        },
+        "ball": {
+          "x": -44.39403,
+          "y": 2.9192574,
+          "z": 2.6264443
+        },
+        "velocity": {
+          "x": 14.801569,
+          "y": 4.1357617,
+          "z": 5.179223
+        },
+        "heldBy": null,
+        "holdRemaining": 0,
+        "KickRecoveryTimer": 0,
+        "state": "Positioning",
+        "command": "GK:AngleBisect",
+        "execution": "Kick:LoftedPass Pwr=72% Align=100%"
+      },
+      {
+        "tick": 70,
+        "keeper": {
+          "x": -51.304485,
+          "y": 0,
+          "z": 0.45548677
+        },
+        "ball": {
+          "x": -41.97824,
+          "y": 3.4803526,
+          "z": 3.47175
+        },
+        "velocity": {
+          "x": 14.2071295,
+          "y": 2.6292162,
+          "z": 4.971223
+        },
+        "heldBy": null,
+        "holdRemaining": 0,
+        "KickRecoveryTimer": 0,
+        "state": "Positioning",
+        "command": "GK:AngleBisect",
+        "execution": "Kick:LoftedPass Pwr=72% Align=100%"
+      },
+      {
+        "tick": 80,
+        "keeper": {
+          "x": -51.32335,
+          "y": 0,
+          "z": 0.44440153
+        },
+        "ball": {
+          "x": -39.65713,
+          "y": 3.7935348,
+          "z": 4.2839313
+        },
+        "velocity": {
+          "x": 13.663582,
+          "y": 1.1617049,
+          "z": 4.78103
+        },
+        "heldBy": null,
+        "holdRemaining": 0,
+        "KickRecoveryTimer": 0,
+        "state": "Positioning",
+        "command": "GK:AngleBisect",
+        "execution": "Kick:LoftedPass Pwr=72% Align=100%"
+      },
+      {
+        "tick": 90,
+        "keeper": {
+          "x": -51.245655,
+          "y": 0,
+          "z": 0.45145494
+        },
+        "ball": {
+          "x": -37.423035,
+          "y": 3.865104,
+          "z": 5.0656657
+        },
+        "velocity": {
+          "x": 13.16215,
+          "y": -0.26798633,
+          "z": 4.6055746
+        },
+        "heldBy": null,
+        "holdRemaining": 0,
+        "KickRecoveryTimer": 0,
+        "state": "Positioning",
+        "command": "GK:AngleBisect",
+        "execution": "Kick:LoftedPass Pwr=72% Align=100%"
+      }
+    ]
+  },
+  "keeper_hold_release": {
+    "releaseTick": 34,
+    "releaseCommand": "GK:PassTo#6",
+    "releasedTo": 6,
+    "keeperKicks": 1,
+    "heldAtEnd": null,
+    "finalBall": {
+      "x": -33.525635,
+      "y": 0.11,
+      "z": -6.8892107
+    },
+    "finalVelocity": {
+      "x": 2.4626198,
+      "y": 0,
+      "z": -0.32510847
+    }
+  },
+  "keeper_hold_tackle": {
+    "heldAfterCatch": 1,
+    "heldAtEnd": 1,
+    "lastTouchedBy": 1,
+    "keeperDiagnostic": "GK:CleanCatch",
+    "opponentDiagnostic": "Idle"
+  },
+  "parry_spin_0": {
+    "LastExecutionDiagnostic": "GK:ReflexParry",
+    "parryVelocity": {
+      "x": 5.485963,
+      "y": 1.4,
+      "z": 4.6630683
+    },
+    "mostGoalwardVelocity": 0,
+    "crossedOwnGoal": false,
+    "finalBall": {
+      "x": -42.3159,
+      "y": 0.11,
+      "z": 7.3814983
+    }
+  },
+  "parry_spin_24": {
+    "LastExecutionDiagnostic": "GK:ReflexParry",
+    "parryVelocity": {
+      "x": 5.485963,
+      "y": 1.4,
+      "z": 4.6630683
+    },
+    "mostGoalwardVelocity": 0,
+    "crossedOwnGoal": false,
+    "finalBall": {
+      "x": -42.3159,
+      "y": 0.11,
+      "z": 7.3814983
+    }
+  },
+  "parry_spin_120": {
+    "LastExecutionDiagnostic": "GK:ReflexParry",
+    "parryVelocity": {
+      "x": 5.485963,
+      "y": 1.4,
+      "z": 4.6630683
+    },
+    "mostGoalwardVelocity": 0,
+    "crossedOwnGoal": false,
+    "finalBall": {
+      "x": -42.3159,
+      "y": 0.11,
+      "z": 7.3814983
+    }
+  },
+  "collision": {
+    "initialClosingSpeed": 2,
+    "finalClosingSpeed": 1.1
+  },
+  "restart_half_1": {
+    "secondHalf": "SecondHalf",
+    "duringRestartDirection": -1,
+    "resumedPhase": "SecondHalf",
+    "resumedDirection": -1
+  },
+  "restart_half_2700": {
+    "secondHalf": "SecondHalf",
+    "duringRestartDirection": -1,
+    "resumedPhase": "SecondHalf",
+    "resumedDirection": -1
+  },
+  "human_call_for_pass": {
+    "presses": 120,
+    "ticksWithCall": 2788,
+    "share": 0.774,
+    "throughCalls": false
+  },
+  "call_for_pass_accuracy": {
+    "closestMeters": 0.7494323,
+    "power": 0.7
+  },
+  "after_fulltime": {
+    "phase": "FullTime",
+    "moved": false
+  },
+  "restart_pause": {
+    "phase": "ThrowIn",
+    "PhasePauseTimer": 0.23333333,
+    "ballVelocity": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "ballMovedDuringPause": false
+  },
+  "sticky_kickoff_taker": {
+    "DesignatedSetPieceTakerId": null,
+    "ballLastTouchedBy": 17,
+    "phase": "FirstHalf"
+  },
+  "stale_offside": {
+    "receiverOnsideAtPass": true,
+    "actualPhase": "FirstHalf",
+    "lastEvent": "First Half Kickoff"
+  },
+  "close_human_tackle": {
+    "distanceMeters": 0.6,
+    "RequestTackle": true
+  },
+  "cross_match_call_reset": {
+    "callerBeforeCreatingOtherMatch": 9,
+    "callerAfterCreatingOtherMatch": 9
+  },
+  "override_lock": {
+    "noHumanConfigLateHumanOverride": "InvalidOperationException: Cannot switch human control to another footballer during an active match.",
+    "noHumanConfigLateReplayOverride": "InvalidOperationException: Cannot switch human control to another footballer during an active match.",
+    "wrongPlayerHumanController": "InvalidOperationException: Pre-match lock violation: a HumanInputController locked to Player #6 cannot control Player #5.",
+    "unknownPlayerId": "ArgumentOutOfRangeException: No footballer with id 999 is part of this match. (Parameter \u0027playerId\u0027)\r\nActual value was 999.",
+    "replaceLockedHumanController": "ok",
+    "lockedReferenceUpdated": true,
+    "lockedPlayerToAiAfterKickoff": "InvalidOperationException: Cannot hand the locked human player (#5) to a non-human controller during an active match; the human lock is chosen before kickoff."
+  },
+  "nonfinite_guards": {
+    "keeperGeneratedNonFiniteMove": false,
+    "ballStillNonFiniteZ": false
+  },
+  "possession_deflection": {
+    "afterHomeControl": "Home",
+    "controlStateAfterHomeControl": "Controlled",
+    "afterAwayParry": "Home",
+    "stateAfterParry": "Loose",
+    "afterAwayClearance": "Away",
+    "ballSpeed": 6.0827627
+  },
+  "idle_human_responder": {
+    "electedResponder": 10,
+    "humanIsNearest": true,
+    "offered": [
+      "InterceptPassRay"
+    ]
+  },
+  "reception_assist_scope": {
+    "noPass": {
+      "intendedZ": 1.656,
+      "bystanderZ": 2.656
+    },
+    "incomingPass": {
+      "intendedZ": 0.744,
+      "bystanderZ": 2.656
+    },
+    "humanReceiverRunningAway": {
+      "intendedZ": 1.656,
+      "bystanderZ": 2.656
+    }
+  },
+  "match_health_multi_seed": [
+    {
+      "seed": 20260818,
+      "goals": "0-0",
+      "passes": 39,
+      "passCompletions": 30,
+      "shots": 0,
+      "possessionHome": 0.54,
+      "controlledPossessionHome": 0.518,
+      "homeTerritoryX": 5.2,
+      "awayTerritoryX": -3
+    },
+    {
+      "seed": 31337,
+      "goals": "0-0",
+      "passes": 35,
+      "passCompletions": 24,
+      "shots": 3,
+      "possessionHome": 0.6,
+      "controlledPossessionHome": 0.62,
+      "homeTerritoryX": 11.2,
+      "awayTerritoryX": -11.1
+    },
+    {
+      "seed": 777,
+      "goals": "0-0",
+      "passes": 25,
+      "passCompletions": 14,
+      "shots": 3,
+      "possessionHome": 0.427,
+      "controlledPossessionHome": 0.347,
+      "homeTerritoryX": -5.2,
+      "awayTerritoryX": 13.6
+    },
+    {
+      "seed": 4242,
+      "goals": "0-0",
+      "passes": 28,
+      "passCompletions": 23,
+      "shots": 6,
+      "possessionHome": 0.523,
+      "controlledPossessionHome": 0.379,
+      "homeTerritoryX": 10.4,
+      "awayTerritoryX": 6.3
+    }
+  ],
+  "jobs_in_possession": {
+    "jobs": [
+      {
+        "Id": 2,
+        "job": "Overlap",
+        "anchor": {
+          "x": 7,
+          "z": 31
+        }
+      },
+      {
+        "Id": 3,
+        "job": "Shape",
+        "anchor": {
+          "x": -8,
+          "z": -18
+        }
+      },
+      {
+        "Id": 4,
+        "job": "DefensiveCover",
+        "anchor": {
+          "x": -10.8,
+          "z": -0.1
+        }
+      },
+      {
+        "Id": 5,
+        "job": "Shape",
+        "anchor": {
+          "x": -20,
+          "z": -6
+        }
+      },
+      {
+        "Id": 6,
+        "job": "NearOutlet",
+        "anchor": {
+          "x": -5,
+          "z": -5
+        }
+      },
+      {
+        "Id": 7,
+        "job": "Shape",
+        "anchor": {
+          "x": 10,
+          "z": 26
+        }
+      },
+      {
+        "Id": 8,
+        "job": "BallResponder",
+        "anchor": {
+          "x": 0,
+          "z": 10
+        }
+      },
+      {
+        "Id": 9,
+        "job": "DepthRun",
+        "anchor": {
+          "x": 28,
+          "z": 8
+        }
+      },
+      {
+        "Id": 10,
+        "job": "ThirdPlayerOption",
+        "anchor": {
+          "x": 12,
+          "z": 1
+        }
+      },
+      {
+        "Id": 11,
+        "job": "FarSideWidth",
+        "anchor": {
+          "x": 6,
+          "z": -19
+        }
+      }
+    ],
+    "openOptions": 8
+  },
+  "jobs_turnover": {
+    "home": [
+      {
+        "Id": 2,
+        "job": "DefensiveLine",
+        "anchorX": -8
+      },
+      {
+        "Id": 3,
+        "job": "DefensiveLine",
+        "anchorX": -8
+      },
+      {
+        "Id": 4,
+        "job": "CoverDefender",
+        "anchorX": -13
+      },
+      {
+        "Id": 5,
+        "job": "DefensiveLine",
+        "anchorX": -20
+      },
+      {
+        "Id": 6,
+        "job": "Presser",
+        "anchorX": 4
+      },
+      {
+        "Id": 7,
+        "job": "Shape",
+        "anchorX": 10
+      },
+      {
+        "Id": 8,
+        "job": "Shape",
+        "anchorX": 0
+      },
+      {
+        "Id": 9,
+        "job": "Shape",
+        "anchorX": 18
+      },
+      {
+        "Id": 10,
+        "job": "Shape",
+        "anchorX": 6
+      },
+      {
+        "Id": 11,
+        "job": "Shape",
+        "anchorX": 10
+      }
+    ],
+    "away": [
+      {
+        "Id": 13,
+        "job": "DefensiveCover",
+        "anchorX": 14.9
+      },
+      {
+        "Id": 14,
+        "job": "Shape",
+        "anchorX": 20
+      },
+      {
+        "Id": 15,
+        "job": "BallResponder",
+        "anchorX": 12
+      },
+      {
+        "Id": 16,
+        "job": "Shape",
+        "anchorX": 26
+      },
+      {
+        "Id": 17,
+        "job": "Shape",
+        "anchorX": 26
+      },
+      {
+        "Id": 18,
+        "job": "NearOutlet",
+        "anchorX": 9
+      },
+      {
+        "Id": 19,
+        "job": "Shape",
+        "anchorX": 30
+      },
+      {
+        "Id": 20,
+        "job": "Shape",
+        "anchorX": 30
+      },
+      {
+        "Id": 21,
+        "job": "Shape",
+        "anchorX": 34
+      },
+      {
+        "Id": 22,
+        "job": "Shape",
+        "anchorX": 22
+      }
+    ]
+  },
+  "human_shot_aim": {
+    "moveLeft": {
+      "aimX": 0.965,
+      "aimZ": -0.263,
+      "crossingZ": -3.3,
+      "crossingY": 0.18,
+      "onTarget": true
+    },
+    "moveRight": {
+      "aimX": 0.965,
+      "aimZ": 0.263,
+      "crossingZ": 3.32,
+      "crossingY": 0.18,
+      "onTarget": true
+    },
+    "cursorLeft": {
+      "aimX": 0.97,
+      "aimZ": -0.243,
+      "crossingZ": -3.04,
+      "crossingY": 0.18,
+      "onTarget": true
+    },
+    "cursorRight": {
+      "aimX": 0.97,
+      "aimZ": 0.243,
+      "crossingZ": 3.06,
+      "crossingY": 0.18,
+      "onTarget": true
+    }
+  },
+  "shot_power_height": [
+    {
+      "type": "Shot",
+      "power": 0.3,
+      "crossingY": 0.27,
+      "crossingZ": 0.01,
+      "maxOffLine": 0.01,
+      "maxY": 0.73,
+      "initialVelocity": {
+        "x": 23.999992,
+        "y": 3.933743,
+        "z": 0.018176405
+      },
+      "initialSpin": {
+        "x": 0.009088202,
+        "y": 0,
+        "z": -11.999996
+      },
+      "finalBall": {
+        "x": 52.559853,
+        "y": 0.27067745,
+        "z": 0.012238679
+      },
+      "onTarget": true,
+      "execution": "Kick:Shot Pwr=30% Align=100% StrongFoot"
+    },
+    {
+      "type": "Shot",
+      "power": 0.6,
+      "crossingY": 0.94,
+      "crossingZ": 0.01,
+      "maxOffLine": 0.01,
+      "maxY": 1.31,
+      "initialVelocity": {
+        "x": 25.999992,
+        "y": 5.606825,
+        "z": 0.019691104
+      },
+      "initialSpin": {
+        "x": 0.009088202,
+        "y": 0,
+        "z": -11.999996
+      },
+      "finalBall": {
+        "x": 52.75798,
+        "y": 0.9424615,
+        "z": 0.012388721
+      },
+      "onTarget": true,
+      "execution": "Kick:Shot Pwr=60% Align=100% StrongFoot"
+    },
+    {
+      "type": "Shot",
+      "power": 0.75,
+      "crossingY": 1.75,
+      "crossingZ": 0.01,
+      "maxOffLine": 0.01,
+      "maxY": 1.84,
+      "initialVelocity": {
+        "x": 27.499992,
+        "y": 6.828256,
+        "z": 0.02082713
+      },
+      "initialSpin": {
+        "x": 0.009088202,
+        "y": 0,
+        "z": -11.999996
+      },
+      "finalBall": {
+        "x": 52.501328,
+        "y": 1.7520505,
+        "z": 0.012194331
+      },
+      "onTarget": true,
+      "execution": "Kick:Shot Pwr=75% Align=100% StrongFoot"
+    },
+    {
+      "type": "Shot",
+      "power": 0.85,
+      "crossingY": 2.13,
+      "crossingZ": 0.01,
+      "maxOffLine": 0.01,
+      "maxY": 2.15,
+      "initialVelocity": {
+        "x": 28.499992,
+        "y": 7.491935,
+        "z": 0.021584481
+      },
+      "initialSpin": {
+        "x": 0.009088202,
+        "y": 0,
+        "z": -11.999996
+      },
+      "finalBall": {
+        "x": 52.644615,
+        "y": 2.12798,
+        "z": 0.012302846
+      },
+      "onTarget": true,
+      "execution": "Kick:Shot Pwr=85% Align=100% StrongFoot"
+    },
+    {
+      "type": "Shot",
+      "power": 0.9,
+      "crossingY": 1.94,
+      "crossingZ": 0.01,
+      "maxOffLine": 0.01,
+      "maxY": 2.32,
+      "initialVelocity": {
+        "x": 28.99999,
+        "y": 7.8437285,
+        "z": 0.021963155
+      },
+      "initialSpin": {
+        "x": 0.009088202,
+        "y": 0,
+        "z": -11.999996
+      },
+      "finalBall": {
+        "x": 52.525475,
+        "y": 1.9378166,
+        "z": 0.012430864
+      },
+      "onTarget": true,
+      "execution": "Kick:Shot Pwr=90% Align=100% StrongFoot"
+    },
+    {
+      "type": "Shot",
+      "power": 0.96,
+      "crossingY": 3.07,
+      "crossingZ": 0.01,
+      "maxOffLine": 0.01,
+      "maxY": 3.07,
+      "initialVelocity": {
+        "x": 29.599989,
+        "y": 9.23791,
+        "z": 0.022417564
+      },
+      "initialSpin": {
+        "x": 0.009088202,
+        "y": 0,
+        "z": -11.999996
+      },
+      "finalBall": {
+        "x": 52.81048,
+        "y": 3.074155,
+        "z": 0.012428481
+      },
+      "onTarget": false,
+      "execution": "Kick:Shot Pwr=96% Align=100% StrongFoot"
+    },
+    {
+      "type": "Shot",
+      "power": 1,
+      "crossingY": 3.73,
+      "crossingZ": 0.01,
+      "maxOffLine": 0.01,
+      "maxY": 3.73,
+      "initialVelocity": {
+        "x": 29.99999,
+        "y": 10.521846,
+        "z": 0.022720505
+      },
+      "initialSpin": {
+        "x": 0.009088202,
+        "y": 0,
+        "z": -11.999996
+      },
+      "finalBall": {
+        "x": 52.60261,
+        "y": 3.734943,
+        "z": 0.012271028
+      },
+      "onTarget": false,
+      "execution": "Kick:Shot Pwr=100% Align=100% StrongFoot"
+    }
+  ],
+  "shot_types": {
+    "finesse": {
+      "type": "CurledShot",
+      "power": 0.85,
+      "crossingY": 2.22,
+      "crossingZ": 1.09,
+      "maxOffLine": 2.08,
+      "maxY": 2.27,
+      "initialVelocity": {
+        "x": 25.324345,
+        "y": 7.536358,
+        "z": 4.9312916
+      },
+      "initialSpin": {
+        "x": 1.9113533,
+        "y": 55,
+        "z": -9.815638
+      },
+      "finalBall": {
+        "x": 52.568954,
+        "y": 2.2206006,
+        "z": 1.0895821
+      },
+      "onTarget": true,
+      "execution": "Kick:CurledShot Pwr=85% Align=100% StrongFoot"
+    },
+    "chip": {
+      "type": "ChipShot",
+      "power": 0.85,
+      "crossingY": 1.75,
+      "crossingZ": 0.01,
+      "maxOffLine": 0.01,
+      "maxY": 2.16,
+      "initialVelocity": {
+        "x": 18.099995,
+        "y": 6.0050445,
+        "z": 0.013708038
+      },
+      "initialSpin": {
+        "x": -0.013632303,
+        "y": 0,
+        "z": 17.999994
+      },
+      "finalBall": {
+        "x": 52.603573,
+        "y": 1.7536197,
+        "z": 0.012271773
+      },
+      "onTarget": true,
+      "execution": "Kick:ChipShot Pwr=85% Align=100% StrongFoot"
+    },
+    "trivela": {
+      "type": "TrivelaShot",
+      "power": 0.85,
+      "crossingY": 2.18,
+      "crossingZ": 0.3,
+      "maxOffLine": 1.71,
+      "maxY": 2.2,
+      "initialVelocity": {
+        "x": 28.439203,
+        "y": 7.4892917,
+        "z": 3.469033
+      },
+      "initialSpin": {
+        "x": 1.2108318,
+        "y": 50,
+        "z": -9.926423
+      },
+      "finalBall": {
+        "x": 52.680836,
+        "y": 2.1844833,
+        "z": 0.30094334
+      },
+      "onTarget": true,
+      "execution": "Kick:TrivelaShot Pwr=85% Align=100% StrongFoot"
+    },
+    "trivelaCentre": {
+      "type": "TrivelaShot",
+      "power": 0.85,
+      "crossingY": 2.19,
+      "crossingZ": -1.66,
+      "maxOffLine": 1.66,
+      "maxY": 2.2,
+      "initialVelocity": {
+        "x": 28.649992,
+        "y": 7.4985747,
+        "z": 0.021698082
+      },
+      "initialSpin": {
+        "x": 0.0075735017,
+        "y": 50,
+        "z": -9.999997
+      },
+      "finalBall": {
+        "x": 52.598743,
+        "y": 2.1897123,
+        "z": -1.6604214
+      },
+      "onTarget": true,
+      "execution": "Kick:TrivelaShot Pwr=85% Align=100% StrongFoot"
+    }
+  },
+  "shot_foot": {
+    "strongSide": {
+      "type": "Shot",
+      "power": 0.85,
+      "crossingY": 1.79,
+      "crossingZ": 11.78,
+      "maxOffLine": 0.23,
+      "maxY": 2.1,
+      "initialVelocity": {
+        "x": 23.034954,
+        "y": 7.3952346,
+        "z": 16.782162
+      },
+      "initialSpin": {
+        "x": 7.066173,
+        "y": 0,
+        "z": -9.698928
+      },
+      "finalBall": {
+        "x": 52.570164,
+        "y": 1.7870266,
+        "z": 11.780807
+      },
+      "onTarget": false,
+      "execution": "Kick:Shot Pwr=85% Align=98% StrongFoot"
+    },
+    "acrossBody": {
+      "type": "Shot",
+      "power": 0.85,
+      "crossingY": 1.79,
+      "crossingZ": -11.75,
+      "maxOffLine": 0.26,
+      "maxY": 2.1,
+      "initialVelocity": {
+        "x": 23.072016,
+        "y": 7.3947086,
+        "z": -16.731173
+      },
+      "initialSpin": {
+        "x": -7.044704,
+        "y": 0,
+        "z": -9.714533
+      },
+      "finalBall": {
+        "x": 52.596172,
+        "y": 1.7866615,
+        "z": -11.745013
+      },
+      "onTarget": false,
+      "execution": "Kick:Shot Pwr=85% Align=98% OffFoot"
+    }
+  },
+  "execution_metrics": {
+    "kickTypes": [
+      {
+        "type": "GroundPass",
+        "contactEvents": 1,
+        "rejection": "None",
+        "passAttempts": 1,
+        "passCompletions": 0,
+        "shots": 0
+      },
+      {
+        "type": "LoftedPass",
+        "contactEvents": 1,
+        "rejection": "None",
+        "passAttempts": 1,
+        "passCompletions": 0,
+        "shots": 0
+      },
+      {
+        "type": "ThroughPass",
+        "contactEvents": 1,
+        "rejection": "None",
+        "passAttempts": 1,
+        "passCompletions": 0,
+        "shots": 0
+      },
+      {
+        "type": "LobbedThroughPass",
+        "contactEvents": 1,
+        "rejection": "None",
+        "passAttempts": 1,
+        "passCompletions": 0,
+        "shots": 0
+      },
+      {
+        "type": "DrivenPass",
+        "contactEvents": 1,
+        "rejection": "None",
+        "passAttempts": 1,
+        "passCompletions": 0,
+        "shots": 0
+      },
+      {
+        "type": "Cross",
+        "contactEvents": 1,
+        "rejection": "None",
+        "passAttempts": 1,
+        "passCompletions": 0,
+        "shots": 0
+      },
+      {
+        "type": "Shot",
+        "contactEvents": 1,
+        "rejection": "None",
+        "passAttempts": 0,
+        "passCompletions": 0,
+        "shots": 1
+      },
+      {
+        "type": "CurledShot",
+        "contactEvents": 1,
+        "rejection": "None",
+        "passAttempts": 0,
+        "passCompletions": 0,
+        "shots": 1
+      },
+      {
+        "type": "ChipShot",
+        "contactEvents": 1,
+        "rejection": "None",
+        "passAttempts": 0,
+        "passCompletions": 0,
+        "shots": 1
+      },
+      {
+        "type": "TrivelaShot",
+        "contactEvents": 1,
+        "rejection": "None",
+        "passAttempts": 0,
+        "passCompletions": 0,
+        "shots": 1
+      },
+      {
+        "type": "Header",
+        "contactEvents": 1,
+        "rejection": "None",
+        "passAttempts": 0,
+        "passCompletions": 0,
+        "shots": 0
+      },
+      {
+        "type": "Clearance",
+        "contactEvents": 1,
+        "rejection": "None",
+        "passAttempts": 0,
+        "passCompletions": 0,
+        "shots": 0
+      }
+    ],
+    "outOfReach": {
+      "type": "GroundPass",
+      "contactEvents": 0,
+      "rejection": "OutOfReach",
+      "passAttempts": 0,
+      "passCompletions": 0,
+      "shots": 0
+    },
+    "facingAway": {
+      "type": "GroundPass",
+      "contactEvents": 0,
+      "rejection": "FacingAway",
+      "passAttempts": 0,
+      "passCompletions": 0,
+      "shots": 0
+    },
+    "aerialBall": {
+      "type": "Shot",
+      "contactEvents": 0,
+      "rejection": "BallTooHigh",
+      "passAttempts": 0,
+      "passCompletions": 0,
+      "shots": 0
+    },
+    "inRecovery": {
+      "type": "GroundPass",
+      "contactEvents": 0,
+      "rejection": "InRecovery",
+      "passAttempts": 0,
+      "passCompletions": 0,
+      "shots": 0
+    },
+    "lostArbitration": {
+      "loser": [
+        {
+          "executed": true,
+          "rejection": "None"
+        }
+      ],
+      "contact": [
+        {
+          "kind": "Kick",
+          "PlayerId": 9
+        }
+      ]
+    }
+  },
+  "behaviour_fields": {
+    "shielding": {
+      "withoutShieldContact": 10,
+      "withShieldContact": 9
+    },
+    "shootingAppetite": {
+      "low": 1.14,
+      "high": 1.44
+    },
+    "riskTolerance": {
+      "playerLow": 0.968,
+      "playerHigh": 1.069,
+      "teamLow": 0.99,
+      "teamHigh": 1.066
+    },
+    "directPassPreference": {
+      "low": 0.928,
+      "high": 1.108
+    },
+    "dribblePreference": {
+      "low": 0.97,
+      "high": 1.352
+    },
+    "pressingAggression": {
+      "low": "CloseDownCarrier",
+      "high": "ExecuteTackle"
+    },
+    "positionalDriftMeters": {
+      "undisciplined": 14.48,
+      "disciplined": 3.53,
+      "freeRole": 8.91,
+      "rigidShape": 5
+    },
+    "tempoReleaseTick": {
+      "lowTempo": 34,
+      "highTempo": 21
+    },
+    "reactionDelay": {
+      "instant": {
+        "reactionDelay": 0,
+        "steadyErrorMeters": 0,
+        "errorThreeTicksAfterReversal": 0,
+        "errorEightTicksAfterReversal": 0
+      },
+      "normal": {
+        "reactionDelay": 0.08,
+        "steadyErrorMeters": 0,
+        "errorThreeTicksAfterReversal": 1.2,
+        "errorEightTicksAfterReversal": 0
+      },
+      "slow": {
+        "reactionDelay": 0.2,
+        "steadyErrorMeters": 0,
+        "errorThreeTicksAfterReversal": 1.2,
+        "errorEightTicksAfterReversal": 3.2
+      }
+    },
+    "kickAlignment": {
+      "facingTheAim": {
+        "facingX": 1,
+        "diagnostic": "Kick:Shot Pwr=85% Align=100% StrongFoot",
+        "deviationRad": 0.0022
+      },
+      "facingAway": {
+        "facingX": -1,
+        "diagnostic": "Kick:Shot Pwr=85% Align=50% StrongFoot",
+        "deviationRad": 0.0071
+      }
+    },
+    "shotPowerMax": {
+      "strong": {
+        "maxPower": 31,
+        "horizontalSpeed": 28.5,
+        "crossingY": 2.13
+      },
+      "weak": {
+        "maxPower": 24,
+        "horizontalSpeed": 22.06,
+        "crossingY": 1.97
+      }
+    }
+  },
+  "offside_exempt_restarts": {
+    "throwIn": {
+      "restart": "ThrowIn",
+      "stampedContact": "ThrowIn",
+      "receiverX": 30,
+      "ballLineX": 10,
+      "secondLastDefenderX": 10,
+      "phaseAfterReception": "FirstHalf",
+      "offsideAwarded": false,
+      "lastEvent": "Throw-In"
+    },
+    "goalKick": {
+      "restart": "GoalKick",
+      "stampedContact": "GoalKick",
+      "receiverX": 30,
+      "ballLineX": -47,
+      "secondLastDefenderX": 10,
+      "phaseAfterReception": "FirstHalf",
+      "offsideAwarded": false,
+      "lastEvent": "Goal Kick"
+    },
+    "cornerKick": {
+      "restart": "CornerKick",
+      "stampedContact": "CornerKick",
+      "receiverX": 52.2,
+      "ballLineX": 52,
+      "secondLastDefenderX": 10,
+      "phaseAfterReception": "FirstHalf",
+      "offsideAwarded": false,
+      "lastEvent": "Corner Kick"
+    }
+  },
+  "offside_deliberate_play_vs_save": {
+    "deliberatePlay": {
+      "opponentTouch": "Kick",
+      "phaseAfterReception": "FirstHalf",
+      "offsideAwarded": false,
+      "lastEvent": "First Half Kickoff"
+    },
+    "save": {
+      "opponentTouch": "Save",
+      "phaseAfterReception": "FreeKick",
+      "offsideAwarded": true,
+      "lastEvent": "Offside against Player #9"
+    }
+  },
+  "offside_indirect_restart_goal": {
+    "straightIn": {
+      "restart": "IndirectFreeKick",
+      "stampedContact": "IndirectFreeKick",
+      "awaitingSecondTouchAfterKick": true,
+      "secondTouch": false,
+      "score": "0-0",
+      "phaseAfterBallCrossedTheLine": "GoalKick",
+      "restartTeamAfterBallCrossedTheLine": "Home",
+      "goalAwarded": false,
+      "lastEvent": "Goal Kick (indirect restart cannot score directly)"
+    },
+    "afterSecondTouch": {
+      "restart": "IndirectFreeKick",
+      "stampedContact": "IndirectFreeKick",
+      "awaitingSecondTouchAfterKick": true,
+      "secondTouch": true,
+      "score": "0-1",
+      "phaseAfterBallCrossedTheLine": "GoalScored",
+      "restartTeamAfterBallCrossedTheLine": "Home",
+      "goalAwarded": true,
+      "lastEvent": "Goal! Score 0-1 (scorer #14)"
+    }
+  },
+  "offside_direct_free_kick_goal": {
+    "restarted": true,
+    "restart": "FreeKick",
+    "stampedContact": "FreeKick",
+    "awaitingSecondTouchAfterKick": false,
+    "score": "0-1",
+    "goalAwarded": true
+  },
+  "offside_engine_restart_stamp": {
+    "forcedPhase": "ThrowIn",
+    "activeRestart": "ThrowIn",
+    "ticksUntilFirstContact": 17,
+    "stampedOnFirstContact": "ThrowIn",
+    "activeRestartAfterTheKick": "None",
+    "phaseAfterTheKick": "FirstHalf"
+  },
+  "boundary_classification": {
+    "highShotDescending": {
+      "ticks": 1,
+      "phase": "GoalKick",
+      "restartTeam": "Away",
+      "restartSpot": {
+        "x": 47,
+        "y": 0.11,
+        "z": 0
+      },
+      "score": "0-0",
+      "crossings": [
+        {
+          "boundary": "GoalLinePositiveX",
+          "at": {
+            "x": 52.61,
+            "y": 2.7582955,
+            "z": 0
+          },
+          "elapsedSeconds": 0.0017,
+          "lineCoordinate": 52.61,
+          "radius": 0.11
+        }
+      ],
+      "lastEvent": "Goal Kick"
+    },
+    "diagonalCornerExit": {
+      "ticks": 1,
+      "phase": "ThrowIn",
+      "restartTeam": "Home",
+      "restartSpot": {
+        "x": 51.5,
+        "y": 0.11,
+        "z": 33.8
+      },
+      "score": "0-0",
+      "crossings": [
+        {
+          "boundary": "TouchlinePositiveZ",
+          "at": {
+            "x": 52.57,
+            "y": 0.11,
+            "z": 34.11
+          },
+          "elapsedSeconds": 0.01,
+          "lineCoordinate": 34.11,
+          "radius": 0.11
+        },
+        {
+          "boundary": "GoalLinePositiveX",
+          "at": {
+            "x": 52.61,
+            "y": 0.11,
+            "z": 34.15
+          },
+          "elapsedSeconds": 0.0134,
+          "lineCoordinate": 52.61,
+          "radius": 0.11
+        }
+      ],
+      "lastEvent": "Throw-In"
+    },
+    "postRebound": {
+      "ticks": 10,
+      "phase": "FirstHalf",
+      "restartTeam": "Home",
+      "restartSpot": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "score": "0-0",
+      "crossings": [],
+      "lastEvent": "First Half Kickoff"
+    }
+  },
+  "boundary_whole_ball": {
+    "ballCentreX": 52.65,
+    "defaultRadius": {
+      "radius": 0.11,
+      "phase": "GoalScored"
+    },
+    "largeRadius": {
+      "radius": 0.2,
+      "phase": "FirstHalf"
+    }
+  },
+  "goal_attribution": {
+    "attacker": {
+      "label": "attacker",
+      "phase": "GoalScored",
+      "score": "1-0",
+      "lastToucher": 9,
+      "scorer": 9,
+      "ownGoal": null,
+      "isOwnGoal": false,
+      "details": "Goal! Score 1-0 (scorer #9)"
+    },
+    "afterSave": {
+      "label": "afterSave",
+      "phase": "GoalScored",
+      "score": "1-0",
+      "lastToucher": 12,
+      "scorer": 9,
+      "ownGoal": null,
+      "isOwnGoal": false,
+      "details": "Goal! Score 1-0 (scorer #9)"
+    },
+    "ownGoal": {
+      "label": "ownGoal",
+      "phase": "GoalScored",
+      "score": "1-0",
+      "lastToucher": 13,
+      "scorer": null,
+      "ownGoal": 13,
+      "isOwnGoal": true,
+      "details": "Goal! Score 1-0 (own goal #13)"
+    }
+  },
+  "player_contacts": {
+    "capsuleDiameter": 0.72,
+    "playerHeight": 1.82,
+    "coincident": {
+      "distanceAfter": 0.72,
+      "horizontalClosingSpeed": -0,
+      "a": {
+        "x": 4.64,
+        "y": 0,
+        "z": -3
+      },
+      "b": {
+        "x": 5.36,
+        "y": 0,
+        "z": -3
+      }
+    },
+    "airborneAboveGrounded": {
+      "distanceAfter": 0,
+      "horizontalClosingSpeed": -0,
+      "a": {
+        "x": 5,
+        "y": 2.4,
+        "z": -3
+      },
+      "b": {
+        "x": 5,
+        "y": 0,
+        "z": -3
+      }
+    },
+    "groundedOverlap": {
+      "distanceAfter": 0.72,
+      "horizontalClosingSpeed": -0,
+      "a": {
+        "x": 4.74,
+        "y": 0,
+        "z": -3
+      },
+      "b": {
+        "x": 5.46,
+        "y": 0,
+        "z": -3
+      }
+    },
+    "headOnContact": {
+      "distanceAfter": 0.72,
+      "horizontalClosingSpeed": 2.02,
+      "a": {
+        "x": 4.94,
+        "y": 0,
+        "z": -3
+      },
+      "b": {
+        "x": 5.66,
+        "y": 0,
+        "z": -3
+      }
+    }
+  },
+  "ball_geometry": {
+    "previousRenderRadius": 0.16,
+    "enginePhysicsRadius": 0.11,
+    "renderSphereRadius": 0.11,
+    "renderSphereHeight": 0.22,
+    "renderShadowRadius": 0.242,
+    "restingCentreHeight": 0.11,
+    "matchBallRestY": 0.11,
+    "practiceRadius": 0.11,
+    "freeTrainingSpawnRadius": 0.11,
+    "customRadius": {
+      "physics": 0.2,
+      "render": 0.2
+    }
+  },
+  "frame_timing": {
+    "at30Fps": {
+      "fps": 30,
+      "frames": 30,
+      "steps": 60,
+      "simulatedSeconds": 1,
+      "leftoverSeconds": 0,
+      "alpha": 0
+    },
+    "at60Fps": {
+      "fps": 60,
+      "frames": 60,
+      "steps": 60,
+      "simulatedSeconds": 1,
+      "leftoverSeconds": 0,
+      "alpha": 0
+    },
+    "at144Fps": {
+      "fps": 144,
+      "frames": 144,
+      "steps": 60,
+      "simulatedSeconds": 1,
+      "leftoverSeconds": 0,
+      "alpha": 0
+    },
+    "stalledFrame": {
+      "frameSeconds": 3,
+      "steps": 12,
+      "maxStepsPerFrame": 12,
+      "droppedSeconds": 2.8,
+      "cappedFrames": 1,
+      "nextFrameSteps": 1
+    },
+    "camera": {
+      "legacyWeightPerFrame": 0.14,
+      "halfLifeSeconds": 0.0766,
+      "weightAt60Hz": 0.14,
+      "weightAt30Hz": 0.2604,
+      "weightAt144Hz": 0.0609,
+      "afterOneSecondX": {
+        "halfLife30": 9.999,
+        "halfLife60": 9.999,
+        "halfLife144": 9.999,
+        "legacy30": 9.892,
+        "legacy144": 10
+      },
+      "afterOneTenthSecondX": {
+        "halfLife30": 5.954,
+        "halfLife144": 5.851,
+        "legacy30": 3.639,
+        "legacy144": 8.789
+      }
+    }
+  },
+  "config_validation": {
+    "playersPerTeamZero": {
+      "rejected": true,
+      "type": "ArgumentOutOfRangeException",
+      "field": "PlayersPerTeam",
+      "message": "PlayersPerTeam must be between 1 and 11. (Parameter \u0027PlayersPerTeam\u0027)\r\nActual value was 0."
+    },
+    "playersPerTeamTwelve": {
+      "rejected": true,
+      "type": "ArgumentOutOfRangeException",
+      "field": "PlayersPerTeam",
+      "message": "PlayersPerTeam must be between 1 and 11. (Parameter \u0027PlayersPerTeam\u0027)\r\nActual value was 12."
+    },
+    "halfDurationZero": {
+      "rejected": true,
+      "type": "ArgumentOutOfRangeException",
+      "field": "HalfDurationSeconds",
+      "message": "HalfDurationSeconds must be greater than zero and at most 21600 s. (Parameter \u0027HalfDurationSeconds\u0027)\r\nActual value was 0."
+    },
+    "halfDurationNegative": {
+      "rejected": true,
+      "type": "ArgumentOutOfRangeException",
+      "field": "HalfDurationSeconds",
+      "message": "HalfDurationSeconds must be greater than zero and at most 21600 s. (Parameter \u0027HalfDurationSeconds\u0027)\r\nActual value was -30."
+    },
+    "halfDurationNaN": {
+      "rejected": true,
+      "type": "ArgumentOutOfRangeException",
+      "field": "HalfDurationSeconds",
+      "message": "HalfDurationSeconds must be a finite number. (Parameter \u0027HalfDurationSeconds\u0027)\r\nActual value was NaN."
+    },
+    "humanIdNotInMatch": {
+      "rejected": true,
+      "type": "ArgumentOutOfRangeException",
+      "field": "DesignatedHumanPlayerId",
+      "message": "DesignatedHumanPlayerId must be an existing player id between 1 and 22 for 11-a-side. (Parameter \u0027DesignatedHumanPlayerId\u0027)\r\nActual value was 23."
+    },
+    "humanIdZero": {
+      "rejected": true,
+      "type": "ArgumentOutOfRangeException",
+      "field": "DesignatedHumanPlayerId",
+      "message": "DesignatedHumanPlayerId must be an existing player id between 1 and 22 for 11-a-side. (Parameter \u0027DesignatedHumanPlayerId\u0027)\r\nActual value was 0."
+    },
+    "goalWiderThanPitch": {
+      "rejected": true,
+      "type": "ArgumentOutOfRangeException",
+      "field": "GoalWidth",
+      "message": "The goal must be narrower than the pitch. (Parameter \u0027GoalWidth\u0027)\r\nActual value was 80."
+    },
+    "pitchWidthZero": {
+      "rejected": true,
+      "type": "ArgumentOutOfRangeException",
+      "field": "Width",
+      "message": "Width must be greater than zero. (Parameter \u0027Width\u0027)\r\nActual value was 0."
+    },
+    "penaltyAreaTooLong": {
+      "rejected": true,
+      "type": "ArgumentOutOfRangeException",
+      "field": "PenaltyAreaLength",
+      "message": "The penalty area cannot be longer than a half. (Parameter \u0027PenaltyAreaLength\u0027)\r\nActual value was 60."
+    },
+    "ballRadiusZero": {
+      "rejected": true,
+      "type": "ArgumentOutOfRangeException",
+      "field": "Radius",
+      "message": "Radius must be greater than zero. (Parameter \u0027Radius\u0027)\r\nActual value was 0."
+    },
+    "invalidAttributes": {
+      "rejected": true,
+      "type": "ArgumentOutOfRangeException",
+      "field": "attributes.ReachRadius",
+      "message": "attributes.ReachRadius must be greater than zero. (Parameter \u0027attributes.ReachRadius\u0027)\r\nActual value was -1."
+    },
+    "invalidTeamProfile": {
+      "rejected": true,
+      "type": "ArgumentOutOfRangeException",
+      "field": "HomeProfile.PositionalFreedom01",
+      "message": "HomeProfile.PositionalFreedom01 must be between 0 and 1. (Parameter \u0027HomeProfile.PositionalFreedom01\u0027)\r\nActual value was 3."
+    },
+    "accepted": {
+      "defaultMatchPlayers": 22,
+      "fiveASideWithHuman10": 10,
+      "defaultAttributesValid": {
+        "valid": true,
+        "message": null
+      },
+      "defaultProfileValid": {
+        "valid": true,
+        "message": null
+      }
+    }
+  },
+  "inspector_index": {
+    "spectator22": 9,
+    "human9Of22": 9,
+    "human9Of4": 4,
+    "human5Of10": 5,
+    "outOfRange99Of22": 9,
+    "previousAssumption": "Players[DesignatedHumanPlayerId - 1]"
+  },
+  "recorded_replay": {
+    "ticks": 600,
+    "engines": 2,
+    "mismatchedTicks": 0,
+    "bitIdentical": true,
+    "recordedPasses": {
+      "home": 2,
+      "away": 0
+    },
+    "replayedPasses": {
+      "home": 2,
+      "away": 0
+    },
+    "recordedScore": {
+      "home": 0,
+      "away": 0
+    },
+    "replayedScore": {
+      "home": 0,
+      "away": 0
+    },
+    "replayedBall": {
+      "x": 43.07004,
+      "y": 0.17195533,
+      "z": -8.713727
+    }
+  },
+  "match_completion": {
+    "phases": [
+      "FirstHalf",
+      "HalfTime",
+      "SecondHalf",
+      "FullTime"
+    ],
+    "reachedFullTime": true,
+    "clockSeconds": 24.02,
+    "expectedClockSeconds": 24,
+    "fullTimeTick": 1471,
+    "tickAfterFullTime": 1471,
+    "clockAfterFullTime": 24.02,
+    "halfTimeEvents": 1,
+    "fullTimeEvents": 1,
+    "eventsAtFullTime": 3,
+    "secondHalfHomeAttackDirectionX": -1,
+    "finalScore": {
+      "home": 0,
+      "away": 0
+    }
+  },
+  "multi_seed_tactical": {
+    "seeds": [
+      2026,
+      4242,
+      91,
+      777
+    ],
+    "perSeed": [
+      {
+        "seed": 2026,
+        "completed": true,
+        "clockSeconds": 120,
+        "score": "0-0",
+        "widthHome": 42.3,
+        "widthAway": 40.1,
+        "widthDifference": 2.14,
+        "passes": {
+          "home": 18,
+          "away": 22
+        },
+        "completions": {
+          "home": 14,
+          "away": 19
+        },
+        "shots": {
+          "home": 4,
+          "away": 2
+        },
+        "possessionShareHome": 0.51,
+        "kicks": {
+          "executed": 48,
+          "requested": 65
+        }
+      },
+      {
+        "seed": 4242,
+        "completed": true,
+        "clockSeconds": 120,
+        "score": "0-0",
+        "widthHome": 42.2,
+        "widthAway": 39.5,
+        "widthDifference": 2.7,
+        "passes": {
+          "home": 18,
+          "away": 22
+        },
+        "completions": {
+          "home": 13,
+          "away": 16
+        },
+        "shots": {
+          "home": 4,
+          "away": 2
+        },
+        "possessionShareHome": 0.49,
+        "kicks": {
+          "executed": 48,
+          "requested": 58
+        }
+      },
+      {
+        "seed": 91,
+        "completed": true,
+        "clockSeconds": 120,
+        "score": "0-0",
+        "widthHome": 40.2,
+        "widthAway": 40.8,
+        "widthDifference": -0.63,
+        "passes": {
+          "home": 22,
+          "away": 20
+        },
+        "completions": {
+          "home": 17,
+          "away": 16
+        },
+        "shots": {
+          "home": 1,
+          "away": 7
+        },
+        "possessionShareHome": 0.434,
+        "kicks": {
+          "executed": 50,
+          "requested": 50
+        }
+      },
+      {
+        "seed": 777,
+        "completed": true,
+        "clockSeconds": 120,
+        "score": "0-0",
+        "widthHome": 41.8,
+        "widthAway": 40.7,
+        "widthDifference": 1.14,
+        "passes": {
+          "home": 21,
+          "away": 15
+        },
+        "completions": {
+          "home": 10,
+          "away": 10
+        },
+        "shots": {
+          "home": 1,
+          "away": 2
+        },
+        "possessionShareHome": 0.483,
+        "kicks": {
+          "executed": 39,
+          "requested": 39
+        }
+      }
+    ],
+    "meanWidthDifference": 1.34,
+    "widerSeeds": 3,
+    "gatePassed": true
+  },
+  "match_human_False": {
+    "CurrentTick": 18000,
+    "clock": 297.10492,
+    "HomeGoals": 2,
+    "AwayGoals": 0,
+    "possessionShareHome": 0.537,
+    "homeTerritoryX": 12.74,
+    "awayTerritoryX": -5.03,
+    "homeWidth": 43.3,
+    "awayWidth": 39.5,
+    "passes": {
+      "home": 44,
+      "away": 56
+    },
+    "passCompletions": {
+      "home": 31,
+      "away": 42
+    },
+    "passCompletionShare": {
+      "home": 0.705,
+      "away": 0.75
+    },
+    "controlledPossessionShareHome": 0.518,
+    "shots": {
+      "home": 7,
+      "away": 2
+    },
+    "kickCommands": 113,
+    "executedKicks": 112,
+    "rejectedKicks": {
+      "OutOfReach": 1
+    },
+    "defendingLastTouchGoals": 0,
+    "keeperLastTouchGoals": 0,
+    "attributedScorerGoals": 2,
+    "attributedOwnGoals": 0,
+    "actionCounts": {
+      "OnsideSupportLane [Shape]": 81814,
+      "OnsideSupportLane [DefensiveCover]": 3191,
+      "SetPieceRestart (FirstHalf)": 8,
+      "Job:NearOutlet [NearOutlet]": 14671,
+      "HoldDefensiveZone [DefensiveLine]": 41373,
+      "Job:CoverDefender [CoverDefender]": 15390,
+      "HoldDefensiveZone [Shape]": 80539,
+      "CloseDownCarrier [Presser]": 16398,
+      "Job:BallResponder [BallResponder]": 385,
+      "InterceptPassRay [Shape]": 48,
+      "Job:ThirdPlayerOption [ThirdPlayerOption]": 11042,
+      "InterceptPassRay [BallResponder]": 8358,
+      "Job:FarSideWidth [FarSideWidth]": 12937,
+      "Job:CoverDefenderAdj [CoverDefender]": 423,
+      "Job:DefensiveCover [DefensiveCover]": 13224,
+      "DriveWithBall [BallResponder]": 8739,
+      "HoldDefensiveZone [Presser]": 194,
+      "CloseDownCarrier [Shape]": 473,
+      "CloseDownCarrier [DefensiveLine]": 138,
+      "Job:ProtectGap [ProtectGap]": 1160,
+      "Job:PresserAdj [Presser]": 383,
+      "OnsideSupportLane [ThirdPlayerOption]": 3045,
+      "OnsideSupportLane [DepthRun]": 1627,
+      "Job:ThirdPlayerOptionAdj [ThirdPlayerOption]": 1439,
+      "Job:DepthRun [DepthRun]": 7634,
+      "Job:Presser [Presser]": 333,
+      "Job:Overlap [Overlap]": 831,
+      "Pass(GroundPass)To#8 [BallResponder]": 4,
+      "InterceptPassRay [ThirdPlayerOption]": 107,
+      "OnsideSupportLane [BallResponder]": 197,
+      "Job:NearOutletAdj [NearOutlet]": 955,
+      "Job:MarkerAdj [Marker]": 15691,
+      "CloseDownCarrier [CoverDefender]": 182,
+      "CloseDownCarrier [ProtectGap]": 34,
+      "CloseDownCarrier [Marker]": 122,
+      "HoldDefensiveZone [Marker]": 1121,
+      "OnsideSupportLane [NearOutlet]": 1475,
+      "Job:Marker [Marker]": 2848,
+      "HoldDefensiveZone [CoverDefender]": 677,
+      "Pass(GroundPass)To#11 [BallResponder]": 8,
+      "InterceptPassRay [DepthRun]": 66,
+      "ExecuteTackle [Presser]": 98,
+      "OnsideSupportLane [FarSideWidth]": 2709,
+      "DriveWithBall [Presser]": 376,
+      "Pass(GroundPass)To#16 [Presser]": 1,
+      "Pass(GroundPass)To#22 [BallResponder]": 5,
+      "Pass(GroundPass)To#21 [BallResponder]": 9,
+      "DriveWithBall [Shape]": 2,
+      "Job:DefensiveCoverAdj [DefensiveCover]": 1101,
+      "OnsideSupportLane [Overlap]": 1057,
+      "Pass(GroundPass)To#19 [BallResponder]": 10,
+      "Pass(GroundPass)To#20 [BallResponder]": 8,
+      "Job:DepthRunAdj [DepthRun]": 1145,
+      "Pass(GroundPass)To#5 [BallResponder]": 1,
+      "Pass(GroundPass)To#3 [BallResponder]": 1,
+      "Reset (MatchRestart)": 3620,
+      "Job:ProtectGapAdj [ProtectGap]": 94,
+      "Pass(GroundPass)To#10 [BallResponder]": 4,
+      "HoldDefensiveZone [ProtectGap]": 36,
+      "Pass(GroundPass)To#7 [BallResponder]": 2,
+      "Pass(GroundPass)To#9 [BallResponder]": 13,
+      "Pass(GroundPass)To#15 [BallResponder]": 3,
+      "Job:OverlapAdj [Overlap]": 10,
+      "DriveWithBall [DefensiveCover]": 8,
+      "Pass(GroundPass)To#14 [BallResponder]": 4,
+      "Job:FarSideWidthAdj [FarSideWidth]": 182,
+      "InterceptPassRay [NearOutlet]": 21,
+      "Pass(GroundPass)To#4 [BallResponder]": 3,
+      "Job:BallResponderAdj [BallResponder]": 32,
+      "Pass(GroundPass)To#18 [BallResponder]": 9,
+      "InterceptPassRay [FarSideWidth]": 20,
+      "Pass(GroundPass)To#17 [BallResponder]": 2,
+      "ChallengeCarrier [Marker]": 15,
+      "ChallengeCarrier [Presser]": 6,
+      "ShootAtGoal [BallResponder]": 10,
+      "Pass(GroundPass)To#13 [BallResponder]": 2,
+      "DriveWithBall [NearOutlet]": 6,
+      "DriveWithBall [ThirdPlayerOption]": 1,
+      "ChallengeCarrier [DefensiveLine]": 44,
+      "InterceptPassRay [DefensiveCover]": 3,
+      "Pass(GroundPass)To#6 [BallResponder]": 1,
+      "ChallengeCarrier [CoverDefender]": 41,
+      "Pass(GroundPass)To#2 [BallResponder]": 1
+    },
+    "goalSamples": [
+      {
+        "tick": 9458,
+        "scoringTeam": "Home",
+        "PlayerId": 7,
+        "defendingLastTouch": false,
+        "scorer": 7,
+        "ownGoal": null,
+        "details": "Goal! Score 1-0 (scorer #7)",
+        "lastKeeperContact": null,
+        "trace": [
+          {
+            "tick": 9444,
+            "phase": "FirstHalf",
+            "ball": {
+              "x": 49.07921,
+              "y": 2.0299938,
+              "z": -0.4481449
+            },
+            "vel": {
+              "x": 16.817863,
+              "y": -2.4884934,
+              "z": -14.519011
+            },
+            "touch": 7,
+            "keepers": [
+              {
+                "Id": 1,
+                "pos": {
+                  "x": -48.301826,
+                  "y": 0,
+                  "z": 0.11637313
+                },
+                "facing": 0.9999976,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "Idle"
+              },
+              {
+                "Id": 12,
+                "pos": {
+                  "x": 51.4993,
+                  "y": 0,
+                  "z": 0.14994588
+                },
+                "facing": -1,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:DiveSave(z=-2.5m)",
+                "exec": "GK:ReflexParry"
+              }
+            ]
+          },
+          {
+            "tick": 9445,
+            "phase": "FirstHalf",
+            "ball": {
+              "x": 49.358723,
+              "y": 1.9868556,
+              "z": -0.6894513
+            },
+            "vel": {
+              "x": 16.734285,
+              "y": -2.6657486,
+              "z": -14.446857
+            },
+            "touch": 7,
+            "keepers": [
+              {
+                "Id": 1,
+                "pos": {
+                  "x": -48.30175,
+                  "y": 0,
+                  "z": 0.113824315
+                },
+                "facing": 0.99998957,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "Idle"
+              },
+              {
+                "Id": 12,
+                "pos": {
+                  "x": 51.51916,
+                  "y": 0,
+                  "z": 0.08721594
+                },
+                "facing": -1,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:DiveSave(z=-2.5m)",
+                "exec": "GK:ReflexParry"
+              }
+            ]
+          },
+          {
+            "tick": 9446,
+            "phase": "FirstHalf",
+            "ball": {
+              "x": 49.636845,
+              "y": 1.940773,
+              "z": -0.92955977
+            },
+            "vel": {
+              "x": 16.65127,
+              "y": -2.8419902,
+              "z": -14.375191
+            },
+            "touch": 7,
+            "keepers": [
+              {
+                "Id": 1,
+                "pos": {
+                  "x": -48.30175,
+                  "y": 0,
+                  "z": 0.113824315
+                },
+                "facing": 0.99997604,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "Idle"
+              },
+              {
+                "Id": 12,
+                "pos": {
+                  "x": 51.53842,
+                  "y": 0,
+                  "z": 0.022399306
+                },
+                "facing": -1,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:DiveSave(z=-2.6m)",
+                "exec": "GK:ReflexParry"
+              }
+            ]
+          },
+          {
+            "tick": 9447,
+            "phase": "FirstHalf",
+            "ball": {
+              "x": 49.913593,
+              "y": 1.8917621,
+              "z": -1.1684784
+            },
+            "vel": {
+              "x": 16.568806,
+              "y": -3.0172305,
+              "z": -14.304
+            },
+            "touch": 7,
+            "keepers": [
+              {
+                "Id": 1,
+                "pos": {
+                  "x": -48.301727,
+                  "y": 0,
+                  "z": 0.11165221
+                },
+                "facing": 0.9999572,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "Idle"
+              },
+              {
+                "Id": 12,
+                "pos": {
+                  "x": 51.540756,
+                  "y": 0,
+                  "z": -0.07597297
+                },
+                "facing": -1,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:DiveSave(z=-2.6m)",
+                "exec": "GK:ReflexParry"
+              }
+            ]
+          },
+          {
+            "tick": 9448,
+            "phase": "FirstHalf",
+            "ball": {
+              "x": 50.188972,
+              "y": 1.83984,
+              "z": -1.406215
+            },
+            "vel": {
+              "x": 16.486883,
+              "y": -3.1914806,
+              "z": -14.233274
+            },
+            "touch": 7,
+            "keepers": [
+              {
+                "Id": 1,
+                "pos": {
+                  "x": -48.301685,
+                  "y": 0,
+                  "z": 0.10730797
+                },
+                "facing": 0.9999332,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "Idle"
+              },
+              {
+                "Id": 12,
+                "pos": {
+                  "x": 51.543144,
+                  "y": 0,
+                  "z": -0.17651686
+                },
+                "facing": -1,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:DiveSave(z=-2.6m)",
+                "exec": "GK:ReflexParry"
+              }
+            ]
+          },
+          {
+            "tick": 9449,
+            "phase": "FirstHalf",
+            "ball": {
+              "x": 50.46299,
+              "y": 1.7850229,
+              "z": -1.642777
+            },
+            "vel": {
+              "x": 16.405489,
+              "y": -3.3647523,
+              "z": -14.163005
+            },
+            "touch": 7,
+            "keepers": [
+              {
+                "Id": 1,
+                "pos": {
+                  "x": -48.30163,
+                  "y": 0,
+                  "z": 0.100791566
+                },
+                "facing": 0.9999042,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "Idle"
+              },
+              {
+                "Id": 12,
+                "pos": {
+                  "x": 51.54558,
+                  "y": 0,
+                  "z": -0.27923238
+                },
+                "facing": -1,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:DiveSave(z=-2.6m)",
+                "exec": "GK:ReflexParry"
+              }
+            ]
+          },
+          {
+            "tick": 9450,
+            "phase": "FirstHalf",
+            "ball": {
+              "x": 50.735653,
+              "y": 1.727327,
+              "z": -1.8781719
+            },
+            "vel": {
+              "x": 16.32461,
+              "y": -3.5370557,
+              "z": -14.093182
+            },
+            "touch": 7,
+            "keepers": [
+              {
+                "Id": 1,
+                "pos": {
+                  "x": -48.301556,
+                  "y": 0,
+                  "z": 0.092102975
+                },
+                "facing": 0.9998704,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "Idle"
+              },
+              {
+                "Id": 12,
+                "pos": {
+                  "x": 51.54807,
+                  "y": 0,
+                  "z": -0.38411954
+                },
+                "facing": -1,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:DiveSave(z=-2.6m)",
+                "exec": "GK:ReflexParry"
+              }
+            ]
+          },
+          {
+            "tick": 9451,
+            "phase": "FirstHalf",
+            "ball": {
+              "x": 51.006973,
+              "y": 1.6667683,
+              "z": -2.1124072
+            },
+            "vel": {
+              "x": 16.244238,
+              "y": -3.7084007,
+              "z": -14.023796
+            },
+            "touch": 7,
+            "keepers": [
+              {
+                "Id": 1,
+                "pos": {
+                  "x": -48.301476,
+                  "y": 0,
+                  "z": 0.08124218
+                },
+                "facing": 0.9998319,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "Idle"
+              },
+              {
+                "Id": 12,
+                "pos": {
+                  "x": 51.55061,
+                  "y": 0,
+                  "z": -0.49117833
+                },
+                "facing": -1,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:DiveSave(z=-2.6m)",
+                "exec": "GK:ReflexParry"
+              }
+            ]
+          },
+          {
+            "tick": 9452,
+            "phase": "FirstHalf",
+            "ball": {
+              "x": 51.276962,
+              "y": 1.6033628,
+              "z": -2.34549
+            },
+            "vel": {
+              "x": 16.164358,
+              "y": -3.8787982,
+              "z": -13.954838
+            },
+            "touch": 7,
+            "keepers": [
+              {
+                "Id": 1,
+                "pos": {
+                  "x": -48.30139,
+                  "y": 0,
+                  "z": 0.06820917
+                },
+                "facing": 0.9997889,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "Idle"
+              },
+              {
+                "Id": 12,
+                "pos": {
+                  "x": 51.5532,
+                  "y": 0,
+                  "z": -0.6004088
+                },
+                "facing": -1,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:DiveSave(z=-2.6m)",
+                "exec": "GK:ReflexParry"
+              }
+            ]
+          },
+          {
+            "tick": 9453,
+            "phase": "FirstHalf",
+            "ball": {
+              "x": 51.545624,
+              "y": 1.5371262,
+              "z": -2.5774271
+            },
+            "vel": {
+              "x": 16.084967,
+              "y": -4.048258,
+              "z": -13.886296
+            },
+            "touch": 7,
+            "keepers": [
+              {
+                "Id": 1,
+                "pos": {
+                  "x": -48.301308,
+                  "y": 0,
+                  "z": 0.053003937
+                },
+                "facing": 0.9997415,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "Idle"
+              },
+              {
+                "Id": 12,
+                "pos": {
+                  "x": 51.55666,
+                  "y": 0,
+                  "z": -0.70704305
+                },
+                "facing": -0.9873384,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "GK:ReflexParry"
+              }
+            ]
+          },
+          {
+            "tick": 9454,
+            "phase": "FirstHalf",
+            "ball": {
+              "x": 51.812965,
+              "y": 1.4680741,
+              "z": -2.808226
+            },
+            "vel": {
+              "x": 16.006048,
+              "y": -4.216789,
+              "z": -13.818166
+            },
+            "touch": 7,
+            "keepers": [
+              {
+                "Id": 1,
+                "pos": {
+                  "x": -48.30123,
+                  "y": 0,
+                  "z": 0.035626493
+                },
+                "facing": 0.9996899,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "Idle"
+              },
+              {
+                "Id": 12,
+                "pos": {
+                  "x": 51.56105,
+                  "y": 0,
+                  "z": -0.8111015
+                },
+                "facing": -0.94938916,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "GK:ReflexParry"
+              }
+            ]
+          },
+          {
+            "tick": 9455,
+            "phase": "FirstHalf",
+            "ball": {
+              "x": 52.079,
+              "y": 1.3962216,
+              "z": -3.0378938
+            },
+            "vel": {
+              "x": 15.927595,
+              "y": -4.3843994,
+              "z": -13.750436
+            },
+            "touch": 7,
+            "keepers": [
+              {
+                "Id": 1,
+                "pos": {
+                  "x": -48.301167,
+                  "y": 0,
+                  "z": 0.020987913
+                },
+                "facing": 0.9996341,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "Idle"
+              },
+              {
+                "Id": 12,
+                "pos": {
+                  "x": 51.56639,
+                  "y": 0,
+                  "z": -0.9125901
+                },
+                "facing": -0.88670933,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "GK:ReflexParry"
+              }
+            ]
+          },
+          {
+            "tick": 9456,
+            "phase": "FirstHalf",
+            "ball": {
+              "x": 52.343727,
+              "y": 1.3215842,
+              "z": -3.266436
+            },
+            "vel": {
+              "x": 15.849597,
+              "y": -4.5511003,
+              "z": -13.683099
+            },
+            "touch": 7,
+            "keepers": [
+              {
+                "Id": 1,
+                "pos": {
+                  "x": -48.301113,
+                  "y": 0,
+                  "z": 0.009088195
+                },
+                "facing": 0.9995744,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "Idle"
+              },
+              {
+                "Id": 12,
+                "pos": {
+                  "x": 51.57267,
+                  "y": 0,
+                  "z": -1.0115056
+                },
+                "facing": -0.8005302,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "GK:ReflexParry"
+              }
+            ]
+          },
+          {
+            "tick": 9457,
+            "phase": "FirstHalf",
+            "ball": {
+              "x": 52.60716,
+              "y": 1.244177,
+              "z": -3.4938598
+            },
+            "vel": {
+              "x": 15.772044,
+              "y": -4.716899,
+              "z": -13.616147
+            },
+            "touch": 7,
+            "keepers": [
+              {
+                "Id": 1,
+                "pos": {
+                  "x": -48.30107,
+                  "y": 0,
+                  "z": -7.2660856E-05
+                },
+                "facing": 0.9995108,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "Idle"
+              },
+              {
+                "Id": 12,
+                "pos": {
+                  "x": 51.579952,
+                  "y": 0,
+                  "z": -1.1078734
+                },
+                "facing": -0.69274765,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "GK:ReflexParry"
+              }
+            ]
+          },
+          {
+            "tick": 9458,
+            "phase": "GoalScored",
+            "ball": {
+              "x": 52.869305,
+              "y": 1.1640147,
+              "z": -3.720171
+            },
+            "vel": {
+              "x": 15.694927,
+              "y": -4.8818035,
+              "z": -13.549571
+            },
+            "touch": 7,
+            "keepers": [
+              {
+                "Id": 1,
+                "pos": {
+                  "x": -48.301044,
+                  "y": 0,
+                  "z": -0.0064946543
+                },
+                "facing": 0.99944353,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "Idle"
+              },
+              {
+                "Id": 12,
+                "pos": {
+                  "x": 51.588287,
+                  "y": 0,
+                  "z": -1.201712
+                },
+                "facing": -0.5659056,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "GK:ReflexParry"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "tick": 10409,
+        "scoringTeam": "Home",
+        "PlayerId": 7,
+        "defendingLastTouch": false,
+        "scorer": 7,
+        "ownGoal": null,
+        "details": "Goal! Score 2-0 (scorer #7)",
+        "lastKeeperContact": null,
+        "trace": [
+          {
+            "tick": 10395,
+            "phase": "FirstHalf",
+            "ball": {
+              "x": 48.005383,
+              "y": 2.1490014,
+              "z": -1.7655795
+            },
+            "vel": {
+              "x": 21.895285,
+              "y": -1.6492395,
+              "z": -6.2873225
+            },
+            "touch": 7,
+            "keepers": [
+              {
+                "Id": 1,
+                "pos": {
+                  "x": -48.30283,
+                  "y": 0,
+                  "z": 0.07897351
+                },
+                "facing": 0.9998614,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "Idle"
+              },
+              {
+                "Id": 12,
+                "pos": {
+                  "x": 51.25273,
+                  "y": 0,
+                  "z": -0.1464028
+                },
+                "facing": -1,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:DiveSave(z=-2.7m)",
+                "exec": "GK:ReflexParry"
+              }
+            ]
+          },
+          {
+            "tick": 10396,
+            "phase": "FirstHalf",
+            "ball": {
+              "x": 48.369274,
+              "y": 2.1198046,
+              "z": -1.8700716
+            },
+            "vel": {
+              "x": 21.78526,
+              "y": -1.8314421,
+              "z": -6.2557282
+            },
+            "touch": 7,
+            "keepers": [
+              {
+                "Id": 1,
+                "pos": {
+                  "x": -48.3028,
+                  "y": 0,
+                  "z": 0.07680151
+                },
+                "facing": 0.9998446,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "Idle"
+              },
+              {
+                "Id": 12,
+                "pos": {
+                  "x": 51.266006,
+                  "y": 0,
+                  "z": -0.2439034
+                },
+                "facing": -1,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:DiveSave(z=-2.7m)",
+                "exec": "GK:ReflexParry"
+              }
+            ]
+          },
+          {
+            "tick": 10397,
+            "phase": "FirstHalf",
+            "ball": {
+              "x": 48.731335,
+              "y": 2.087581,
+              "z": -1.9740394
+            },
+            "vel": {
+              "x": 21.67603,
+              "y": -2.0125682,
+              "z": -6.2243633
+            },
+            "touch": 7,
+            "keepers": [
+              {
+                "Id": 1,
+                "pos": {
+                  "x": -48.30274,
+                  "y": 0,
+                  "z": 0.07245748
+                },
+                "facing": 0.999827,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "Idle"
+              },
+              {
+                "Id": 12,
+                "pos": {
+                  "x": 51.27957,
+                  "y": 0,
+                  "z": -0.34355676
+                },
+                "facing": -1,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:DiveSave(z=-2.7m)",
+                "exec": "GK:ReflexParry"
+              }
+            ]
+          },
+          {
+            "tick": 10398,
+            "phase": "FirstHalf",
+            "ball": {
+              "x": 49.091587,
+              "y": 2.0523486,
+              "z": -2.0774865
+            },
+            "vel": {
+              "x": 21.567583,
+              "y": -2.1926315,
+              "z": -6.193222
+            },
+            "touch": 7,
+            "keepers": [
+              {
+                "Id": 1,
+                "pos": {
+                  "x": -48.30265,
+                  "y": 0,
+                  "z": 0.065941386
+                },
+                "facing": 0.99980867,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "Idle"
+              },
+              {
+                "Id": 12,
+                "pos": {
+                  "x": 51.293423,
+                  "y": 0,
+                  "z": -0.44536328
+                },
+                "facing": -1,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:DiveSave(z=-2.7m)",
+                "exec": "GK:ReflexParry"
+              }
+            ]
+          },
+          {
+            "tick": 10399,
+            "phase": "FirstHalf",
+            "ball": {
+              "x": 49.450035,
+              "y": 2.0141249,
+              "z": -2.1804166
+            },
+            "vel": {
+              "x": 21.459898,
+              "y": -2.3716457,
+              "z": -6.1623
+            },
+            "touch": 7,
+            "keepers": [
+              {
+                "Id": 1,
+                "pos": {
+                  "x": -48.30254,
+                  "y": 0,
+                  "z": 0.05725321
+                },
+                "facing": 0.9997897,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "Idle"
+              },
+              {
+                "Id": 12,
+                "pos": {
+                  "x": 51.307556,
+                  "y": 0,
+                  "z": -0.54932356
+                },
+                "facing": -1,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:DiveSave(z=-2.7m)",
+                "exec": "GK:ReflexParry"
+              }
+            ]
+          },
+          {
+            "tick": 10400,
+            "phase": "FirstHalf",
+            "ball": {
+              "x": 49.806698,
+              "y": 1.9729275,
+              "z": -2.2828336
+            },
+            "vel": {
+              "x": 21.352962,
+              "y": -2.5496237,
+              "z": -6.131593
+            },
+            "touch": 7,
+            "keepers": [
+              {
+                "Id": 1,
+                "pos": {
+                  "x": -48.302464,
+                  "y": 0,
+                  "z": 0.051303703
+                },
+                "facing": 0.99977005,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "Idle"
+              },
+              {
+                "Id": 12,
+                "pos": {
+                  "x": 51.321968,
+                  "y": 0,
+                  "z": -0.65543824
+                },
+                "facing": -1,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:DiveSave(z=-2.7m)",
+                "exec": "GK:ReflexParry"
+              }
+            ]
+          },
+          {
+            "tick": 10401,
+            "phase": "FirstHalf",
+            "ball": {
+              "x": 50.161587,
+              "y": 1.9287734,
+              "z": -2.3847406
+            },
+            "vel": {
+              "x": 21.246756,
+              "y": -2.7265782,
+              "z": -6.101095
+            },
+            "touch": 7,
+            "keepers": [
+              {
+                "Id": 1,
+                "pos": {
+                  "x": -48.30242,
+                  "y": 0,
+                  "z": 0.04809286
+                },
+                "facing": 0.9997498,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "Idle"
+              },
+              {
+                "Id": 12,
+                "pos": {
+                  "x": 51.33665,
+                  "y": 0,
+                  "z": -0.7637082
+                },
+                "facing": -1,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:DiveSave(z=-2.7m)",
+                "exec": "GK:ReflexParry"
+              }
+            ]
+          },
+          {
+            "tick": 10402,
+            "phase": "FirstHalf",
+            "ball": {
+              "x": 50.51471,
+              "y": 1.8816795,
+              "z": -2.4861412
+            },
+            "vel": {
+              "x": 21.141264,
+              "y": -2.9025218,
+              "z": -6.0708027
+            },
+            "touch": 7,
+            "keepers": [
+              {
+                "Id": 1,
+                "pos": {
+                  "x": -48.302414,
+                  "y": 0,
+                  "z": 0.04762068
+                },
+                "facing": 0.9997289,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "Idle"
+              },
+              {
+                "Id": 12,
+                "pos": {
+                  "x": 51.351597,
+                  "y": 0,
+                  "z": -0.8741345
+                },
+                "facing": -1,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:DiveSave(z=-2.7m)",
+                "exec": "GK:ReflexParry"
+              }
+            ]
+          },
+          {
+            "tick": 10403,
+            "phase": "FirstHalf",
+            "ball": {
+              "x": 50.86608,
+              "y": 1.8316628,
+              "z": -2.5870392
+            },
+            "vel": {
+              "x": 21.03647,
+              "y": -3.0774653,
+              "z": -6.0407104
+            },
+            "touch": 7,
+            "keepers": [
+              {
+                "Id": 1,
+                "pos": {
+                  "x": -48.302414,
+                  "y": 0,
+                  "z": 0.04762068
+                },
+                "facing": 0.9997075,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "Idle"
+              },
+              {
+                "Id": 12,
+                "pos": {
+                  "x": 51.36679,
+                  "y": 0,
+                  "z": -0.9867186
+                },
+                "facing": -1,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:DiveSave(z=-2.7m)",
+                "exec": "GK:ReflexParry"
+              }
+            ]
+          },
+          {
+            "tick": 10404,
+            "phase": "FirstHalf",
+            "ball": {
+              "x": 51.21571,
+              "y": 1.7787393,
+              "z": -2.687437
+            },
+            "vel": {
+              "x": 20.932364,
+              "y": -3.2514207,
+              "z": -6.010815
+            },
+            "touch": 7,
+            "keepers": [
+              {
+                "Id": 1,
+                "pos": {
+                  "x": -48.3024,
+                  "y": 0,
+                  "z": 0.04544851
+                },
+                "facing": 0.9996855,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "Idle"
+              },
+              {
+                "Id": 12,
+                "pos": {
+                  "x": 51.382217,
+                  "y": 0,
+                  "z": -1.1014626
+                },
+                "facing": -1,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:DiveSave(z=-2.7m)",
+                "exec": "GK:ReflexParry"
+              }
+            ]
+          },
+          {
+            "tick": 10405,
+            "phase": "FirstHalf",
+            "ball": {
+              "x": 51.563614,
+              "y": 1.7229259,
+              "z": -2.7873385
+            },
+            "vel": {
+              "x": 20.828926,
+              "y": -3.4243991,
+              "z": -5.9811125
+            },
+            "touch": 7,
+            "keepers": [
+              {
+                "Id": 1,
+                "pos": {
+                  "x": -48.30237,
+                  "y": 0,
+                  "z": 0.041104164
+                },
+                "facing": 0.999663,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "Idle"
+              },
+              {
+                "Id": 12,
+                "pos": {
+                  "x": 51.39818,
+                  "y": 0,
+                  "z": -1.2135208
+                },
+                "facing": -0.98770106,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "GK:ReflexParry"
+              }
+            ]
+          },
+          {
+            "tick": 10406,
+            "phase": "FirstHalf",
+            "ball": {
+              "x": 51.90979,
+              "y": 1.6642386,
+              "z": -2.8867466
+            },
+            "vel": {
+              "x": 20.726143,
+              "y": -3.596411,
+              "z": -5.951598
+            },
+            "touch": 7,
+            "keepers": [
+              {
+                "Id": 1,
+                "pos": {
+                  "x": -48.302326,
+                  "y": 0,
+                  "z": 0.034587625
+                },
+                "facing": 0.99964,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "Idle"
+              },
+              {
+                "Id": 12,
+                "pos": {
+                  "x": 51.414658,
+                  "y": 0,
+                  "z": -1.3228892
+                },
+                "facing": -0.9508238,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "GK:ReflexParry"
+              }
+            ]
+          },
+          {
+            "tick": 10407,
+            "phase": "FirstHalf",
+            "ball": {
+              "x": 52.254257,
+              "y": 1.6026936,
+              "z": -2.985665
+            },
+            "vel": {
+              "x": 20.624002,
+              "y": -3.7674668,
+              "z": -5.922267
+            },
+            "touch": 7,
+            "keepers": [
+              {
+                "Id": 1,
+                "pos": {
+                  "x": -48.302277,
+                  "y": 0,
+                  "z": 0.025898887
+                },
+                "facing": 0.99961644,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "Idle"
+              },
+              {
+                "Id": 12,
+                "pos": {
+                  "x": 51.431725,
+                  "y": 0,
+                  "z": -1.4295831
+                },
+                "facing": -0.8898689,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "GK:ReflexParry"
+              }
+            ]
+          },
+          {
+            "tick": 10408,
+            "phase": "FirstHalf",
+            "ball": {
+              "x": 52.597046,
+              "y": 1.5383065,
+              "z": -3.0840962
+            },
+            "vel": {
+              "x": 20.522491,
+              "y": -3.9375765,
+              "z": -5.8931174
+            },
+            "touch": 7,
+            "keepers": [
+              {
+                "Id": 1,
+                "pos": {
+                  "x": -48.302242,
+                  "y": 0,
+                  "z": 0.019948991
+                },
+                "facing": 0.99959254,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "Idle"
+              },
+              {
+                "Id": 12,
+                "pos": {
+                  "x": 51.44948,
+                  "y": 0,
+                  "z": -1.5336249
+                },
+                "facing": -0.8059796,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "GK:ReflexParry"
+              }
+            ]
+          },
+          {
+            "tick": 10409,
+            "phase": "GoalScored",
+            "ball": {
+              "x": 52.93814,
+              "y": 1.4710928,
+              "z": -3.1820428
+            },
+            "vel": {
+              "x": 20.421593,
+              "y": -4.1067495,
+              "z": -5.864145
+            },
+            "touch": 7,
+            "keepers": [
+              {
+                "Id": 1,
+                "pos": {
+                  "x": -48.302223,
+                  "y": 0,
+                  "z": 0.016737938
+                },
+                "facing": 0.9995681,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "Idle"
+              },
+              {
+                "Id": 12,
+                "pos": {
+                  "x": 51.46799,
+                  "y": 0,
+                  "z": -1.6350361
+                },
+                "facing": -0.7009396,
+                "KickRecoveryTimer": 0,
+                "cmd": "GK:AngleBisect",
+                "exec": "GK:ReflexParry"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "natural_parry_replay": {
+    "sourceTick": 540,
+    "initialBall": {
+      "x": -50.704792,
+      "y": 1.8408206,
+      "z": -0.89751136
+    },
+    "initialVelocity": {
+      "x": 4.7894177,
+      "y": 1.2250724,
+      "z": 8.633906
+    },
+    "initialSpin": {
+      "x": 5.231083,
+      "y": 0,
+      "z": -2.9017966
+    },
+    "replayResults": [
+      {
+        "retainSpin": true,
+        "goal": false,
+        "finalBall": {
+          "x": -42.166317,
+          "y": 0.11,
+          "z": 14.494817
+        }
+      },
+      {
+        "retainSpin": false,
+        "goal": false,
+        "finalBall": {
+          "x": -42.277077,
+          "y": 0.11,
+          "z": 14.295227
+        }
+      }
+    ]
+  },
+  "match_human_True": {
+    "CurrentTick": 18000,
+    "clock": 297.83807,
+    "HomeGoals": 0,
+    "AwayGoals": 0,
+    "possessionShareHome": 0.53,
+    "homeTerritoryX": 8.27,
+    "awayTerritoryX": 2.68,
+    "homeWidth": 43.6,
+    "awayWidth": 40.9,
+    "passes": {
+      "home": 41,
+      "away": 42
+    },
+    "passCompletions": {
+      "home": 28,
+      "away": 30
+    },
+    "passCompletionShare": {
+      "home": 0.683,
+      "away": 0.714
+    },
+    "controlledPossessionShareHome": 0.575,
+    "shots": {
+      "home": 6,
+      "away": 7
+    },
+    "kickCommands": 116,
+    "executedKicks": 99,
+    "rejectedKicks": {
+      "OutOfReach": 10,
+      "BallTooHigh": 6,
+      "LostArbitration": 1
+    },
+    "defendingLastTouchGoals": 0,
+    "keeperLastTouchGoals": 0,
+    "attributedScorerGoals": 0,
+    "attributedOwnGoals": 0,
+    "actionCounts": {
+      "OnsideSupportLane [Shape]": 76535,
+      "OnsideSupportLane [DefensiveCover]": 2217,
+      "SetPieceRestart (FirstHalf)": 6,
+      "Job:NearOutlet [NearOutlet]": 14578,
+      "HoldDefensiveZone [DefensiveLine]": 39384,
+      "Job:CoverDefender [CoverDefender]": 15311,
+      "HoldDefensiveZone [Shape]": 75716,
+      "CloseDownCarrier [Presser]": 16286,
+      "Job:BallResponder [BallResponder]": 365,
+      "Job:ThirdPlayerOption [ThirdPlayerOption]": 8677,
+      "Job:FarSideWidth [FarSideWidth]": 12481,
+      "Job:CoverDefenderAdj [CoverDefender]": 440,
+      "Job:DefensiveCover [DefensiveCover]": 14062,
+      "Job:DepthRun [DepthRun]": 8288,
+      "Job:DepthRunAdj [DepthRun]": 1384,
+      "ExecuteTackle [Presser]": 114,
+      "Job:MarkerAdj [Marker]": 13553,
+      "OnsideSupportLane [ThirdPlayerOption]": 3423,
+      "OnsideSupportLane [DepthRun]": 1164,
+      "DriveWithBall [BallResponder]": 9636,
+      "CloseDownCarrier [CoverDefender]": 169,
+      "Job:PresserAdj [Presser]": 379,
+      "CloseDownCarrier [Marker]": 136,
+      "Job:ThirdPlayerOptionAdj [ThirdPlayerOption]": 902,
+      "OnsideSupportLane [FarSideWidth]": 3217,
+      "Job:Presser [Presser]": 314,
+      "Job:Marker [Marker]": 3028,
+      "OnsideSupportLane [NearOutlet]": 1039,
+      "Job:DefensiveCoverAdj [DefensiveCover]": 1262,
+      "Job:Overlap [Overlap]": 887,
+      "ShootAtGoal [BallResponder]": 18,
+      "InterceptPassRay [BallResponder]": 6663,
+      "InterceptPassRay [ThirdPlayerOption]": 71,
+      "InterceptPassRay [Shape]": 39,
+      "OnsideSupportLane [BallResponder]": 206,
+      "ShootAtGoal [Presser]": 30,
+      "HoldDefensiveZone [Marker]": 759,
+      "DriveWithBall [Presser]": 517,
+      "Reset (MatchRestart)": 2584,
+      "Job:NearOutletAdj [NearOutlet]": 887,
+      "Pass(GroundPass)To#3 [BallResponder]": 4,
+      "HoldDefensiveZone [Presser]": 182,
+      "CloseDownCarrier [Shape]": 395,
+      "HoldDefensiveZone [CoverDefender]": 730,
+      "Pass(GroundPass)To#9 [BallResponder]": 4,
+      "CloseDownCarrier [DefensiveLine]": 188,
+      "Job:ProtectGap [ProtectGap]": 1981,
+      "CloseDownCarrier [ProtectGap]": 29,
+      "Pass(GroundPass)To#18 [BallResponder]": 10,
+      "Pass(GroundPass)To#20 [BallResponder]": 7,
+      "Job:BallResponderAdj [BallResponder]": 39,
+      "Pass(GroundPass)To#7 [BallResponder]": 9,
+      "Job:ProtectGapAdj [ProtectGap]": 235,
+      "OnsideSupportLane [Overlap]": 726,
+      "Pass(GroundPass)To#4 [BallResponder]": 2,
+      "InterceptPassRay [DepthRun]": 36,
+      "DriveWithBall [DefensiveCover]": 10,
+      "Pass(GroundPass)To#14 [BallResponder]": 3,
+      "InterceptPassRay [NearOutlet]": 45,
+      "Pass(GroundPass)To#21 [BallResponder]": 4,
+      "Pass(GroundPass)To#19 [BallResponder]": 7,
+      "Pass(GroundPass)To#22 [BallResponder]": 3,
+      "HoldDefensiveZone [ProtectGap]": 91,
+      "Pass(GroundPass)To#8 [BallResponder]": 6,
+      "Pass(GroundPass)To#10 [BallResponder]": 4,
+      "Pass(GroundPass)To#11 [BallResponder]": 3,
+      "DriveWithBall [Shape]": 24,
+      "ChallengeCarrier [DefensiveLine]": 77,
+      "ChallengeCarrier [Presser]": 18,
+      "ChallengeCarrier [Marker]": 42,
+      "DriveWithBall [NearOutlet]": 67,
+      "DriveWithBall [DefensiveLine]": 27,
+      "ShootAtGoal [NearOutlet]": 1,
+      "ChallengeCarrier [Shape]": 27,
+      "InterceptPassRay [DefensiveCover]": 6,
+      "Pass(GroundPass)To#13 [BallResponder]": 1,
+      "Job:OverlapAdj [Overlap]": 5,
+      "Job:FarSideWidthAdj [FarSideWidth]": 87,
+      "DriveWithBall [DepthRun]": 27,
+      "Pass(GroundPass)To#2 [BallResponder]": 2,
+      "ChallengeCarrier [CoverDefender]": 95,
+      "Pass(GroundPass)To#21 [NearOutlet]": 1,
+      "InterceptPassRay [FarSideWidth]": 9,
+      "Pass(GroundPass)To#6 [BallResponder]": 2,
+      "Pass(GroundPass)To#16 [BallResponder]": 1,
+      "Pass(GroundPass)To#17 [BallResponder]": 1
+    },
+    "goalSamples": []
+  }
+}

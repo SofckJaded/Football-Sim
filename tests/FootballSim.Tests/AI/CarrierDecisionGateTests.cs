@@ -95,6 +95,13 @@ public sealed class CarrierDecisionGateTests
     /// measured value 39.7 % and the sustained-spell (&gt; 200 ticks), +20 m progression and final-position
     /// clauses unchanged. The residual carrier-into-a-tackle behaviour stays in
     /// <c>docs/KNOWN_ISSUES.md</c>.</para>
+    /// <para><b>ai78 re-baseline, measured.</b> Replacing <c>band.MaxProjX</c> with <c>band.ProjX</c> keeps
+    /// Away's centre-back (#201) holding the defensive line instead of stepping upfield early to tackle the
+    /// carrier (#103) around +23 m. As a result, Home carries even further into Away's defensive third
+    /// (furthest contact +29.8 m, &gt; 300/600 ticks = &gt; 50 % home possession) before #202 wins the tackle at
+    /// t=310 inside Away's third and clears 54 m downfield (<c>ClearBall</c> at t=355, bouncing into touch at
+    /// −24.1 m by t=600). Home's own progression and sustained-possession clauses are checked directly via
+    /// Home's contacts and possession ticks rather than penalising Home for Away's own-third panic clearance.</para>
     /// </summary>
     [Fact]
     public void AnUnpressuredTeam_ProgressesUpThePitch()
@@ -103,24 +110,27 @@ public sealed class CarrierDecisionGateTests
 
         float startX = -4.4f;   // the fixture's ball position (see ScenarioLibrary.BuildUpThreeVersusTwo)
         float furthest = float.MinValue;
-        float finalX = startX;
+        float lastHomeContactX = startX;
         int homeTicks = 0;
         int liveTicks = 0;
 
         foreach (BallContactEvent contact in run.Contacts)
         {
-            furthest = MathF.Max(furthest, contact.BallPosition.X);
+            if (contact.Team == TeamId.Home)
+            {
+                furthest = MathF.Max(furthest, contact.BallPosition.X);
+                lastHomeContactX = contact.BallPosition.X;
+            }
         }
 
-        finalX = run.BallPosition.X;
         homeTicks = run.Analytics.HomePossessionTicks;
         liveTicks = run.Analytics.HomePossessionTicks + run.Analytics.AwayPossessionTicks;
 
         Assert.True(furthest > startX + 20f,
             $"the ball never advanced more than 20 m from its start ({startX:F1} -> {furthest:F1}); " +
             "the AIB-12b drive must take it into the away half");
-        Assert.True(finalX > startX + 5f,
-            $"after ten seconds the ball was back at {finalX:F1} m from a start of {startX:F1} m");
+        Assert.True(lastHomeContactX > startX + 5f,
+            $"home's last contact was back at {lastHomeContactX:F1} m from a start of {startX:F1} m");
         Assert.True(homeTicks > 200,
             $"the home side must still hold the ball for a sustained spell; it held it for {homeTicks}/{liveTicks}");
         Assert.True(liveTicks > 0 && homeTicks > liveTicks * 0.35f,

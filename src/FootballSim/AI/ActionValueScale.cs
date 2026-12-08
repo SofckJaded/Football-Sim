@@ -257,9 +257,15 @@ public static class ActionValueScale
 
     /// <summary>
     /// What an opponent who is on the carrier is worth to a carry, in scale units. Sized so a defender at
-    /// ~1-2 m makes the observed 0.85 carry fall below a real 0.70 pass.
+    /// ~1-2 m makes the carry fall below a safe recycle or open flank outlet (ai79 1.3: raised from 0.45f).
     /// </summary>
-    public const float CarryContactRiskCost = 0.45f;
+    public const float CarryContactRiskCost = 0.62f;
+
+    /// <summary>
+    /// Additional turnover-risk deduction when even the best available carry direction still has an opponent
+    /// blocking its immediate 3.5 m × 1.65 m corridor (ai79 1.3).
+    /// </summary>
+    public const float CarryBlockedPathPenalty = 0.22f;
 
     // AIB-01 (audit 2026-11-22): the risk is the tackle arriving, not the static distance. The old curve
     // only started inside ContactRiskMeters = 2.2 m and ramped over 1.0 m, so at 2.3 m a defender closing at
@@ -268,11 +274,11 @@ public static class ActionValueScale
     // price the carry from the same local-pressure arrival estimate the rest of the file already builds:
     // zero at ContactRiskArrivalSeconds, full at ContactRiskFullArrivalSeconds.
 
-    /// <summary>Opponent arrival time, in seconds, at which carry contact risk starts.</summary>
+    /// <summary>Opponent arrival time, in seconds, at which carry contact risk starts (0.50 s).</summary>
     /// <remarks>
-    /// Half a second is the calibrated line: a sprinting presser at 8 m/s arrives from 4.5 m in ~0.3 s and
-    /// pays real risk, while a settled build-up (a defender ~2.5 m away who is not closing) estimates at
-    /// ~0.55 s and keeps its sequence. The old 2.2 m ring charged nothing at all for the presser.
+    /// Kept at 0.50 s for closing/ambient arrivals alongside the front-cone static contact floor
+    /// (2.1 m within ±56°) so a presser directly ahead pays real contact risk while settled sideways/behind
+    /// defenders in build-up and switch fixtures stay unaffected.
     /// </remarks>
     public const float ContactRiskArrivalSeconds = 0.50f;
 
@@ -280,12 +286,11 @@ public static class ActionValueScale
     public const float ContactRiskFullArrivalSeconds = 0.22f;
 
     /// <summary>
-    /// Opponent arrival time, in seconds, below which the early-carry bonus is not paid (AIB-01): the tempo
-    /// bonus paid for driving into a touch is exactly the wrong advice once the contact-risk window is open.
-    /// Equal to <see cref="ContactRiskArrivalSeconds"/> so "risk is being charged" and "bonus is withdrawn"
-    /// are the same statement.
+    /// Opponent arrival time, in seconds, below which the early-carry bonus is not paid (AIB-01 / ai79 1.3):
+    /// the tempo bonus paid for driving into a touch is withdrawn when an opponent is actively closing within
+    /// this window. Kept at 0.55 s (closing opponent only) so stationary build-up fixtures remain intact.
     /// </summary>
-    public const float CarryEarlySuppressArrivalSeconds = 0.50f;
+    public const float CarryEarlySuppressArrivalSeconds = 0.55f;
 
     /// <summary>Weight on shielding the ball at the base of the range.</summary>
     public const float ShieldBaseValue = 0.30f;

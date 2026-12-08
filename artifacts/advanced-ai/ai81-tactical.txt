@@ -1,0 +1,10 @@
+=== Phase 6 & 9 Multi-Seed Tactical Differentiation Batch (Possession vs Direct Counter) ===
+Simulation version: ai81-rs1
+AI configuration  : commit(bonus 0.10, job 0.45s, react 0.18s) switch(abs 0.02, rel 0.04) cadence(p4 c6 o10 l6) reserved(s6 b12 t20 r60) sched(off) caps(off 12, carrier 20, passTargets 8, runs 4) scan(on turn 100deg rate 600deg/s hold 0.20s range 18m) calls(on delay 18t) reception(on) cognitive(on) archetypes(on) combinations(on) search(on) switchrec(on) traps(on) routines(on) cover(on) restdef(on) percept(on) orient(on) commit(on) runs(on) sweep(on)
+Seed 5001: FT clock 240s | Score 0-1 | Passes 72 vs 44 (completed 68 vs 40) | Shots 0 vs 5 | Width 47.7m vs 43.9m (wider; all-tick 41.0 vs 34.7) | Possession 57.0% | Played=yes
+Seed 5002: FT clock 240s | Score 0-0 | Passes 93 vs 40 (completed 83 vs 31) | Shots 3 vs 0 | Width 47.3m vs 40.0m (wider; all-tick 42.4 vs 32.0) | Possession 65.0% | Played=yes
+Seed 5003: FT clock 240s | Score 1-0 | Passes 74 vs 49 (completed 70 vs 45) | Shots 7 vs 1 | Width 48.1m vs 40.8m (wider; all-tick 42.8 vs 33.5) | Possession 61.4% | Played=yes
+Seed 5004: FT clock 240s | Score 0-1 | Passes 81 vs 46 (completed 74 vs 38) | Shots 2 vs 1 | Width 49.7m vs 44.6m (wider; all-tick 42.0 vs 34.4) | Possession 60.6% | Played=yes
+Seed 5005: FT clock 240s | Score 1-1 | Passes 75 vs 42 (completed 67 vs 36) | Shots 5 vs 4 | Width 47.7m vs 42.7m (wider; all-tick 41.3 vs 34.1) | Possession 57.6% | Played=yes
+Width separation : mean 5.71 m (with the ball), wider on 5/5 seeds (gate: at least 4/5 and mean > 0.5 m)
+GATE: PASS

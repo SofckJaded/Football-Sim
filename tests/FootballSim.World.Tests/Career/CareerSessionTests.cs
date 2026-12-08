@@ -235,6 +235,7 @@ public sealed class CareerSessionTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public void PlayFiveSeasons_Authentic_RecordsTheLedgerCoachReportsAndTraining()
     {
         CareerSession session = CareerTestHarness.CreateCareer();
@@ -281,6 +282,7 @@ public sealed class CareerSessionTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public void PlayFiveSeasons_Custom_RecordsTheLedgerAndKeepsTheCreationMode()
     {
         CareerSession session = CareerTestHarness.CreateCareer(

@@ -82,7 +82,8 @@ public readonly record struct ScanSituation(
     bool IsCarrier,
     bool StaleThreatKnown,
     Vector2 ThreatDirectionXZ,
-    float ThreatDistanceMeters);
+    float ThreatDistanceMeters,
+    float TacticalIQ01 = 0.80f);
 
 /// <summary>
 /// Match-level scan telemetry (A7.1). Diagnostics only: no decision reads it, and it consumes no
@@ -196,12 +197,33 @@ public sealed class ScanPlanner
     /// This is a preference on the <i>existing</i> attention policy, not a second sight model: the same heads,
     /// the same turn rate, the same hold and cooldown, the same cone.
     /// </summary>
-    public int RefreshAgeTicksFor(float scanAppetite01)
+    public int RefreshAgeTicksFor(float scanAppetite01, float tacticalIQ01 = 0.80f)
     {
         float appetite = float.IsFinite(scanAppetite01) ? Math.Clamp(scanAppetite01, 0f, 1f) : 0.5f;
-        float scale = 1.35f - 0.70f * appetite; // neutral 0.50 → 1.00
+        float scale = (1.35f - 0.70f * appetite) * ScanSlowdownFor(tacticalIQ01); // neutral 0.50 & IQ >= 0.80 → 1.00
         int ticks = (int)MathF.Round(_refreshAgeTicks * scale);
         return Math.Clamp(ticks, 1, 600);
+    }
+
+    /// <summary>Effective scan attention range scaled by per-player <c>TacticalIQ01</c>.</summary>
+    public float AttentionRangeMetersFor(float tacticalIQ01)
+    {
+        float iq = float.IsFinite(tacticalIQ01) ? Math.Clamp(tacticalIQ01, 0f, 1f) : 0.80f;
+        float rangeScale = iq >= 0.80f ? 1.0f : Math.Clamp(0.76f + 0.30f * iq, 0.70f, 1.0f);
+        return Math.Clamp(_attentionRangeMeters * rangeScale, 1f, _attentionRangeMeters);
+    }
+
+    /// <summary>Effective scan cooldown in ticks scaled by per-player <c>TacticalIQ01</c>.</summary>
+    public int CooldownTicksFor(float tacticalIQ01)
+    {
+        int ticks = (int)MathF.Round(_cooldownTicks * ScanSlowdownFor(tacticalIQ01));
+        return Math.Clamp(ticks, 1, 600);
+    }
+
+    private static float ScanSlowdownFor(float tacticalIQ01)
+    {
+        float iq = float.IsFinite(tacticalIQ01) ? Math.Clamp(tacticalIQ01, 0f, 1f) : 0.80f;
+        return 1.0f + 1.40f * MathF.Max(0f, 0.80f - iq);
     }
 
     /// <summary>Furthest a believed opponent can be and still attract a scan.</summary>
@@ -226,8 +248,9 @@ public sealed class ScanPlanner
         HeadState head = GetOrCreate(situation.PlayerId);
         Vector2 facing = SimMath.SafeNormalize(situation.BodyFacingXZ, Vector2.UnitX);
 
+        float attentionRange = AttentionRangeMetersFor(situation.TacticalIQ01);
         bool threatInRange = situation.StaleThreatKnown &&
-                             situation.ThreatDistanceMeters <= _attentionRangeMeters;
+                             situation.ThreatDistanceMeters <= attentionRange;
 
         bool scanWanted;
         ScanAttentionKind targetKind;
@@ -290,7 +313,7 @@ public sealed class ScanPlanner
             {
                 head.IsScanning = false;
                 head.Attention = ScanAttentionKind.None;
-                head.CooldownUntilTick = situation.Tick + _cooldownTicks;
+                head.CooldownUntilTick = situation.Tick + CooldownTicksFor(situation.TacticalIQ01);
 
                 // Alternate the shoulder so repeated receptions cover both sides of the blind wedge.
                 if (targetKind == ScanAttentionKind.DangerSpace) head.DangerSide = -head.DangerSide;

@@ -60,6 +60,7 @@ public sealed class A9AblationTests
     /// reports.
     /// </summary>
     [Theory]
+    [Trait("Category", "Slow")]
     [MemberData(nameof(AblationConfigs))]
     public void EveryAblationBuild_ReachesFullTime(string feature, AiRuntimeConfig ai)
     {

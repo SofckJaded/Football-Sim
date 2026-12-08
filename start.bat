@@ -10,6 +10,7 @@ cd /d "%~dp0"
 
 set "SLN=FootballSimulation.sln"
 set "TESTS=tests\FootballSim.Tests\FootballSim.Tests.csproj"
+set "WORLD_TESTS=tests\FootballSim.World.Tests\FootballSim.World.Tests.csproj"
 set "PROBE=tools\FootballSim.AuditProbe\FootballSim.AuditProbe.csproj"
 set "GAME_PROJECT=src\FootballSim.Godot"
 set "GODOT_DEFAULT=C:\Games\Godot_v4.7.2-stable_mono_win64\Godot_v4.7.2-stable_mono_win64.exe"
@@ -17,12 +18,15 @@ set "GODOT_DEFAULT=C:\Games\Godot_v4.7.2-stable_mono_win64\Godot_v4.7.2-stable_m
 rem Stay open when double-clicked with no arguments (so errors can be read).
 if "%~1"=="" set "PAUSE_AT_END=1"
 
-if "%~1"==""        goto play
-if /i "%~1"=="play"   goto play
-if /i "%~1"=="test"   goto test
-if /i "%~1"=="check"  goto check
-if /i "%~1"=="verify" goto verify
-if /i "%~1"=="build"  goto build
+if "%~1"==""             goto play
+if /i "%~1"=="play"      goto play
+if /i "%~1"=="test"      goto test
+if /i "%~1"=="test-fast" goto test_fast
+if /i "%~1"=="test-world" goto test_world
+if /i "%~1"=="test-all"  goto test_all
+if /i "%~1"=="check"     goto check
+if /i "%~1"=="verify"    goto verify
+if /i "%~1"=="build"     goto build
 if /i "%~1"=="match"  goto match11
 if /i "%~1"=="11v11"  goto match11
 if /i "%~1"=="5v5"    goto match5
@@ -52,42 +56,66 @@ goto done
 rem ---------------------------------------------------------------------------
 :test
 echo.
-echo   Running the test suite ...
+echo   Running FootballSim.Tests (Release) ...
 echo.
-dotnet test "%TESTS%" --nologo -v q
+dotnet test "%TESTS%" -c Release --nologo -v q
+goto done
+
+rem ---------------------------------------------------------------------------
+:test_fast
+echo.
+echo   Running fast tests across the solution (Release, Category!=Slow) ...
+echo.
+dotnet test "%SLN%" -c Release --filter "Category!=Slow" --nologo -v q
+goto done
+
+rem ---------------------------------------------------------------------------
+:test_world
+echo.
+echo   Running FootballSim.World.Tests (Release) ...
+echo.
+dotnet test "%WORLD_TESTS%" -c Release --nologo -v q
+goto done
+
+rem ---------------------------------------------------------------------------
+:test_all
+echo.
+echo   Running all tests across the solution (Release) ...
+echo.
+dotnet test "%SLN%" -c Release --nologo -v q
 goto done
 
 rem ---------------------------------------------------------------------------
 :check
 echo.
-echo   Building the solution ...
+echo   Building the solution (Release) ...
 echo.
-dotnet build "%SLN%" --nologo -v q
+dotnet build "%SLN%" -c Release --nologo -v q
 if errorlevel 1 goto failed
 echo.
-echo   Running the test suite ...
+echo   Running all tests (Release) ...
 echo.
-dotnet test "%TESTS%" --nologo -v q
+dotnet test "%SLN%" -c Release --no-build --nologo -v q
 goto done
 
 rem ---------------------------------------------------------------------------
 :verify
 echo.
-echo   Building the solution ...
+echo   Building the solution (Release) ...
 echo.
-dotnet build "%SLN%" --nologo -v q
+dotnet build "%SLN%" -c Release --nologo -v q
 if errorlevel 1 goto failed
 echo.
-echo   Running the test suite ...
+echo   Running all tests (Release) ...
 echo.
-dotnet test "%TESTS%" --nologo -v q
+dotnet test "%SLN%" -c Release --no-build --nologo -v q
 if errorlevel 1 goto failed
 echo.
 echo   Running the audit probe (writes artifacts\audit-probe-latest.json) ...
 echo.
-dotnet build "%PROBE%" --nologo -v q
+dotnet build "%PROBE%" -c Release --nologo -v q
 if errorlevel 1 goto failed
-dotnet run --project "%PROBE%" --no-build > "artifacts\audit-probe-latest.json"
+dotnet run --project "%PROBE%" -c Release --no-build > "artifacts\audit-probe-latest.json"
 echo   Probe written to artifacts\audit-probe-latest.json
 goto done
 
@@ -141,9 +169,12 @@ echo   Football Simulation launcher
 echo   ----------------------------
 echo     start.bat            build-free launch of the Godot game
 echo     start.bat play       same as above
-echo     start.bat check      build the solution, then run the tests
-echo     start.bat test       run the tests only
-echo     start.bat verify     build + tests + audit probe
+echo     start.bat check      build the solution, then run all tests (Release)
+echo     start.bat test       run FootballSim.Tests (Release)
+echo     start.bat test-fast  run fast tests across the solution (Category!=Slow)
+echo     start.bat test-world run FootballSim.World.Tests (Release)
+echo     start.bat test-all   run both test suites concurrently (Release)
+echo     start.bat verify     build + all tests + audit probe (Release)
 echo     start.bat build      build the solution only
 echo     start.bat match      headless 11v11 match
 echo     start.bat 5v5        headless 5v5 match

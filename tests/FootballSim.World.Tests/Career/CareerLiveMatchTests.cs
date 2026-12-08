@@ -92,6 +92,7 @@ public sealed class CareerLiveMatchTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public void CareerMatchday_SaveAndReload_ContinuesIdentically()
     {
         CareerSession session = CareerTestHarness.CreateCareer();

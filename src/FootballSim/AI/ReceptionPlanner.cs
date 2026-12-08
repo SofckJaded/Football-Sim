@@ -425,11 +425,48 @@ public sealed class ReceptionPlanner
                 Vector2 selfXZ = new(obs.SelfPosition.X, obs.SelfPosition.Z);
                 Vector2 selfVelXZ = new(obs.SelfVelocity.X, obs.SelfVelocity.Z);
                 Vector2 preKickAttackXZ = AttackVector(obs);
-                float forwardSpeed = Vector2.Dot(selfVelXZ, preKickAttackXZ);
-                bool forwardRun = forwardSpeed > 2.0f;
-                // If already making a forward attacking run (> 2.0 m/s), glide forward as StrideTouch at 0.85 m
-                // to preserve momentum during the 5-tick reaction delay (avoiding AddReceptionCandidates' Kill
-                // arrival braking); otherwise hold/brake at selfXZ.
+                float selfSpeed = selfVelXZ.Length();
+                // ai79 3.1: during the pre-kick reaction delay, only glide forward (StrideTouch) when the
+                // receiver's velocity is an attacking run aligned forward of the passer-to-receiver axis
+                // (dot > 0.45) AND no opponent is within 4.0 m of the segment between passer and receiver;
+                // otherwise hold/brake (Kill) at selfXZ facing the passer so a checking striker does not
+                // sprint away from the pass.
+                bool forwardRun = false;
+                if (selfSpeed > 2.0f && Vector2.Dot(selfVelXZ, preKickAttackXZ) > 2.0f)
+                {
+                    Vector2 velDir = selfVelXZ / selfSpeed;
+                    Vector2 passerToReceiver = SafeNormalize(selfXZ - passerXZ, preKickAttackXZ);
+                    float alignment = Vector2.Dot(velDir, passerToReceiver);
+                    if (obs.Combination.IsReturnRunner)
+                    {
+                        // A one-two return runner is committed to sprinting into ReturnXZ; preserve
+                        // forward stride through the brief kick-recognition delay instead of braking.
+                        forwardRun = true;
+                    }
+                    else if (alignment > 0.45f)
+                    {
+                        bool opponentInCorridor = false;
+                        Vector2 seg = selfXZ - passerXZ;
+                        float segLenSq = seg.LengthSquared();
+                        for (int i = 0; i < obs.VisiblePlayers.Count; i++)
+                        {
+                            PerceivedEntity entity = obs.VisiblePlayers[i];
+                            if (entity.Team == obs.SelfTeam) continue;
+                            Vector2 oppXZ = new(entity.EstimatedPosition.X, entity.EstimatedPosition.Z);
+                            float t = segLenSq > 1e-4f
+                                ? Math.Clamp(Vector2.Dot(oppXZ - passerXZ, seg) / segLenSq, 0f, 1f)
+                                : 0f;
+                            Vector2 closest = passerXZ + seg * t;
+                            if (Vector2.Distance(oppXZ, closest) <= 4.0f)
+                            {
+                                opponentInCorridor = true;
+                                break;
+                            }
+                        }
+
+                        forwardRun = !opponentInCorridor;
+                    }
+                }
                 Vector2 holdPointXZ = forwardRun
                     ? ClampToPitch(selfXZ + SafeNormalize(selfVelXZ, preKickAttackXZ) * 0.85f)
                     : selfXZ;

@@ -1,0 +1,28 @@
+﻿Godot Engine v4.7.2.stable.mono.official.ed1daf0bf - https://godotengine.org
+Vulkan 1.4.359 - Forward+ - Using Device #0: AMD - AMD Radeon RX 7800 XT
+
+BENCH set tier=2
+BENCH running mode=bench presets=4 seconds_per_preset=5.000 warmup_frames=60 passes=visible,hidden gpu_measure=on
+BENCH progress pass=visible preset=18m phase=warmup
+BENCH progress pass=visible preset=34m phase=warmup
+BENCH progress pass=visible preset=65m phase=warmup
+BENCH progress pass=visible preset=65m-corner phase=warmup
+BENCH progress pass=hidden preset=18m phase=warmup
+BENCH progress pass=hidden preset=34m phase=warmup
+BENCH progress pass=hidden preset=65m phase=warmup
+BENCH progress pass=hidden preset=65m-corner phase=warmup
+BENCH version=1 resolution=2560x1421 window=2560x1421
+BENCH preset=18m pass=visible zoom=18 frames=6724 p50_cpu_ms=0.742 p95_cpu_ms=0.803 p99_cpu_ms=0.843 low1pct_cpu_ms=0.892 p50_gpu_ms=0.506 p95_gpu_ms=0.510 p99_gpu_ms=0.538 low1pct_gpu_ms=0.543
+BENCH preset=34m pass=visible zoom=34 frames=6763 p50_cpu_ms=0.734 p95_cpu_ms=0.786 p99_cpu_ms=0.824 low1pct_cpu_ms=0.844 p50_gpu_ms=0.507 p95_gpu_ms=0.511 p99_gpu_ms=0.513 low1pct_gpu_ms=0.515
+BENCH preset=65m pass=visible zoom=65 frames=6496 p50_cpu_ms=0.769 p95_cpu_ms=0.806 p99_cpu_ms=0.838 low1pct_cpu_ms=0.855 p50_gpu_ms=0.521 p95_gpu_ms=0.522 p99_gpu_ms=0.522 low1pct_gpu_ms=0.523
+BENCH preset=65m-corner pass=visible zoom=65 frames=7046 p50_cpu_ms=0.711 p95_cpu_ms=0.743 p99_cpu_ms=0.761 low1pct_cpu_ms=0.776 p50_gpu_ms=0.467 p95_gpu_ms=0.470 p99_gpu_ms=0.472 low1pct_gpu_ms=0.473
+BENCH preset=18m pass=hidden zoom=18 frames=13598 p50_cpu_ms=0.366 p95_cpu_ms=0.406 p99_cpu_ms=0.448 low1pct_cpu_ms=0.479 p50_gpu_ms=0.127 p95_gpu_ms=0.134 p99_gpu_ms=0.145 low1pct_gpu_ms=0.154
+BENCH preset=34m pass=hidden zoom=34 frames=13321 p50_cpu_ms=0.369 p95_cpu_ms=0.438 p99_cpu_ms=0.547 low1pct_cpu_ms=0.589 p50_gpu_ms=0.130 p95_gpu_ms=0.142 p99_gpu_ms=0.196 low1pct_gpu_ms=0.196
+BENCH preset=65m pass=hidden zoom=65 frames=13026 p50_cpu_ms=0.383 p95_cpu_ms=0.422 p99_cpu_ms=0.450 low1pct_cpu_ms=0.467 p50_gpu_ms=0.145 p95_gpu_ms=0.145 p99_gpu_ms=0.147 low1pct_gpu_ms=0.148
+BENCH preset=65m-corner pass=hidden zoom=65 frames=13302 p50_cpu_ms=0.374 p95_cpu_ms=0.431 p99_cpu_ms=0.480 low1pct_cpu_ms=0.581 p50_gpu_ms=0.146 p95_gpu_ms=0.147 p99_gpu_ms=0.151 low1pct_gpu_ms=0.168
+BENCH overall_visible p50_cpu_ms=0.737 p95_cpu_ms=0.794 p50_gpu_ms=0.506 p95_gpu_ms=0.521 p99_cpu_ms=0.830 low1pct_cpu_ms=0.858 p99_gpu_ms=0.522 low1pct_gpu_ms=0.529
+BENCH overall_hidden p50_cpu_ms=0.373 p95_cpu_ms=0.424 p50_gpu_ms=0.144 p95_gpu_ms=0.147 p99_cpu_ms=0.483 low1pct_cpu_ms=0.552 p99_gpu_ms=0.156 low1pct_gpu_ms=0.180
+BENCH grass_increment p50_gpu_ms=0.362 p95_gpu_ms=0.374
+BENCH draw_calls=5 objects=5 primitives=2608 video_mem_mb=233.510 texture_mem_mb=179.250 static_mem_mb=55.956
+BENCH aa=smaa tier=2 shadows=2-split ground=visible markings=on
+BENCH done

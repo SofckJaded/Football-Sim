@@ -1,0 +1,7 @@
+﻿=== G3.2 menu boot: MainMenu.tscn --quit-after 180 (restored cfg, 2560x1440) ===
+Godot Engine v4.7.2.stable.mono.official.ed1daf0bf - https://godotengine.org
+Vulkan 1.4.359 - Forward+ - Using Device #0: AMD - AMD Radeon RX 7800 XT
+
+
+=== stderr ===
+

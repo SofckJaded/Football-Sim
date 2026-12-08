@@ -24,14 +24,17 @@ pre-match; the AI must never take that player over.
 | Purpose | Command |
 | :--- | :--- |
 | Toolchain pin | `.NET 8.0` SDK (`global.json`), Godot `4.7.2-stable` mono |
-| Build everything | `dotnet build FootballSimulation.sln -c Debug` |
-| Run the test suite | `dotnet test tests\FootballSim.Tests\FootballSim.Tests.csproj --nologo` |
-| Headless 11v11 match | `dotnet run --project src\FootballSim.Headless -c Debug -- --match-11v11` |
-| Headless 5v5 match | `dotnet run --project src\FootballSim.Headless -c Debug -- --match-5v5` |
-| Audit probe JSON | `dotnet run --project tools\FootballSim.AuditProbe -c Debug` |
-| Shortcut wrapper | `start.bat check` (build + test), `start.bat verify` (build + test + probe) |
+| Build everything | `dotnet build FootballSimulation.sln -c Release` |
+| Fast inner-loop tests | `dotnet test FootballSimulation.sln -c Release --filter "Category!=Slow" --nologo` |
+| Full simulation tests | `dotnet test tests\FootballSim.Tests\FootballSim.Tests.csproj -c Release --nologo` |
+| Full world tests | `dotnet test tests\FootballSim.World.Tests\FootballSim.World.Tests.csproj -c Release --nologo` |
+| Full solution tests | `dotnet test FootballSimulation.sln -c Release --nologo` |
+| Headless 11v11 match | `dotnet run --project src\FootballSim.Headless -c Release -- --match-11v11` |
+| Headless 5v5 match | `dotnet run --project src\FootballSim.Headless -c Release -- --match-5v5` |
+| Audit probe JSON | `dotnet run --project tools\FootballSim.AuditProbe -c Release` |
+| Shortcut wrapper | `start.bat test-fast` (fast inner loop), `start.bat check` (build + full suite), `start.bat verify` (build + full suite + probe) |
 
-Tests take ~65 s. Always run the full suite after a change; it currently passes **1121/1121**.
+Always run tests in **`-c Release`** (Debug multiplies 60 Hz soak loops by 5–10×). Use `--filter "Category!=Slow"` during iterative edits (~5–8 s) and run the full Release suite (`dotnet test FootballSimulation.sln -c Release --no-build --nologo`) before committing or closing a batch.
 
 ### 2.1 Repository scope
 

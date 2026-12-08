@@ -115,20 +115,16 @@ public sealed class CandidateGenerator : IAiStateResettable
     // ---------------------------------------------------------------------------------------------
 
     /// <summary>
-    /// AIB-01: time-to-contact, in seconds, under which the carrier releases the ball without waiting for
-    /// his normal touch. The old gate was the static ring <see cref="EmergencyPassStaticMeters"/> (2.6 m),
-    /// and a sprinting presser at 8.4 m/s covers the 2.7–5.0 m band in the 0.45 s it takes to reach tackle
-    /// reach — so while he closed, the carrier generated zero pass candidates and carried into the tackle.
-    /// This reads the local pressure field's arrival estimate at the carrier's own feet instead.
+    /// AIB-01 / ai79 1.4: time-to-contact, in seconds, under which the carrier releases the ball without waiting for
+    /// his normal touch (widened from 0.55 s to 0.60 s).
     /// </summary>
-    internal const float EmergencyPassArrivalSeconds = 0.55f;
+    internal const float EmergencyPassArrivalSeconds = 0.65f;
 
     /// <summary>
-    /// AIB-01: the static nearest-opponent distance below which the carrier counts as pressured regardless
-    /// of the arrival estimate. Kept because a body standing within this ring blocks the touch even if the
-    /// reach model cannot place him "arriving" anywhere.
+    /// AIB-01 / ai79 1.4 / ai80: the static nearest-opponent distance below which the carrier counts as pressured regardless
+    /// of the arrival estimate.
     /// </summary>
-    internal const float EmergencyPassStaticMeters = 2.6f;
+    internal const float EmergencyPassStaticMeters = 2.85f;
 
     /// <summary>
     /// AIB-05: how far inside each post the two corner finishes aim, in metres. The goal half-width is
@@ -436,8 +432,17 @@ public sealed class CandidateGenerator : IAiStateResettable
     /// <summary>Longest pass offered by the ordinary pass set, in metres.</summary>
     internal const float MaxPassDistanceMeters = 32.0f;
 
+    /// <summary>ai81: longest aerial pass (crossfield lofted switch / lobbed through ball), in metres.</summary>
+    internal const float MaxAerialPassDistanceMeters = 46.0f;
+
     /// <summary>A pass closer than this is a give-and-go, not a pass to a teammate, in metres.</summary>
     internal const float MinPassDistanceMeters = 4.5f;
+
+    /// <summary>
+    /// Minimum pass distance under heavy pressure (ai79 1.4), allowing short emergency lay-offs and
+    /// overlap releases at 3.5–4.5 m without relaxing routine open-play spacing.
+    /// </summary>
+    internal const float EmergencyMinPassDistanceMeters = 3.5f;
 
     /// <summary>
     /// A pass target must stay at least this far from the passer's own goal line, in metres. A ground ball
@@ -517,7 +522,10 @@ public sealed class CandidateGenerator : IAiStateResettable
     internal const float HumanCallPassBonus = 0.75f;
 
     /// <summary>Raised alternatives a single decision may offer (a bounded hoof budget).</summary>
-    internal const int MaxLoftedCandidates = 2;
+    internal const int MaxLoftedCandidates = 3;
+
+    /// <summary>ai81: bounded lobbed through-balls into space per carrier decision.</summary>
+    internal const int MaxLobbedSpaceCandidates = 2;
 
     /// <summary>Fixed capacity of the pass-target pre-rank buffer (16 covers eleven-a-side).</summary>
     internal const int PassTargetCapacity = 16;
@@ -735,7 +743,12 @@ public sealed class CandidateGenerator : IAiStateResettable
     /// and same reason as the advertisement, switch-call and combination bonuses: an option dropped before it
     /// is read was never an option. The rank bonus is a bounded rescue, never the decision.
     /// </summary>
-    internal const float SwitchRecognitionRankBonus = 0.35f;
+    /// <summary>
+    /// A8.3: pre-rank rescue bonus for a carrier-recognized switch opportunity. Sized above
+    /// <see cref="EmergencyOutletRankBonus"/> (0.30f) so a recognized far-side switch is never crowded
+    /// out of a tight pass-target budget by a near-side emergency outlet.
+    /// </summary>
+    internal const float SwitchRecognitionRankBonus = 0.55f;
 
     // ---------------------------------------------------------------------------------------------
     // AUD-P3 (audit 2026-11-23) — the carrier-initiated pass into space (`ToSpace`).
@@ -756,6 +769,21 @@ public sealed class CandidateGenerator : IAiStateResettable
     /// the grass, no team-mate announced that meeting, so this ball must not claim an advertisement.
     /// </summary>
     public const string SpacePassTag = "ToSpace";
+
+    /// <summary>ai81: candidate tag of a lobbed through-ball played over defenders into space ahead of a runner.</summary>
+    public const string LobbedSpacePassTag = "LobToSpace";
+
+    /// <summary>ai81: shorter pocket slip-pass probe distance ahead of a receiver in the attacking third or in motion.</summary>
+    public const float SpaceProbePocketMeters = 5.5f;
+
+    /// <summary>ai81: diagonal channel probe forward distance, paired with ±SpaceProbeDiagonalLateralMeters.</summary>
+    public const float SpaceProbeDiagonalForwardMeters = 10f;
+
+    /// <summary>ai81: lateral offset of the diagonal channel space probe, in metres.</summary>
+    public const float SpaceProbeDiagonalLateralMeters = 4.5f;
+
+    /// <summary>ai81: bounded penetration preference for behind-the-line or wide-channel space passes.</summary>
+    public const float SpacePenetrationPreferenceMax = 0.10f;
 
     /// <summary>
     /// AUD-P3: the nearer of the two space probes, in metres ahead of the receiver along the attack axis.
@@ -789,7 +817,7 @@ public sealed class CandidateGenerator : IAiStateResettable
     /// AUD-P3: radius around a probe inside which a believed opponent makes the grass crowded, in metres.
     /// Two bodies inside four metres are not "space": the arena the receiver would run into is occupied.
     /// </summary>
-    public const float SpaceProbeCrowdRadiusMeters = 4f;
+    public const float SpaceProbeCrowdRadiusMeters = 3.6f;
 
     /// <summary>
     /// AUD-P3: minimum <see cref="EvaluateSpaceFreedom"/> at the probe (0..1, saturating at
@@ -797,7 +825,7 @@ public sealed class CandidateGenerator : IAiStateResettable
     /// hard radius above is the "nobody is standing there" test; this is the "there is grass to run into"
     /// test, because the ball is played to a region the receiver has to attack.
     /// </summary>
-    public const float SpaceProbeMinFreedom01 = 0.55f;
+    public const float SpaceProbeMinFreedom01 = 0.48f;
 
     /// <summary>
     /// AUD-P3: race margin, in seconds, by which the receiver's real arrival at the probe must beat the
@@ -880,10 +908,10 @@ public sealed class CandidateGenerator : IAiStateResettable
     /// arbitrary 1.0 that would make an unraced ball look certain, and it is the only place the race
     /// enters the pass model (the promise replaces the receiver-arrival estimate).
     /// </summary>
-    public const float SpacePromiseConfidenceBase = 0.5f;
+    public const float SpacePromiseConfidenceBase = 0.50f;
 
     /// <summary>AUD-P3: how much of a full second's race margin the promise confidence carries.</summary>
-    public const float SpacePromiseConfidenceMarginWeight = 0.5f;
+    public const float SpacePromiseConfidenceMarginWeight = 0.50f;
 
     /// <summary>AUD-P3: race margin, in seconds, at which the confidence term saturates (a clear win).</summary>
     public const float SpacePromiseConfidenceMarginScaleSeconds = 1f;
@@ -977,6 +1005,7 @@ public sealed class CandidateGenerator : IAiStateResettable
     private float _tackleCooldown;
     private float _shotCooldown;
     private float _timeOnBall;
+    private float _currentOffsideLineProjX;
 
     public CandidateGenerator(
         PitchDimensions pitch,
@@ -1054,6 +1083,12 @@ public sealed class CandidateGenerator : IAiStateResettable
     /// </summary>
     public LocalPressureField PressureField => _pressure;
 
+    /// <summary>
+    /// True during on-ball candidate generation when an opponent is within immediate tackle reach (2.4 m)
+    /// or estimated to arrive within 0.45 s (ai79 1.5). Used to break stale carry commitment holds.
+    /// </summary>
+    public bool CarrierUnderImminentContact { get; private set; }
+
     /// <summary>Seconds the current player has been on the ball; set by the controller each decision.</summary>
     public float TimeOnBall { set => _timeOnBall = value; }
 
@@ -1077,6 +1112,7 @@ public sealed class CandidateGenerator : IAiStateResettable
         _combinationProposalCount = 0;
         _switchPreferencesApplied = 0;
         _lastSwitchOpportunity = default;
+        CarrierUnderImminentContact = false;
     }
 
     /// <summary>
@@ -1108,6 +1144,7 @@ public sealed class CandidateGenerator : IAiStateResettable
         _timeOnBall = 0f;
         _hasLastCarryDirection = false;
         _lastCarryDirection = Vector2.Zero;
+        CarrierUnderImminentContact = false;
         // A run chosen before a restart attacks a passage of play that has ended (A1.5/A5.2).
         _runs.Reset();
     }
@@ -1151,7 +1188,8 @@ public sealed class CandidateGenerator : IAiStateResettable
         // sprint onto a ball he has not reached yet. The space candidate therefore never publishes a
         // contract, even when a proposal was formed for the same receiver by the fullest pass set. (The
         // receiver-side abandonment below still runs: choosing the space ball over the contract ends it.)
-        bool publishesContract = !string.Equals(key.TargetTag, SpacePassTag, StringComparison.Ordinal);
+        bool publishesContract = !string.Equals(key.TargetTag, SpacePassTag, StringComparison.Ordinal) &&
+                                 !string.Equals(key.TargetTag, LobbedSpacePassTag, StringComparison.Ordinal);
         if (publishesContract && key.Kind == CandidateKind.Pass && key.TargetPlayerId > 0 &&
             TryGetCombinationProposal(key.TargetPlayerId, out CombinationProposal proposal) &&
             _communication is not null)
@@ -1197,6 +1235,7 @@ public sealed class CandidateGenerator : IAiStateResettable
     /// </summary>
     public void GenerateOnBallCandidates(in FootballerObservation obs, Vector3 oppGoalCenter, float offsideLineProjX)
     {
+        _currentOffsideLineProjX = offsideLineProjX;
         Vector2 selfXZ = new(obs.SelfPosition.X, obs.SelfPosition.Z);
         Vector2 goalXZ = new(oppGoalCenter.X, oppGoalCenter.Z);
         Vector2 ballXZ = new(obs.PerceivedBallPosition.X, obs.PerceivedBallPosition.Z);
@@ -1206,16 +1245,18 @@ public sealed class CandidateGenerator : IAiStateResettable
 
         float nearestOppDist = NearestOpponent(obs, selfXZ, out Vector2 nearestOppXZ);
 
-        // AIB-01: the local pressure field is built once per decision, before the pass trigger, because the
-        // emergency release is now gated on when an opponent can actually reach the carrier's own feet.
-        // ChooseCarry reuses this build (the field caches on tick, observer and centre).
+        // AIB-01 / ai79 1.1: build the local pressure window once per decision, and read opponent arrival at
+        // selfXZ directly via EstimateNearestOpponentArrival so a carrier near a touchline never reads -1f
+        // from a snapped boundary cell.
         _pressure.TryBuild(obs, selfXZ, _pitch);
-        float opponentArrivalSeconds = _pressure.Read(selfXZ, out _).OpponentArrivalSeconds;
+        float opponentArrivalSeconds = LocalPressureField.EstimateNearestOpponentArrival(obs, selfXZ);
         // The static ring stays as the "a body is on him" floor; the arrival clause is the fix: a presser
-        // closing from 5 m is an emergency 0.4 s before the old 2.6 m ring would ever see him.
+        // closing from 5 m is an emergency 0.4 s before the old ring would ever see him.
         bool underHeavyPressure = nearestOppDist < EmergencyPassStaticMeters ||
                                   (opponentArrivalSeconds >= 0f &&
                                    opponentArrivalSeconds < EmergencyPassArrivalSeconds);
+        CarrierUnderImminentContact = nearestOppDist <= 2.25f ||
+                                      (opponentArrivalSeconds >= 0f && opponentArrivalSeconds <= 0.45f);
 
         AddShotCandidate(obs, distToGoal, oppGoalCenter);
         AddPassCandidates(obs, ballXZ, selfXZ, offsideLineProjX, underHeavyPressure);
@@ -1226,7 +1267,7 @@ public sealed class CandidateGenerator : IAiStateResettable
         CarryChoice carry = ChooseCarry(
             obs, selfXZ, ballXZ, goalXZ, oppGoalCenter, inFinalThird, nearestOppDist, opponentArrivalSeconds);
         AddCarryCandidate(carry, nearestOppDist);
-        AddDribbleCandidate(obs, selfXZ, goalXZ, carry, nearestOppXZ, nearestOppDist);
+        AddDribbleCandidate(obs, selfXZ, goalXZ, carry, nearestOppXZ, nearestOppDist, opponentArrivalSeconds);
         AddShieldCandidate(obs, selfXZ, nearestOppXZ, nearestOppDist);
         AddClearanceCandidate(obs, selfXZ, myAttackProjX, nearestOppXZ, nearestOppDist);
         // A8.1: the receiver's continuation is judged against the full priced action set, before the carrier
@@ -1475,7 +1516,7 @@ public sealed class CandidateGenerator : IAiStateResettable
         if (!tempoReady && !penetrativeReady) return;
         bool penetrativeOnly = !tempoReady;
 
-        RankPassTargets(obs, ballXZ, offsideLineProjX, humanCalled);
+        RankPassTargets(obs, ballXZ, offsideLineProjX, humanCalled, underHeavyPressure);
 
         // A8.2: the shallow search examines the best few first actions from the carrier's own picture and
         // fills the proposal table before the pass candidates are priced. Receivers it did not propose for
@@ -1486,10 +1527,11 @@ public sealed class CandidateGenerator : IAiStateResettable
         // tree of continuations, each a fresh plan and estimate) and a first-touch release is a one-touch
         // ball, not a combination the carrier has had time to set up; making it first-touch too would spend
         // the A8.2 budget on a decision that is by definition taken before the touch settles.
-        if (!penetrativeOnly && _ai.EnableCombinations && _ai.EnableShallowSearch)
+        if (!penetrativeOnly && _ai.EnableCombinations && CanUseShallowSearch(obs))
             RunCombinationSearch(obs, ballXZ, offsideLineProjX);
 
         int loftedBudget = MaxLoftedCandidates;
+        int lobbedSpaceBudget = MaxLobbedSpaceCandidates;
         // AIB-02e: under heavy pressure the ordinary ground set falls back to the delivery floor. The
         // emergency release exists because the alternative is a tackle, so filtering every pressured outlet
         // at the raised ordinary floor would re-create the report's "carrier does nothing" defect through a
@@ -1502,7 +1544,7 @@ public sealed class CandidateGenerator : IAiStateResettable
             if (!TryGetVisibleEntity(obs, _passTargetIds[index], out PerceivedEntity mate)) continue;
             AddPassesToMate(
                 obs, mate, ballXZ, selfXZ, offsideLineProjX, humanCalled, groundCompletionFloor,
-                penetrativeOnly, ref loftedBudget);
+                penetrativeOnly, underHeavyPressure, ref loftedBudget, ref lobbedSpaceBudget);
         }
 
         // M1 / AUD-P6: a settling decision still builds no *routine* pass set. The pre-rank above was
@@ -1533,15 +1575,19 @@ public sealed class CandidateGenerator : IAiStateResettable
         bool humanCalled,
         float groundCompletionFloor,
         bool penetrativeOnly,
-        ref int loftedBudget)
+        bool underHeavyPressure,
+        ref int loftedBudget,
+        ref int lobbedSpaceBudget)
     {
         bool isHumanCaller = humanCalled && mate.PlayerId == _communication!.HumanCallForPassPlayerId;
-        if (!IsPassTargetEligible(obs, mate, ballXZ, offsideLineProjX, humanCalled, out float forwardMeters, out _))
+        if (!IsPassTargetEligible(obs, mate, ballXZ, offsideLineProjX, humanCalled,
+                out float forwardMeters, out _, underHeavyPressure))
             return;
 
         Vector2 mateVelocityXZ = new(mate.EstimatedVelocity.X, mate.EstimatedVelocity.Z);
         Vector2 mateXZ = new(mate.EstimatedPosition.X, mate.EstimatedPosition.Z);
         float rawDistance = Vector2.Distance(ballXZ, mateXZ);
+        bool withinGroundRange = rawDistance <= MaxPassDistanceMeters;
 
         bool anyGroundPass = false;
         bool anyLaneBlocked = false;
@@ -1551,47 +1597,25 @@ public sealed class CandidateGenerator : IAiStateResettable
         if (isHumanCaller)
         {
             bool playIntoSpace = _communication!.HumanCalledThroughBall;
-            // A through ball is played into the space the runner is moving into, so the lead follows the
-            // runner's run direction — pushing it along the attacking axis sent sideways runs the ball
-            // toward the goal instead of down the line.
             Vector2 leadDirection = mateVelocityXZ.Length() > 0.5f
                 ? Vector2.Normalize(mateVelocityXZ)
                 : new Vector2(obs.AttackingDirectionX, 0f);
             var callerOption = new PassOption(
                 LeadDirection: leadDirection,
                 LeadMeters: playIntoSpace ? Math.Clamp(rawDistance * 0.28f, 5f, 14f) : 0f,
-                // A human receiver can turn or stop at any moment, so their lead is bounded hard. An
-                // unbounded lead "led" a sprinting caller 15+ m upfield and read as a pass at nobody.
                 MaxLeadMeters: playIntoSpace ? 10f : 5f,
-                // A crisp pass keeps the flight (and therefore the unpredictable lead) short without
-                // rocketing a short pass at their shins.
                 MinPower01: Math.Clamp(0.30f + rawDistance / 40f, 0.35f, 0.75f),
                 PassType: playIntoSpace ? KickIntentType.ThroughPass : KickIntentType.GroundPass,
                 Tag: playIntoSpace ? "Through" : "ToFeet",
                 HumanCaller: true,
-                // AUD-P2: a caller's through ball is a ball into space, so it is scored on where it is aimed.
                 ProgressFromTarget: playIntoSpace);
             anyGroundPass = TryAddGroundPass(
                 obs, mate, callerOption, ballXZ, selfXZ, forwardMeters, groundCompletionFloor, out anyLaneBlocked);
         }
         else
         {
-            // A8.1/A8.2: what combination, if any, this pass could start. Computed once per receiver so the
-            // candidate that wins publishes exactly the contract it was priced with — and only a winning
-            // pass creates a contract, never every pass that was merely considered.
-            //
-            // A8.2: the shallow search has already proposed for the first actions it examined; those
-            // proposals are used as they stand. Every other receiver — and every receiver at all with the
-            // search off — falls through to A8.1's heuristic trigger, which is unchanged.
-            //
-            // AUD-P6: on a first touch no contract is proposed. A one-two's return region and arrival are
-            // set up by a pass the carrier has already made; inside the tempo delay the ball is being
-            // released as a one-touch, penetrative act, not as the first half of a combination, and the
-            // contract machinery must not publish one from it. (A ToSpace ball never publishes a contract
-            // either — NoteDecision's winning-tag guard covers the full pass set, where a proposal may have
-            // been formed for the same receiver before the space candidate was added.)
             float combinationPreference = 0f;
-            if (!penetrativeOnly && _ai.EnableCombinations)
+            if (!penetrativeOnly && withinGroundRange && _ai.EnableCombinations)
             {
                 if (!TryGetCombinationProposal(mate.PlayerId, out CombinationProposal proposal) &&
                     TryBuildCombinationProposal(obs, mate, ballXZ, selfXZ, offsideLineProjX, rawDistance,
@@ -1605,16 +1629,8 @@ public sealed class CandidateGenerator : IAiStateResettable
             }
 
             bool feetBlocked = false;
-            // AUD-P6: the routine ball to feet keeps the tempo delay. The one exception is the cheap
-            // geometric line-break gate: a feet pass whose own aim point already breaks a line is exactly
-            // the penetrative ball the fix is about, so it may be evaluated on the first touch — the check
-            // is passed to the planner and the pass model, which still price the real ball.
-            if (!penetrativeOnly || IsFirstTouchLineBreak(obs, ballXZ, mateXZ))
+            if (withinGroundRange && (!penetrativeOnly || IsFirstTouchLineBreak(obs, ballXZ, mateXZ)))
             {
-                // AIB-02c: a ball to feet is not a promise. Planned with the uncommitted hedge, the receiver
-                // is frozen at FeetPassMaxLeadMeters (2.5 m) instead of the planner refusing every receiver
-                // who happens to be jogging away from the ball — the report's ball aimed metres past a man
-                // who had no reason to keep running.
                 var feet = new PassOption(
                     Vector2.Zero, 0f, FeetPassMaxLeadMeters, 0f, KickIntentType.GroundPass, "ToFeet", false,
                     CombinationPreference: combinationPreference, ReceiverCommittedToRun: false);
@@ -1628,54 +1644,102 @@ public sealed class CandidateGenerator : IAiStateResettable
                 anyLowCompletion |= feetLowCompletion;
             }
 
+            bool addedRun = false;
+            bool runHadPromisedTarget = false;
+            PassArrivalPromise blockedRunPromise = default;
             if (TryBuildRunPassOption(obs, mate, offsideLineProjX, out PassOption run))
             {
-                // AUD-P6: on a first touch only a *promised* run ball is released — an advertisement or a
-                // one-two region is a team-mate's commitment, which is exactly the penetrative ball the
-                // delay was suppressing. The uncommitted sprint variant hedges its lead to 1.5 m and waits
-                // for the tempo, like the feet pass it resembles.
                 if (!penetrativeOnly || run.Promise.IsPresent)
                 {
-                    // A8.1: the run-region variant is the same pass, so it earns the same initiation
-                    // preference (zero on a first touch, by the no-contract rule above).
-                    run = run with { CombinationPreference = combinationPreference };
-                    bool addedRun = TryAddGroundPass(
-                        obs, mate, run, ballXZ, selfXZ, forwardMeters, groundCompletionFloor,
-                        out bool runBlocked, out float runLaneClearance, out bool runLowCompletion);
-                    anyGroundPass |= addedRun;
-                    if (addedRun)
-                        bestGroundLaneClearance = MathF.Max(bestGroundLaneClearance, runLaneClearance);
-                    feetBlocked |= runBlocked;
-                    anyLowCompletion |= runLowCompletion;
+                    if (withinGroundRange)
+                    {
+                        run = run with { CombinationPreference = combinationPreference };
+                        addedRun = TryAddGroundPass(
+                            obs, mate, run, ballXZ, selfXZ, forwardMeters, groundCompletionFloor,
+                            out bool runBlocked, out float runLaneClearance, out bool runLowCompletion);
+                        anyGroundPass |= addedRun;
+                        if (addedRun)
+                            bestGroundLaneClearance = MathF.Max(bestGroundLaneClearance, runLaneClearance);
+                        feetBlocked |= runBlocked;
+                        anyLowCompletion |= runLowCompletion;
+                    }
+
+                    if (!addedRun && run.Promise.IsPresent &&
+                        (run.Promise.TargetXZ.X - ballXZ.X) * obs.AttackingDirectionX >= 6f)
+                    {
+                        runHadPromisedTarget = true;
+                        blockedRunPromise = run.Promise;
+                    }
                 }
             }
 
-            // AUD-P3: the carrier-initiated ball into the grass ahead of this receiver. It is a different
-            // delivery from the ball to his feet — and from the raised alternative, which is aimed at the
-            // receiver's own position — so it is offered in addition to them. It deliberately does not set
-            // anyGroundPass: that flag is the raised alternative's gate ("no ground ball to the receiver
-            // survived"), and a ball into the grass ahead does not open the route to his feet.
-            if (TryBuildSpacePassOption(obs, mate, ballXZ, offsideLineProjX, out PassOption space))
+            bool addedSpaceGround = false;
+            bool spaceGroundBlocked = false;
+            float spaceGroundLane = 1f;
+            if (TryBuildSpacePassOption(
+                    obs, mate, ballXZ, offsideLineProjX, addedRun,
+                    out PassOption space,
+                    out bool hasLobSpace,
+                    out Vector2 lobSpaceTargetXZ,
+                    out PassArrivalPromise lobSpacePromise))
             {
-                _ = TryAddGroundPass(
-                    obs, mate, space, ballXZ, selfXZ, forwardMeters, groundCompletionFloor, out _);
+                addedSpaceGround = TryAddGroundPass(
+                    obs, mate, space, ballXZ, selfXZ, forwardMeters, groundCompletionFloor,
+                    out spaceGroundBlocked, out spaceGroundLane, out _);
+            }
+
+            // ai81 (Batch 3): offer KickIntentType.LobbedThroughPass ("LobToSpace") when a ground
+            // through-ball into space or an advertised run is blocked, fails roll-out/range, or faces a
+            // degraded ground corridor while the runner is attacking space (near/behind the defensive line,
+            // running forward, or fulfilling an advertised run).
+            if (lobbedSpaceBudget > 0)
+            {
+                bool isForwardRunner = mateVelocityXZ.X * obs.AttackingDirectionX >= 2.5f;
+                bool groundSpaceBlockedOrDegraded = spaceGroundBlocked ||
+                                                    (addedSpaceGround && spaceGroundLane < 0.45f) ||
+                                                    (!addedSpaceGround && feetBlocked);
+                bool lobFromSpace = hasLobSpace && groundSpaceBlockedOrDegraded;
+                if (lobFromSpace)
+                {
+                    float lobProj = lobSpaceTargetXZ.X * obs.AttackingDirectionX;
+                    bool behindLine = lobProj > offsideLineProjX - 2.0f;
+                    bool lobWorthy = behindLine || (lobProj > offsideLineProjX - 5.0f && isForwardRunner);
+                    if (lobWorthy && (!penetrativeOnly || behindLine))
+                    {
+                        if (TryAddLobbedSpacePass(obs, mate, ballXZ, offsideLineProjX, lobSpaceTargetXZ, lobSpacePromise))
+                            lobbedSpaceBudget--;
+                    }
+                }
+                else if (runHadPromisedTarget && feetBlocked)
+                {
+                    bool behindLine = blockedRunPromise.TargetXZ.X * obs.AttackingDirectionX > offsideLineProjX - 2.0f;
+                    if (!penetrativeOnly || behindLine)
+                    {
+                        if (TryAddLobbedSpacePass(obs, mate, ballXZ, offsideLineProjX, blockedRunPromise.TargetXZ, blockedRunPromise))
+                            lobbedSpaceBudget--;
+                    }
+                }
             }
 
             anyLaneBlocked = feetBlocked;
         }
 
         // The raised alternative is offered when the ground route is physically blocked, refused as
-        // low-completion over a medium+ distance, or survives only through a degraded corridor. It is priced
-        // on its own flight, never on a ground flight time, and it is aimed at the meeting region the runner
-        // announced when the team has heard one (A5.3).
-        //
-        // AUD-P6: it is also part of the *routine* set and keeps the tempo delay. A first-touch release is a
-        // ground ball by design (a promised run, the space probe, or a line-breaking feet pass); a lofted
-        // fallback is the settling player's alternative, not a one-touch penetrative act.
+        // low-completion over a medium+ distance, survives only through a degraded corridor, or (ai81)
+        // when the receiver is a recognized long/crossfield switch target or pressured forward outlet.
         bool groundBlockedOrPoor = (anyLaneBlocked && !anyGroundPass)
                                    || (anyLowCompletion && !anyGroundPass && rawDistance >= 12f)
                                    || (anyGroundPass && bestGroundLaneClearance < 0.55f && rawDistance >= 14f);
-        if (!penetrativeOnly && groundBlockedOrPoor && loftedBudget > 0 && !isHumanCaller)
+        bool isLongAerialTarget = rawDistance > MaxPassDistanceMeters;
+        bool isSwitchAerialTarget = rawDistance >= 18f &&
+                                    ((CanRecognizeSwitch(obs) &&
+                                      SwitchRecognition.IsSwitchGeometry(obs, mateXZ, ballXZ, _pitch.HalfLength)) ||
+                                     (obs.Calls.Kind == TeamCallKind.Switch &&
+                                      obs.Calls.NamedPlayerId == mate.PlayerId));
+        if (!penetrativeOnly &&
+            (groundBlockedOrPoor || isLongAerialTarget || isSwitchAerialTarget) &&
+            loftedBudget > 0 &&
+            !isHumanCaller)
         {
             Vector2 raisedTarget = mateXZ;
             RunAdvertisement advert = default;
@@ -1693,10 +1757,6 @@ public sealed class CandidateGenerator : IAiStateResettable
             }
             else
             {
-                // AIB-02c: an unled raised ball used to aim at the receiver's CURRENT position while the
-                // ball hangs for 1.5–2.5 s, which is a ball to where he was. Without a promise the honest
-                // compromise is his own velocity over the modelled hang, bounded — not zero and not his
-                // whole flight-time lead.
                 raisedTarget = LeadRaisedTarget(obs, mate, ballXZ, mateXZ);
             }
 
@@ -1794,27 +1854,82 @@ public sealed class CandidateGenerator : IAiStateResettable
             advert.MeetTick > obs.Tick)
         {
             float arriveInSeconds = advert.TicksUntilMeeting(obs.Tick) * SimConstants.FixedDeltaTime;
+            float reachHorizon = MathF.Max(TimeToReachModel.DefaultHorizonSeconds, arriveInSeconds + 0.25f);
             ReachEstimate liveReach = TimeToReachModel.ToPoint(
                 ReachKinematics.FromEntity(mate),
                 advert.MeetXZ,
-                TimeToReachModel.DefaultHorizonSeconds);
+                reachHorizon);
+            // ai80: reject unreachable forward/box run adverts so carriers never launch ToRun balls into
+            // empty grass 14+ m ahead of a runner who cannot arrive inside the horizon (CheckShort keeps
+            // its promise fallback for synthetic backward-check fixtures).
+            if (!liveReach.Reachable && advert.Kind != RunKind.CheckShort) return false;
+
             bool behindSchedule = liveReach.Reachable && liveReach.Seconds > arriveInSeconds;
             float effectiveArriveSeconds = behindSchedule ? liveReach.Seconds : arriveInSeconds;
-            float contestArrivalSeconds = behindSchedule ? liveReach.Seconds : 0f;
+            float receiverRealArrival = effectiveArriveSeconds;
+            float runDistance = Vector2.Distance(ballXZ, advert.MeetXZ);
+            float crispFloor = _passPlanner.MinCrispPower01(runDistance);
+            bool hasCrispFlight = _passPlanner.TryGetFlightTime(crispFloor, runDistance, out float crispFlight);
 
+            // Choose crisp vs 6.0 m/s paced floor against the advertised meet (AIB-11), keeping on-time
+            // advertised runs crisp and far meets at 6.0 m/s paced.
             ChoosePromisedRunPower(
                 ballXZ,
                 advert.MeetXZ,
-                effectiveArriveSeconds,
+                arriveInSeconds,
                 advert.MeetRadiusMeters,
                 out float runMinPower01,
                 out float runMinArrivalSpeed);
+
+            // ai80: clamp planned arrival to >= crispFlight when using crispFloor so a short/expiring advert
+            // (arriveInSeconds < crispFlight) never drives PlanGroundPassToRegion's bisection upward to
+            // Power01 = 1.00 (19.5 m/s rockets).
+            float plannedArriveSeconds = runMinPower01 > 0f && hasCrispFlight
+                ? MathF.Max(effectiveArriveSeconds, crispFlight)
+                : effectiveArriveSeconds;
+
+            // ai81 (Batch 4.1): when crispFloor on a medium/long advertised run (>= 10 m) would arrive early
+            // enough to overrun the alignment-aware catch radius or roll out of play at receiverRealArrival,
+            // rescue it with 6.0 m/s paced timing (mirroring OneTwo) whenever the paced corridor is open.
+            // Crisp balls that stay catchable keep crispFloor bit-identical (preserving AIB-11 on-time runs).
+            if (runMinPower01 > 0f && runDistance >= 10f && hasCrispFlight &&
+                liveReach.Reachable && liveReach.Seconds > crispFlight + 0.05f)
+            {
+                float crispCheckTime = receiverRealArrival + SpaceReceiverReactionSeconds;
+                float crispBallDist = _passPlanner.BallDistanceAtTime(runMinPower01, crispCheckTime);
+                float crispRollPast = crispBallDist - runDistance;
+                Vector2 matePosXZ = new(mate.EstimatedPosition.X, mate.EstimatedPosition.Z);
+                Vector2 aimDir = SimMath.SafeNormalize(advert.MeetXZ - ballXZ, new Vector2(obs.AttackingDirectionX, 0f));
+                Vector2 runDir = SimMath.SafeNormalize(advert.MeetXZ - matePosXZ, aimDir);
+                float align01 = Math.Clamp(Vector2.Dot(aimDir, runDir), 0f, 1f);
+                float alignedRadius = EffectivePromiseCatchRadiusMeters(runDistance);
+                float perpRadius = MathF.Min(alignedRadius, PassSuccessModel.LaneStepInReachMeters + 0.80f);
+                float runCatchRadius = perpRadius + (alignedRadius - perpRadius) * align01;
+                Vector2 crispBallPos = ballXZ + aimDir * crispBallDist;
+                bool crispOverruns = crispRollPast > runCatchRadius ||
+                                     MathF.Abs(crispBallPos.X) > _pitch.HalfLength ||
+                                     MathF.Abs(crispBallPos.Y) > _pitch.HalfWidth;
+                if (crispOverruns)
+                {
+                    float pacedArrive = MathF.Max(effectiveArriveSeconds, liveReach.Seconds + 0.08f);
+                    PassPlan pacedProbe = _passPlanner.PlanGroundPassToRegion(
+                        ballXZ, advert.MeetXZ, pacedArrive,
+                        minPower01: 0f, minArrivalSpeedMetersPerSecond: RunPassMinArrivalSpeedMetersPerSecond);
+                    if (pacedProbe.Feasible && !_passSuccess.IsLaneBlocked(pacedProbe, obs))
+                    {
+                        runMinPower01 = 0f;
+                        runMinArrivalSpeed = RunPassMinArrivalSpeedMetersPerSecond;
+                        plannedArriveSeconds = pacedArrive;
+                    }
+                }
+            }
+
             option = new PassOption(
                 LeadDirection: Vector2.Zero,
                 LeadMeters: 0f,
                 MaxLeadMeters: RunPassMaxLeadMeters,
-                // 2026-11-24 review correction (AIB-11): the crisp floor while it is on time, the paced floor
-                // only when the crisp ball would be more than the promise's tolerance early (see the helper).
+                // 2026-11-24 review correction (AIB-11) / ai80: crisp while on time, paced when starved or
+                // overrunning, and never over-powered for a short/expiring advert.
                 MinPower01: runMinPower01,
                 MinArrivalSpeedMetersPerSecond: runMinArrivalSpeed,
                 PassType: KickIntentType.ThroughPass,
@@ -1822,10 +1937,10 @@ public sealed class CandidateGenerator : IAiStateResettable
                 HumanCaller: false,
                 Promise: new PassArrivalPromise(
                     advert.MeetXZ,
-                    effectiveArriveSeconds,
+                    plannedArriveSeconds,
                     advert.MeetRadiusMeters,
                     advert.Promise01(obs.Tick),
-                    ContestArrivalSeconds: contestArrivalSeconds),
+                    ContestArrivalSeconds: receiverRealArrival),
                 // AUD-P2: a promised ball into a run is scored on the announced region, not on the feet.
                 ProgressFromTarget: true);
             return true;
@@ -1856,12 +1971,15 @@ public sealed class CandidateGenerator : IAiStateResettable
             float effectiveArriveSeconds;
             float oneTwoMinPower01;
             float oneTwoMinArrivalSpeed;
-            if (liveReach.Seconds > minReasonableFlight + 0.02f)
+            float effectiveInitiatorReach = liveReach.Seconds + (liveReach.Seconds > 0.45f ? SpaceReceiverReactionSeconds : 0f);
+            if (effectiveInitiatorReach > minReasonableFlight + 0.02f)
             {
-                // ai68 (Task 3): when the crisp ball would arrive before the initiator physically reaches
-                // ReturnXZ, weight the return cleanly to liveReach + 0.08 s using the 6.0 m/s paced floor
-                // instead of letting ChoosePromisedRunPower force crispFloor within the promise tolerance.
-                float weightedArrive = liveReach.Seconds + 0.08f;
+                // ai68 (Task 3) + reaction-aware pacing: when the crisp ball would arrive before the
+                // initiator physically reaches ReturnXZ (including kick-recognition reaction time for
+                // mid-stride runners), weight the return cleanly to effectiveInitiatorReach + 0.06 s
+                // using the 6.0 m/s paced floor so the ball meets the runner right on the X instead of
+                // rolling past him.
+                float weightedArrive = effectiveInitiatorReach + 0.06f;
                 effectiveArriveSeconds = liveReach.Seconds >= arriveInSeconds
                     ? MathF.Max(arriveInSeconds, weightedArrive)
                     : weightedArrive;
@@ -2049,9 +2167,16 @@ public sealed class CandidateGenerator : IAiStateResettable
         in PerceivedEntity mate,
         Vector2 ballXZ,
         float offsideLineProjX,
-        out PassOption option)
+        bool groundRunSucceeded,
+        out PassOption option,
+        out bool hasLobCandidate,
+        out Vector2 lobTargetXZ,
+        out PassArrivalPromise lobPromise)
     {
         option = default;
+        hasLobCandidate = false;
+        lobTargetXZ = default;
+        lobPromise = default;
 
         // Feasibility mirrors IsPassTargetEligible; kept explicit so a later caller cannot feed the probe an
         // opponent or a keeper.
@@ -2071,6 +2196,7 @@ public sealed class CandidateGenerator : IAiStateResettable
         if (!SimMath.IsFinite(ballXZ) || !SimMath.IsFinite(mateXZ)) return false;
 
         Vector2 mateVelocityXZ = new(mate.EstimatedVelocity.X, mate.EstimatedVelocity.Z);
+        float mateSpeed = mateVelocityXZ.Length();
         bool hasForwardDepthAdvert =
             _communication is not null &&
             _communication.Runs.TryGetAdvertisement(
@@ -2078,11 +2204,11 @@ public sealed class CandidateGenerator : IAiStateResettable
             advertisement.MeetTick > obs.Tick &&
             advertisement.Kind == RunKind.InBehind &&
             (advertisement.MeetXZ.X - mateXZ.X) * obs.AttackingDirectionX >= SpaceProbeMinForwardMeters;
-        // A committed, already-sprinting forward depth runner is served by the promised ToRun ball; an
-        // onside HoldWidth/Pin advert or a receiver who has stopped still gets the space probe behind the line.
-        if (hasForwardDepthAdvert && mateVelocityXZ.Length() >= MinUncommittedRunSpeed) return false;
+        // A committed, already-sprinting forward depth runner whose ground ToRun survived is served by
+        // that promised ToRun ball; if the ground ToRun was rejected, still probe space (ai81).
+        if (hasForwardDepthAdvert && groundRunSucceeded && mateSpeed >= MinUncommittedRunSpeed) return false;
 
-        // ai67: when the initiator is actively running into a frozen OneTwo ReturnXZ, suppress the +8/+14 m
+        // ai67: when the initiator is actively running into a frozen OneTwo ReturnXZ, suppress the
         // ToSpace probe so it cannot steal the pass past ReturnXZ.
         bool isLiveOneTwoReturnTarget = _ai.EnableCombinations &&
                                         obs.Combination.IsReceiver &&
@@ -2093,22 +2219,70 @@ public sealed class CandidateGenerator : IAiStateResettable
 
         float maxPitchProjX = _pitch.HalfLength - SpaceProbePitchMarginMeters;
         float laneMarginZ = _pitch.HalfWidth - SpaceProbePitchMarginMeters;
+        float ballProjX = ballXZ.X * obs.AttackingDirectionX;
+        float forwardSpeed = mateVelocityXZ.X * obs.AttackingDirectionX;
 
-        // Two probes, farthest first: the penetrative ball when the far grass is won, the near
-        // fallback when it is not. Under Law 11 the receiver is already verified onside at kick time;
-        // spaceXZ itself is clamped only to the pitch boundary so through balls can go behind the line.
-        ReadOnlySpan<float> probes = [SpaceProbeFarMeters, SpaceProbeNearMeters];
-        foreach (float forwardMeters in probes)
+        // ai81 (Batch 4.2): bounded, allocation-free multi-geometry space probe set (up to 5 probes):
+        //   1) Straight far (+14 m)
+        //   2) Straight near (+8 m)
+        //   3) Diagonal channel (+10 m, ±4.5 m toward the freer side) when receiver is near/ahead of ball
+        //   4) Pocket slip-pass (+5.5 m) in the attacking third, near the defensive line, or in forward motion
+        //   5) Runner-momentum (+11 m along velocity) or high-line counter (+18 m behind a high line)
+        Span<Vector2> probes = stackalloc Vector2[5];
+        int probeCount = 0;
+
+        float clampedMateZ = Math.Clamp(mateXZ.Y, -laneMarginZ, laneMarginZ);
+        probes[probeCount++] = new Vector2(mateXZ.X + obs.AttackingDirectionX * SpaceProbeFarMeters, clampedMateZ);
+        probes[probeCount++] = new Vector2(mateXZ.X + obs.AttackingDirectionX * SpaceProbeNearMeters, clampedMateZ);
+
+        if (mateProjX >= ballProjX - 2.0f &&
+            (mateProjX >= 18f || offsideLineProjX - mateProjX <= 18f || mateSpeed >= 2.0f))
         {
-            Vector2 spaceXZ = new(
-                mate.EstimatedPosition.X + obs.AttackingDirectionX * forwardMeters,
-                Math.Clamp(mate.EstimatedPosition.Z, -laneMarginZ, laneMarginZ));
+            float diagX = mateXZ.X + obs.AttackingDirectionX * SpaceProbeDiagonalForwardMeters;
+            Vector2 diagPos = new(diagX, Math.Clamp(mateXZ.Y + SpaceProbeDiagonalLateralMeters, -laneMarginZ, laneMarginZ));
+            Vector2 diagNeg = new(diagX, Math.Clamp(mateXZ.Y - SpaceProbeDiagonalLateralMeters, -laneMarginZ, laneMarginZ));
+            float freePos = EvaluateSpaceFreedom(diagPos, obs.VisiblePlayers, obs.SelfTeam);
+            float freeNeg = EvaluateSpaceFreedom(diagNeg, obs.VisiblePlayers, obs.SelfTeam);
+            probes[probeCount++] = freePos >= freeNeg ? diagPos : diagNeg;
+        }
 
+        if (mateProjX <= 30f && (mateProjX >= 18f || offsideLineProjX - mateProjX <= 12f))
+        {
+            probes[probeCount++] = new Vector2(mateXZ.X + obs.AttackingDirectionX * SpaceProbePocketMeters, clampedMateZ);
+        }
+
+        if (mateSpeed >= 3.0f && forwardSpeed / mateSpeed >= 0.50f)
+        {
+            Vector2 velDir = mateVelocityXZ / mateSpeed;
+            Vector2 momProbe = mateXZ + velDir * 11.0f;
+            momProbe.Y = Math.Clamp(momProbe.Y, -laneMarginZ, laneMarginZ);
+            if (Vector2.Distance(momProbe, probes[0]) >= 2.0f && Vector2.Distance(momProbe, probes[1]) >= 2.0f)
+                probes[probeCount++] = momProbe;
+        }
+        else if (offsideLineProjX < 25f && mateProjX >= 0f && mateProjX >= offsideLineProjX - 10f &&
+                 mateProjX >= ballProjX - 2.0f)
+        {
+            probes[probeCount++] = new Vector2(mateXZ.X + obs.AttackingDirectionX * 18.0f, clampedMateZ);
+        }
+
+        bool hasBest = false;
+        PassOption bestOption = default;
+        float bestQuality = float.NegativeInfinity;
+        float bestLobQuality = float.NegativeInfinity;
+
+        for (int pIdx = 0; pIdx < probeCount; pIdx++)
+        {
+            Vector2 spaceXZ = probes[pIdx];
             if (spaceXZ.X * obs.AttackingDirectionX > maxPitchProjX)
                 spaceXZ.X = obs.AttackingDirectionX * maxPitchProjX;
 
             float forwardGain = (spaceXZ.X - mateXZ.X) * obs.AttackingDirectionX;
             if (forwardGain < SpaceProbeMinForwardMeters)
+                continue;
+            // ai80: a carrier-initiated through ball into space (ToSpace) must not target deep grass
+            // > 6 m behind the carrier (e.g., a deep full-back in the own half), while keeping nearby
+            // supporting runners level with or slightly behind the ball eligible.
+            if ((spaceXZ.X - ballXZ.X) * obs.AttackingDirectionX < -6.0f)
                 continue;
 
             // Crowded grass is not space: a body in the landing area, or too little room to attack the
@@ -2142,8 +2316,6 @@ public sealed class CandidateGenerator : IAiStateResettable
 
                 ReachEstimate opponentReach = TimeToReachModel.ToPoint(
                     ReachKinematics.FromEntity(opponent), spaceXZ, defenderHorizon);
-                // An unreachable defender is the horizon itself: nobody in the picture can be there inside
-                // the decision's own look-ahead, which is the conservative bound (not "free").
                 if (!opponentReach.Reachable) continue;
                 if (opponentReach.Seconds < defenderArrivalSeconds)
                     defenderArrivalSeconds = opponentReach.Seconds;
@@ -2156,11 +2328,6 @@ public sealed class CandidateGenerator : IAiStateResettable
                 continue;
             }
 
-            // The promise confidence is the measured race, not a nominal 1.0: a minimum-margin ball
-            // (0.35 s) promises 0.675, a full second's margin or more promises 1.0, and the stated floor
-            // never lets the derivation produce a zero-confidence "promise" later. This is the only route
-            // the race takes into the pass model (the promise replaces the receiver-arrival term). Built
-            // before the plan so the roll-out guards below can read the exact promise the candidate carries.
             float confidence01 = Math.Clamp(
                 SpacePromiseConfidenceBase + SpacePromiseConfidenceMarginWeight * Math.Clamp(
                     raceMarginSeconds / SpacePromiseConfidenceMarginScaleSeconds, 0f, 1f),
@@ -2168,16 +2335,40 @@ public sealed class CandidateGenerator : IAiStateResettable
                 1f);
 
             float probeDistanceMeters = Vector2.Distance(ballXZ, spaceXZ);
+
+            // ai81 (Batch 3): remember the best race-won probe inside aerial lob range (12–46 m) so a
+            // LobbedThroughPass can still be offered if the ground corridor is blocked or out of range.
+            if (probeDistanceMeters >= 14f && probeDistanceMeters <= 36f)
+            {
+                float lobQuality = forwardGain * 0.05f + freedom01 * 0.15f + MathF.Min(raceMarginSeconds, 1f) * 0.10f;
+                if (lobQuality > bestLobQuality)
+                {
+                    bestLobQuality = lobQuality;
+                    hasLobCandidate = true;
+                    lobTargetXZ = spaceXZ;
+                    lobPromise = new PassArrivalPromise(
+                        spaceXZ,
+                        receiverReach.Seconds,
+                        SpacePromiseRadiusMeters,
+                        confidence01,
+                        ContestArrivalSeconds: receiverReach.Seconds);
+                }
+            }
+
             if (probeDistanceMeters < MinPassDistanceMeters || probeDistanceMeters > MaxPassDistanceMeters)
             {
                 Reject(mate.PlayerId, RejectionOutOfRange);
                 continue;
             }
 
-            // ai63/ai68: try the crisp floor first (clamped to crispFlight so PlanGroundPassToRegion does not
-            // bisect upward above crispFloor when receiverReach < crispFlight); if uncatchable, fall back to
-            // 6.0 m/s paced mode; for an already-moving runner whose crisp ball arrives early, prefer the
-            // time-matched 6.0 m/s paced pass so the ball does not outrun the runner.
+            float nearestOpponentToMate = NearestOpponentDistanceTo(mateXZ, obs.VisiblePlayers, obs.SelfTeam);
+            bool receiverMarkedOrCloseThreat = nearestOpponentMeters < 10f || nearestOpponentToMate < 6f;
+
+            // ai63/ai68/ai79 2.1: try the crisp floor first (clamped to crispFlight so PlanGroundPassToRegion
+            // does not bisect upward above crispFloor when receiverReach < crispFlight); if uncatchable, fall
+            // back to 6.0 m/s paced mode. When crispChecked passes but arrives early (> 0.08 s), prefer the
+            // time-matched 6.0 m/s paced pass (guarded by !IsLaneBlocked) for moving runners or when a slow/
+            // stationary receiver is marked or threatened near spaceXZ.
             float crispFloor = _passPlanner.MinCrispPower01(probeDistanceMeters);
             float crispWantedSeconds = _passPlanner.TryGetFlightTime(crispFloor, probeDistanceMeters, out float crispFlight)
                 ? MathF.Max(receiverReach.Seconds, crispFlight)
@@ -2188,9 +2379,11 @@ public sealed class CandidateGenerator : IAiStateResettable
                 ballXZ, spaceXZ, crispWantedSeconds, minPower01);
             bool crispRollsOut = false;
             bool crispRolledPast = false;
+            float chosenRolledPastMeters = 0f;
+            float receiverSprintCap = TimeToReachModel.SpeedCap(ReachKinematics.FromEntity(mate), sprint: true);
             bool crispChecked = probePlan.Feasible && CheckSpaceBallCatchable(
-                ballXZ, mateXZ, mateVelocityXZ, spaceXZ, probePlan, receiverReach.Seconds, probeDistanceMeters,
-                out crispRollsOut, out crispRolledPast);
+                obs, ballXZ, mateXZ, mateVelocityXZ, receiverSprintCap, spaceXZ, probePlan, receiverReach.Seconds,
+                probeDistanceMeters, out crispRollsOut, out crispRolledPast, out chosenRolledPastMeters);
             if (!crispChecked)
             {
                 if (crispRollsOut && !crispRolledPast)
@@ -2205,10 +2398,11 @@ public sealed class CandidateGenerator : IAiStateResettable
                     ballXZ, spaceXZ, receiverReach.Seconds, minPower01, minArrivalSpeed);
                 bool pacedRollsOut = false;
                 if (pacedPlan.Feasible && CheckSpaceBallCatchable(
-                        ballXZ, mateXZ, mateVelocityXZ, spaceXZ, pacedPlan, receiverReach.Seconds, probeDistanceMeters,
-                        out pacedRollsOut, out _))
+                        obs, ballXZ, mateXZ, mateVelocityXZ, receiverSprintCap, spaceXZ, pacedPlan, receiverReach.Seconds,
+                        probeDistanceMeters, out pacedRollsOut, out _, out float pacedRolledPastMeters))
                 {
                     probePlan = pacedPlan;
+                    chosenRolledPastMeters = pacedRolledPastMeters;
                 }
                 else
                 {
@@ -2225,8 +2419,8 @@ public sealed class CandidateGenerator : IAiStateResettable
                     continue;
                 }
             }
-            else if (mateVelocityXZ.LengthSquared() > 1.5f * 1.5f &&
-                     probePlan.FlightTimeSeconds < receiverReach.Seconds - 0.10f)
+            else if ((mateVelocityXZ.LengthSquared() > 1.5f * 1.5f || receiverMarkedOrCloseThreat) &&
+                     probePlan.FlightTimeSeconds < receiverReach.Seconds - 0.08f)
             {
                 PassPlan pacedPlan = _passPlanner.PlanGroundPassToRegion(
                     ballXZ, spaceXZ, receiverReach.Seconds + SpaceReceiverReactionSeconds,
@@ -2234,12 +2428,28 @@ public sealed class CandidateGenerator : IAiStateResettable
                 if (pacedPlan.Feasible &&
                     pacedPlan.Power01 < probePlan.Power01 &&
                     CheckSpaceBallCatchable(
-                        ballXZ, mateXZ, mateVelocityXZ, spaceXZ, pacedPlan, receiverReach.Seconds, probeDistanceMeters,
-                        out _, out _))
+                        obs, ballXZ, mateXZ, mateVelocityXZ, receiverSprintCap, spaceXZ, pacedPlan, receiverReach.Seconds,
+                        probeDistanceMeters, out _, out _, out float pacedRolledPastMeters))
                 {
-                    probePlan = pacedPlan;
-                    minPower01 = 0f;
-                    minArrivalSpeed = RunPassMinArrivalSpeedMetersPerSecond;
+                    if (_passSuccess.IsLaneBlocked(pacedPlan, obs))
+                    {
+                        // Tight-space guard: the crisp ball arrives materially early and rolls past spaceXZ,
+                        // and the properly weighted paced ball is blocked by a nearby defender. Refuse this
+                        // probe instead of falling back to an early high-speed rocket past the runner.
+                        if (probePlan.FlightTimeSeconds < receiverReach.Seconds - 0.15f &&
+                            chosenRolledPastMeters > 2.0f)
+                        {
+                            Reject(mate.PlayerId, RejectionLaneBlocked);
+                            continue;
+                        }
+                    }
+                    else
+                    {
+                        probePlan = pacedPlan;
+                        minPower01 = 0f;
+                        minArrivalSpeed = RunPassMinArrivalSpeedMetersPerSecond;
+                        chosenRolledPastMeters = pacedRolledPastMeters;
+                    }
                 }
             }
 
@@ -2250,7 +2460,7 @@ public sealed class CandidateGenerator : IAiStateResettable
                 confidence01,
                 ContestArrivalSeconds: receiverReach.Seconds);
 
-            option = new PassOption(
+            var candidateOption = new PassOption(
                 LeadDirection: Vector2.Zero,
                 LeadMeters: 0f,
                 MaxLeadMeters: RunPassMaxLeadMeters,
@@ -2264,6 +2474,29 @@ public sealed class CandidateGenerator : IAiStateResettable
                 Promise: promise,
                 // AUD-P2: a ball into space is scored on where it is aimed, not on the receiver's feet.
                 ProgressFromTarget: true);
+
+            // ai79 2.3: compare near vs far probes; penalize large roll-past (> 1.5 m) when a defender is
+            // within 12 m of spaceXZ and thin race margin (< 0.55 s) so a clean 8 m ball in stride beats a
+            // 14 m overhit rolling toward a CB, while open-grass far probes keep their depth edge.
+            float rollPenalty = chosenRolledPastMeters > 1.5f && nearestOpponentMeters < 12f
+                ? 0.20f * (chosenRolledPastMeters - 1.5f)
+                : 0f;
+            float marginPenalty = raceMarginSeconds < 0.55f
+                ? 0.22f * (0.55f - raceMarginSeconds) / MathF.Max(0.05f, 0.55f - SpaceRaceMarginSeconds)
+                : 0f;
+            float quality = forwardGain * 0.05f - rollPenalty - marginPenalty;
+
+            if (!hasBest || quality > bestQuality)
+            {
+                hasBest = true;
+                bestQuality = quality;
+                bestOption = candidateOption;
+            }
+        }
+
+        if (hasBest)
+        {
+            option = bestOption;
             return true;
         }
 
@@ -2271,26 +2504,31 @@ public sealed class CandidateGenerator : IAiStateResettable
     }
 
     private bool CheckSpaceBallCatchable(
+        in FootballerObservation obs,
         Vector2 ballXZ,
         Vector2 mateXZ,
         Vector2 mateVelocityXZ,
+        float receiverSprintCap,
         Vector2 spaceXZ,
         in PassPlan plan,
         float receiverArrivalSeconds,
         float probeDistanceMeters,
         out bool rollsOut,
-        out bool rolledPast)
+        out bool rolledPast,
+        out float rolledPastMeters)
     {
+        // ai79 2.2: apply reaction delay for both moving and stationary receivers (full 0.12 s when
+        // already moving at > 1.5 m/s; half-step 0.06 s kick-recognition for stationary receivers).
         bool receiverMoving = mateVelocityXZ.LengthSquared() > 1.5f * 1.5f;
         float effectiveArrivalSeconds = receiverMoving
             ? receiverArrivalSeconds + SpaceReceiverReactionSeconds
-            : receiverArrivalSeconds;
+            : receiverArrivalSeconds + SpaceReceiverReactionSeconds * 0.5f;
         float ballDistanceAtReceiverArrival = _passPlanner.BallDistanceAtTime(
             plan.Power01, effectiveArrivalSeconds);
         Vector2 ballAtReceiverArrival = ballXZ + plan.AimDirectionXZ * ballDistanceAtReceiverArrival;
         rollsOut = MathF.Abs(ballAtReceiverArrival.X) > _pitch.HalfLength ||
                    MathF.Abs(ballAtReceiverArrival.Y) > _pitch.HalfWidth;
-        float rolledPastMeters = ballDistanceAtReceiverArrival - probeDistanceMeters;
+        rolledPastMeters = ballDistanceAtReceiverArrival - probeDistanceMeters;
         float alignedCatchRadius = EffectivePromiseCatchRadiusMeters(probeDistanceMeters);
         float catchRadius = alignedCatchRadius;
         if (receiverMoving)
@@ -2301,7 +2539,58 @@ public sealed class CandidateGenerator : IAiStateResettable
             float align01 = Math.Clamp(Vector2.Dot(plan.AimDirectionXZ, runDir), 0f, 1f);
             float perpendicularCatchRadius = MathF.Min(alignedCatchRadius, PassSuccessModel.LaneStepInReachMeters + 0.80f);
             catchRadius = perpendicularCatchRadius + (alignedCatchRadius - perpendicularCatchRadius) * align01;
+
+            // Runaway-ball guard: if the ball is already >2.2 m past spaceXZ when the moving runner arrives
+            // AND is still travelling faster than the runner's sprint cap, the gap keeps widening into a
+            // 10+ m chase downfield rather than a catch in stride.
+            if (rolledPastMeters > 2.2f)
+            {
+                float ballSpeedAtArrival =
+                    (_passPlanner.BallDistanceAtTime(plan.Power01, effectiveArrivalSeconds + 0.10f) -
+                     ballDistanceAtReceiverArrival) / 0.10f;
+                if (ballSpeedAtArrival > receiverSprintCap + 0.6f)
+                {
+                    rolledPast = true;
+                    return false;
+                }
+            }
         }
+
+        if (rolledPastMeters > 0.5f)
+        {
+            // ai79 2.2: guard the roll-past segment against defenders sitting deeper than spaceXZ who
+            // would collect the overrun before the receiver reaches ballAtReceiverArrival.
+            float oppHorizon = effectiveArrivalSeconds + SpaceRaceMarginSeconds;
+            float receiverDistToOverrun = Vector2.Distance(spaceXZ, ballAtReceiverArrival);
+            for (int index = 0; index < obs.VisiblePlayers.Count; index++)
+            {
+                PerceivedEntity opponent = obs.VisiblePlayers[index];
+                if (opponent.Team == obs.SelfTeam) continue;
+
+                Vector2 oppXZ = new(opponent.EstimatedPosition.X, opponent.EstimatedPosition.Z);
+                float oppDistToOverrun = Vector2.Distance(oppXZ, ballAtReceiverArrival);
+                ReachEstimate oppReach = TimeToReachModel.ToPoint(
+                    ReachKinematics.FromEntity(opponent), ballAtReceiverArrival, oppHorizon);
+                if (oppReach.Reachable)
+                {
+                    float oppArrivalWithReaction = oppReach.Seconds + PassSuccessModel.OpponentReactionSeconds;
+                    if (oppArrivalWithReaction < effectiveArrivalSeconds ||
+                        (oppArrivalWithReaction < effectiveArrivalSeconds + 0.15f &&
+                         oppDistToOverrun <= receiverDistToOverrun + 1.5f))
+                    {
+                        rolledPast = true;
+                        return false;
+                    }
+                }
+
+                if (Vector2.Dot(oppXZ - spaceXZ, plan.AimDirectionXZ) > 0f &&
+                    oppDistToOverrun < receiverDistToOverrun)
+                {
+                    catchRadius = MathF.Min(catchRadius, MathF.Max(1.0f, oppDistToOverrun * 0.85f));
+                }
+            }
+        }
+
         rolledPast = rolledPastMeters > catchRadius;
         return !rollsOut && !rolledPast;
     }
@@ -2380,7 +2669,8 @@ public sealed class CandidateGenerator : IAiStateResettable
         float offsideLineProjX,
         bool humanCalled,
         out float forwardMeters,
-        out string? refusal)
+        out string? refusal,
+        bool underHeavyPressure = false)
     {
         forwardMeters = 0f;
         refusal = null;
@@ -2402,7 +2692,27 @@ public sealed class CandidateGenerator : IAiStateResettable
 
         Vector2 mateXZ = new(mate.EstimatedPosition.X, mate.EstimatedPosition.Z);
         float rawDistance = Vector2.Distance(ballXZ, mateXZ);
-        if (rawDistance < MinPassDistanceMeters || rawDistance > MaxPassDistanceMeters)
+        float minPassDistance = underHeavyPressure ? EmergencyMinPassDistanceMeters : MinPassDistanceMeters;
+        bool withinRange = rawDistance >= minPassDistance && rawDistance <= MaxPassDistanceMeters;
+        if (!withinRange && !isHumanCaller &&
+            obs.SelfRole != TacticalRole.Goalkeeper &&
+            rawDistance > MaxPassDistanceMeters && rawDistance <= MaxAerialPassDistanceMeters)
+        {
+            // ai81 (Batch 2.2): admit 32–46 m far-side switches and forward announced runs as aerial-only
+            // pass targets; ground passes stay bounded to MaxPassDistanceMeters inside AddPassesToMate.
+            bool aerialSwitch = (CanRecognizeSwitch(obs) &&
+                                 SwitchRecognition.IsSwitchGeometry(obs, mateXZ, ballXZ, _pitch.HalfLength)) ||
+                                (obs.Calls.Kind == TeamCallKind.Switch &&
+                                 obs.Calls.NamedPlayerId == mate.PlayerId);
+            bool aerialForwardRun = _communication is not null &&
+                                    _communication.Runs.TryGetAdvertisement(
+                                        obs.SelfTeam, mate.PlayerId, obs.Tick, out RunAdvertisement adv) &&
+                                    adv.MeetTick > obs.Tick &&
+                                    (adv.MeetXZ.X - ballXZ.X) * obs.AttackingDirectionX >= 10f;
+            withinRange = aerialSwitch || aerialForwardRun;
+        }
+
+        if (!withinRange)
         {
             refusal = RejectionOutOfRange;
             return false;
@@ -2442,6 +2752,13 @@ public sealed class CandidateGenerator : IAiStateResettable
     internal const float SwitchCallRankBonus = 0.35f;
 
     /// <summary>
+    /// ai79 1.4: pre-rank rescue bonus for an open nearby outlet (5–16 m, space &gt;= 0.55) when the carrier is
+    /// under heavy pressure, so a close safe flank/overlap release is not pruned by MaxPassTargets in favour
+    /// of distant marked forwards.
+    /// </summary>
+    internal const float EmergencyOutletRankBonus = 0.30f;
+
+    /// <summary>
     /// Fills the bounded pass-target buffer with the most promising eligible receivers. The rank is
     /// deliberately cheap (progression, the room the receiver stands in, and whether he has announced a
     /// run): it exists to bound the expensive trajectory work, not to make the decision.
@@ -2450,17 +2767,27 @@ public sealed class CandidateGenerator : IAiStateResettable
         in FootballerObservation obs,
         Vector2 ballXZ,
         float offsideLineProjX,
-        bool humanCalled)
+        bool humanCalled,
+        bool underHeavyPressure)
     {
         _passTargetCount = 0;
-        int capacity = Math.Clamp(_ai.MaxPassTargets, 1, _passTargetIds.Length);
+        float iq = float.IsFinite(obs.SelfAttributes.TacticalIQ01)
+            ? Math.Clamp(obs.SelfAttributes.TacticalIQ01, 0f, 1f)
+            : 0.80f;
+        int effectiveMaxPassTargets = _ai.EnableIndividualTacticalGating
+            ? Math.Clamp(
+                (int)MathF.Round(_ai.MaxPassTargets * Math.Clamp(1.0f - 1.60f * MathF.Max(0f, 0.80f - iq), 0.45f, 1.0f)),
+                Math.Min(3, _ai.MaxPassTargets),
+                _ai.MaxPassTargets)
+            : _ai.MaxPassTargets;
+        int capacity = Math.Clamp(effectiveMaxPassTargets, 1, _passTargetIds.Length);
         int callerId = humanCalled ? _communication!.HumanCallForPassPlayerId ?? 0 : 0;
 
         for (int index = 0; index < obs.VisiblePlayers.Count; index++)
         {
             PerceivedEntity mate = obs.VisiblePlayers[index];
             if (!IsPassTargetEligible(obs, mate, ballXZ, offsideLineProjX, humanCalled,
-                    out float forwardMeters, out string? refusal))
+                    out float forwardMeters, out string? refusal, underHeavyPressure))
             {
                 if (refusal is not null) Reject(mate.PlayerId, refusal);
                 continue;
@@ -2469,6 +2796,13 @@ public sealed class CandidateGenerator : IAiStateResettable
             Vector2 mateXZ = new(mate.EstimatedPosition.X, mate.EstimatedPosition.Z);
             float space = EvaluateSpaceFreedom(mateXZ, obs.VisiblePlayers, obs.SelfTeam);
             float rank = Math.Clamp(forwardMeters / 20f, -1f, 1f) + space;
+
+            if (underHeavyPressure && space >= 0.55f && forwardMeters <= 6.0f)
+            {
+                float distMeters = Vector2.Distance(ballXZ, mateXZ);
+                if (distMeters >= 5.0f && distMeters <= 16.0f)
+                    rank += EmergencyOutletRankBonus;
+            }
 
             // A5.3: a receiver who has announced a meeting region is not an anonymous target — the ball can
             // be timed to him. A modest bonus keeps him inside the bounded set, so the advertisement is never
@@ -2492,7 +2826,7 @@ public sealed class CandidateGenerator : IAiStateResettable
             // cheap geometry half of the recognition is used here because a trajectory (and its completion
             // probability) does not exist until this budget has chosen who gets planned — the same split the
             // run advertisement and A8.1's continuation target use.
-            if (_ai.EnableSwitchRecognition &&
+            if (CanRecognizeSwitch(obs) &&
                 SwitchRecognition.IsSwitchGeometry(obs, mateXZ, ballXZ, _pitch.HalfLength))
                 rank += SwitchRecognitionRankBonus;
 
@@ -2658,7 +2992,8 @@ public sealed class CandidateGenerator : IAiStateResettable
 
         // Hard rejection for a clearly blocked ground pass survives (A4.2), and a pass the model prices
         // as hopeless is not offered at all. A caller's request is never dropped by either rule.
-        if (terms.LaneBlocked && !option.HumanCaller)
+        bool ignoreDynamicStepIn = _ai.EnableIndividualTacticalGating && obs.SelfAttributes.TacticalIQ01 < 0.68f && terms.LaneClearance01 >= 0.42f;
+        if (terms.LaneBlocked && !option.HumanCaller && !ignoreDynamicStepIn)
         {
             Reject(mate.PlayerId, RejectionLaneBlocked);
             return false;
@@ -2684,6 +3019,62 @@ public sealed class CandidateGenerator : IAiStateResettable
                 Reject(mate.PlayerId, RejectionRolledPastPromise);
                 return false;
             }
+
+            // ai80: ToRun promised passes apply the same alignment-aware catch radius, touchline roll-out
+            // check, and deeper-defender overrun guard that keep ToSpace passes above 95% completion.
+            if (option.Promise.IsPresent && string.Equals(option.Tag, RunPassTag, StringComparison.Ordinal))
+            {
+                float checkArrival = option.Promise.ContestMomentSeconds + SpaceReceiverReactionSeconds;
+                float ballDistAtCheck = _passPlanner.BallDistanceAtTime(plan.Power01, checkArrival);
+                Vector2 ballAtCheck = ballXZ + plan.AimDirectionXZ * ballDistAtCheck;
+                if (MathF.Abs(ballAtCheck.X) > _pitch.HalfLength ||
+                    MathF.Abs(ballAtCheck.Y) > _pitch.HalfWidth)
+                {
+                    Reject(mate.PlayerId, RejectionSpaceRollsOut);
+                    return false;
+                }
+
+                float rollAtCheck = ballDistAtCheck - plan.DistanceMeters;
+                Vector2 runDir = SimMath.SafeNormalize(option.Promise.TargetXZ - mateXZ, plan.AimDirectionXZ);
+                float align01 = Math.Clamp(Vector2.Dot(plan.AimDirectionXZ, runDir), 0f, 1f);
+                float alignedRadius = EffectivePromiseCatchRadiusMeters(plan.DistanceMeters);
+                float perpRadius = MathF.Min(alignedRadius, PassSuccessModel.LaneStepInReachMeters + 0.80f);
+                float runCatchRadius = perpRadius + (alignedRadius - perpRadius) * align01;
+                if (rolledPastMeters > runCatchRadius)
+                {
+                    Reject(mate.PlayerId, RejectionRolledPastPromise);
+                    return false;
+                }
+
+                if (rollAtCheck > 0.8f)
+                {
+                    // If the ball is already past MeetXZ at receiver arrival and exits the pitch within
+                    // the next 0.25 s, the chasing runner cannot overtake it before the line.
+                    float exitDist = _passPlanner.BallDistanceAtTime(plan.Power01, checkArrival + 0.25f);
+                    Vector2 ballSoon = ballXZ + plan.AimDirectionXZ * exitDist;
+                    if (MathF.Abs(ballSoon.X) > _pitch.HalfLength ||
+                        MathF.Abs(ballSoon.Y) > _pitch.HalfWidth)
+                    {
+                        Reject(mate.PlayerId, RejectionSpaceRollsOut);
+                        return false;
+                    }
+
+                    float oppHorizon = checkArrival + SpaceRaceMarginSeconds;
+                    for (int idx = 0; idx < obs.VisiblePlayers.Count; idx++)
+                    {
+                        PerceivedEntity opp = obs.VisiblePlayers[idx];
+                        if (opp.Team == obs.SelfTeam) continue;
+                        ReachEstimate oppReach = TimeToReachModel.ToPoint(
+                            ReachKinematics.FromEntity(opp), ballAtCheck, oppHorizon);
+                        if (oppReach.Reachable &&
+                            oppReach.Seconds + PassSuccessModel.OpponentReactionSeconds < checkArrival + 0.15f)
+                        {
+                            Reject(mate.PlayerId, RejectionRolledPastPromise);
+                            return false;
+                        }
+                    }
+                }
+            }
         }
 
         // AIB-02e: an ordinary ball to feet has to clear the raised ordinary floor — except where the corridor
@@ -2697,7 +3088,9 @@ public sealed class CandidateGenerator : IAiStateResettable
         float completionFloor = option.Promise.IsPresent || cleanCorridor
             ? MinViableDeliveryCompletion01
             : minCompletion01;
-        if (!option.HumanCaller && terms.CompletionProbability01 < completionFloor)
+        if (!option.HumanCaller && terms.CompletionProbability01 < (_ai.EnableIndividualTacticalGating && obs.SelfAttributes.TacticalIQ01 < 0.75f
+            ? MathF.Max(0.24f, completionFloor - (0.75f - Math.Clamp(obs.SelfAttributes.TacticalIQ01, 0f, 0.75f)) * 0.45f)
+            : completionFloor))
         {
             lowCompletion = true;
             Reject(mate.PlayerId, RejectionLowCompletion);
@@ -2785,18 +3178,19 @@ public sealed class CandidateGenerator : IAiStateResettable
         // execution still decides the contact. This is deliberately separate from A7.2's switch call: the call
         // is a team-mate's report that he is free, the recognition is the carrier's own reading of the far side,
         // and the two bounded nudges together still cannot outbid a clearly better action on the scale.
-        if (_ai.EnableSwitchRecognition)
+        if (CanRecognizeSwitch(obs))
         {
             SwitchOpportunity opportunity = SwitchRecognition.Evaluate(
                 obs, mate, targetXZ, terms.CompletionProbability01, _pitch.HalfLength);
             if (opportunity.IsRecognized)
             {
-                preference += opportunity.Preference;
+                float scaledPreference = opportunity.Preference * SwitchRecognitionScale(obs);
+                preference += scaledPreference;
                 _switchPreferencesApplied++;
                 if (!_lastSwitchOpportunity.IsRecognized ||
-                    opportunity.Preference > _lastSwitchOpportunity.Preference)
+                    scaledPreference > _lastSwitchOpportunity.Preference)
                 {
-                    _lastSwitchOpportunity = opportunity;
+                    _lastSwitchOpportunity = opportunity with { Preference = scaledPreference };
                 }
             }
         }
@@ -2807,14 +3201,28 @@ public sealed class CandidateGenerator : IAiStateResettable
         // cumulative biases that funnelled every attack down the wing. The same kind of statement about a
         // pass that already exists: no candidate, no reach, priced by the same pass model, and bounded to the
         // same order as the switch preference so neither geometry is structurally favoured.
-        preference += LineBreakPreference(
-            new Vector2(obs.PerceivedBallPosition.X, obs.PerceivedBallPosition.Z),
+        Vector2 passBallXZ = new(obs.PerceivedBallPosition.X, obs.PerceivedBallPosition.Z);
+        float lineBreakPref = LineBreakPreference(
+            passBallXZ,
             targetXZ,
             obs.AttackingDirectionX,
             obs.VisiblePlayers,
             obs.SelfTeam,
             terms.LaneClearance01,
             terms.CompletionProbability01);
+
+        // ai81 (Batch 4.4): bounded penetration preference for space/run balls that get behind the
+        // defensive line or break a wide channel defender (max with lineBreakPref so the two never double-stack).
+        float spacePenPref = option.ProgressFromTarget
+            ? SpacePenetrationPreference(
+                obs,
+                passBallXZ,
+                targetXZ,
+                _currentOffsideLineProjX,
+                terms.LaneClearance01,
+                terms.CompletionProbability01)
+            : 0f;
+        preference += MathF.Max(lineBreakPref, spacePenPref);
 
         // A8.1: the two combination preferences, each applied exactly once. The initiation bonus is the
         // carrier's own offer on this candidate (zero when no contract was proposed); the continuation bonus
@@ -2993,33 +3401,142 @@ public sealed class CandidateGenerator : IAiStateResettable
     /// region when the team has heard one (A5.3/A5.5 "cross targets are future meet points"), his current
     /// position otherwise.
     /// </summary>
+    /// <summary>
+    /// ai81 (Batch 4.4): bounded penetration preference for space/run deliveries that place the ball
+    /// behind the believed defensive line or past a wide-channel defender (outside central
+    /// <see cref="LineBreakHalfSpaceMeters"/>). Strictly zero when no defender is beaten.
+    /// </summary>
+    public static float SpacePenetrationPreference(
+        in FootballerObservation obs,
+        Vector2 ballXZ,
+        Vector2 targetXZ,
+        float offsideLineProjX,
+        float laneClearance01,
+        float completionProbability01)
+    {
+        if (obs.VisiblePlayers is null) return 0f;
+        if (!float.IsFinite(laneClearance01) || laneClearance01 < 0.65f) return 0f;
+        if (!float.IsFinite(completionProbability01) || completionProbability01 < 0.48f) return 0f;
+
+        float ballProj = ballXZ.X * obs.AttackingDirectionX;
+        float targetProj = targetXZ.X * obs.AttackingDirectionX;
+        float forwardGain = targetProj - ballProj;
+        if (forwardGain < 6.0f) return 0f;
+
+        bool behindLine = float.IsFinite(offsideLineProjX) && targetProj > offsideLineProjX - 2.0f;
+        bool wideChannel = MathF.Abs(targetXZ.Y) > LineBreakHalfSpaceMeters;
+        if (!behindLine && !wideChannel) return 0f;
+
+        float deepestBeatenProj = float.NegativeInfinity;
+        for (int i = 0; i < obs.VisiblePlayers.Count; i++)
+        {
+            PerceivedEntity opp = obs.VisiblePlayers[i];
+            if (opp.Team == obs.SelfTeam || opp.Role == TacticalRole.Goalkeeper) continue;
+
+            float oppProj = opp.EstimatedPosition.X * obs.AttackingDirectionX;
+            if (oppProj <= ballProj || oppProj >= targetProj) continue;
+
+            if (wideChannel && MathF.Abs(opp.EstimatedPosition.Z - targetXZ.Y) > LineBreakChannelMeters)
+                continue;
+
+            if (oppProj > deepestBeatenProj) deepestBeatenProj = oppProj;
+        }
+
+        if (!float.IsFinite(deepestBeatenProj)) return 0f;
+
+        float penetrationShare = Math.Clamp(
+            (targetProj - deepestBeatenProj) / LineBreakFullPenetrationMeters, 0f, 1f);
+        return SpacePenetrationPreferenceMax * penetrationShare;
+    }
+
+    /// <summary>
+    /// ai81 (Batch 2.1): applies shared switch-call and switch-recognition preferences to aerial and
+    /// driven candidates so they compete on parity with ground switches.
+    /// </summary>
+    private bool CanUseShallowSearch(in FootballerObservation obs) =>
+        _ai.EnableShallowSearch &&
+        (!_ai.EnableIndividualTacticalGating || obs.SelfAttributes.TacticalIQ01 >= _ai.ShallowSearchMinTacticalIQ01);
+
+    private bool CanRecognizeSwitch(in FootballerObservation obs) =>
+        _ai.EnableSwitchRecognition &&
+        (!_ai.EnableIndividualTacticalGating || obs.SelfAttributes.TacticalIQ01 >= _ai.SwitchRecognitionMinTacticalIQ01);
+
+    private float SwitchRecognitionScale(in FootballerObservation obs)
+    {
+        if (!_ai.EnableIndividualTacticalGating) return 1f;
+        float iq = Math.Clamp(obs.SelfAttributes.TacticalIQ01, 0f, 1f);
+        float minIQ = _ai.SwitchRecognitionMinTacticalIQ01;
+        if (iq < minIQ) return 0f;
+        if (iq >= PlayerCognitiveState.TacticalIQReference01) return 1f;
+        float span = MathF.Max(0.01f, PlayerCognitiveState.TacticalIQReference01 - minIQ);
+        return Math.Clamp(0.25f + 0.75f * ((iq - minIQ) / span), 0.25f, 1f);
+    }
+
+    private float ApplySwitchPreferences(
+        in FootballerObservation obs,
+        in PerceivedEntity mate,
+        Vector2 arrivalXZ,
+        float completionProbability01)
+    {
+        float bonus = 0f;
+        if (obs.Calls.Kind == TeamCallKind.Switch && obs.Calls.NamedPlayerId == mate.PlayerId)
+            bonus += ActionValueScale.CallSwitchPassBonus;
+
+        if (CanRecognizeSwitch(obs))
+        {
+            SwitchOpportunity opportunity = SwitchRecognition.Evaluate(
+                obs, mate, arrivalXZ, completionProbability01, _pitch.HalfLength);
+            if (opportunity.IsRecognized)
+            {
+                float scaledPreference = opportunity.Preference * SwitchRecognitionScale(obs);
+                bonus += scaledPreference;
+                _switchPreferencesApplied++;
+                if (!_lastSwitchOpportunity.IsRecognized ||
+                    scaledPreference > _lastSwitchOpportunity.Preference)
+                {
+                    _lastSwitchOpportunity = opportunity with { Preference = scaledPreference };
+                }
+            }
+        }
+
+        return bonus;
+    }
+
     private bool AddLoftedPass(
         in FootballerObservation obs,
         in PerceivedEntity mate,
         Vector2 ballXZ,
         Vector2 targetXZ)
     {
-        Vector2 mateXZ = new(mate.EstimatedPosition.X, mate.EstimatedPosition.Z);
         float distance = Vector2.Distance(ballXZ, targetXZ);
-        if (distance > MaxPassDistanceMeters + 8f) return false;
+        if (distance > MaxAerialPassDistanceMeters + 4f) return false;
 
         float lane = EvaluateLaneClearance(ballXZ, targetXZ, obs.VisiblePlayers, obs.SelfTeam);
         LoftedPassTerms terms = _passSuccess.EstimateRaised(
             obs, mate, targetXZ, RaisedPassProfile.Lofted, lane);
         if (!terms.Feasible) return false;
 
-        // AIB-02e: the raised alternative keeps the deliveries' floor. It is a raised ball by definition —
-        // low completion is the price it pays for going over the block — and A4.2's rule against offering a
-        // hopeless raised ball still holds at the delivery floor: a ball the model calls lost is refused.
         if (terms.CompletionProbability01 < MinViableDeliveryCompletion01)
         {
             Reject(mate.PlayerId, RejectionLowCompletion);
             return false;
         }
 
-        // Same scale as a ground pass (A4.4): the reception at the landing point, the pass score's own
-        // completion estimate, and the passer's loss cost. Use the effective airborne lane clearance when the
-        // loft flies over a ground blocker so we do not double-charge a ground-lane tax.
+        // ai81: prevent long lofted balls aimed near a touchline/byline from bouncing straight out of play
+        // before the receiver can bring them down (measured in live audit: 33–40 m diagonals skipping out).
+        Vector2 aimDirection = SimMath.SafeNormalize(targetXZ - ballXZ, new Vector2(obs.AttackingDirectionX, 0f));
+        if (distance >= 24f)
+        {
+            float postBounceDist = RaisedPassModel.Default.DistanceAtTime(
+                RaisedPassProfile.Lofted, terms.Power01, terms.FlightTimeSeconds + 0.55f);
+            Vector2 postBounceXZ = ballXZ + aimDirection * postBounceDist;
+            if (MathF.Abs(postBounceXZ.X) > _pitch.HalfLength - 0.5f ||
+                MathF.Abs(postBounceXZ.Y) > _pitch.HalfWidth - 0.5f)
+            {
+                return false;
+            }
+        }
+
         ReceptionValueTerms reception = _receptionValue.Evaluate(
             obs, mate.PlayerId, terms.LandingXZ, terms.LandingPressure01);
         float loss = ActionValueScale.LossCost(obs.PerceivedBallPosition.X * obs.AttackingDirectionX);
@@ -3027,13 +3544,12 @@ public sealed class CandidateGenerator : IAiStateResettable
         float effectiveLoftLane = terms.LaneBlocked
             ? lane
             : 1f - PassSuccessModel.LaneWeight * (1f - lane);
+        float preference = PassPreference(obs, forwardMeters, effectiveLoftLane)
+                           + ApplySwitchPreferences(obs, mate, terms.LandingXZ, terms.CompletionProbability01);
         ValueTerms valueTerms = new(
-            terms.CompletionProbability01, reception.Value, loss,
-            PassPreference(obs, forwardMeters, effectiveLoftLane));
+            terms.CompletionProbability01, reception.Value, loss, preference);
         float score = valueTerms.Value;
 
-        // Aim at the meeting point; the power is what the model says puts the landing there.
-        Vector2 aimDirection = SimMath.SafeNormalize(targetXZ - ballXZ, new Vector2(obs.AttackingDirectionX, 0f));
         var command = new FootballerCommand(
             aimDirection, aimDirection, false, false, false, false, false, Vector3.Zero,
             KickIntentType.LoftedPass, new Vector3(aimDirection.X, 0f, aimDirection.Y), terms.Power01, 0f)
@@ -3045,8 +3561,105 @@ public sealed class CandidateGenerator : IAiStateResettable
         {
             Key = new CandidateKey(CandidateKind.Pass, mate.PlayerId, LoftedPassTag),
             Terms = valueTerms,
-            // Diagnostic only: the exact aim point, mirroring the ground pass candidate.
             TargetXZ = new Vector3(targetXZ.X, 0f, targetXZ.Y)
+        });
+        return true;
+    }
+
+    /// <summary>
+    /// ai81 (Batch 3): offers a lobbed through-ball (<see cref="KickIntentType.LobbedThroughPass"/>) over
+    /// defenders into empty space ahead of an onside runner. Priced on the calibrated airborne trajectory
+    /// (<see cref="PassSuccessModel.EstimateRaised"/>) and verified against pitch bounds and a footrace to
+    /// the real landing point.
+    /// </summary>
+    private bool TryAddLobbedSpacePass(
+        in FootballerObservation obs,
+        in PerceivedEntity mate,
+        Vector2 ballXZ,
+        float offsideLineProjX,
+        Vector2 targetXZ,
+        in PassArrivalPromise promise)
+    {
+        float distance = Vector2.Distance(ballXZ, targetXZ);
+        if (distance < 14f || distance > 36f) return false;
+        if ((targetXZ.X - ballXZ.X) * obs.AttackingDirectionX < 6.0f) return false;
+
+        float lane = EvaluateLaneClearance(ballXZ, targetXZ, obs.VisiblePlayers, obs.SelfTeam);
+        LoftedPassTerms terms = _passSuccess.EstimateRaised(
+            obs, mate, targetXZ, RaisedPassProfile.Lofted, lane, promise);
+        if (!terms.Feasible || terms.LaneBlocked) return false;
+        if (terms.CompletionProbability01 < 0.42f) return false;
+
+        // Landing and first-bounce skip must stay inside the pitch so the receiver can control the ball
+        // before it bounces over the touchline or goal line (ai81 live audit fix).
+        Vector2 aimDirection = SimMath.SafeNormalize(targetXZ - ballXZ, new Vector2(obs.AttackingDirectionX, 0f));
+        if (MathF.Abs(terms.LandingXZ.X) > _pitch.HalfLength - 2.0f ||
+            MathF.Abs(terms.LandingXZ.Y) > _pitch.HalfWidth - 2.0f)
+        {
+            return false;
+        }
+
+        float bounceLookahead = distance >= 28f ? 1.05f : 0.70f;
+        float postBounceDist = RaisedPassModel.Default.DistanceAtTime(
+            RaisedPassProfile.Lofted, terms.Power01, terms.FlightTimeSeconds + bounceLookahead);
+        Vector2 postBounceXZ = ballXZ + aimDirection * postBounceDist;
+        if (MathF.Abs(postBounceXZ.X) > _pitch.HalfLength - 0.5f ||
+            MathF.Abs(postBounceXZ.Y) > _pitch.HalfWidth - 0.5f)
+        {
+            return false;
+        }
+
+        // Verify the receiver can actually reach the calibrated landing and wins the race there.
+        float maxReachWindow = MathF.Max(terms.FlightTimeSeconds + 0.45f, 2.5f);
+        ReachEstimate recvReach = TimeToReachModel.ToPoint(
+            ReachKinematics.FromEntity(mate), terms.LandingXZ, maxReachWindow);
+        if (!recvReach.Reachable || recvReach.Seconds > terms.FlightTimeSeconds + 0.45f) return false;
+
+        float contestTime = MathF.Max(terms.FlightTimeSeconds, recvReach.Seconds);
+        float oppHorizon = contestTime + 0.35f;
+        for (int i = 0; i < obs.VisiblePlayers.Count; i++)
+        {
+            PerceivedEntity opp = obs.VisiblePlayers[i];
+            if (opp.Team == obs.SelfTeam) continue;
+            ReachEstimate oppReach = TimeToReachModel.ToPoint(
+                ReachKinematics.FromEntity(opp), terms.LandingXZ, oppHorizon);
+            if (oppReach.Reachable &&
+                oppReach.Seconds + PassSuccessModel.OpponentReactionSeconds < contestTime - 0.10f)
+            {
+                return false;
+            }
+        }
+
+        ReceptionValueTerms reception = _receptionValue.Evaluate(
+            obs, mate.PlayerId, terms.LandingXZ, terms.LandingPressure01);
+        float loss = ActionValueScale.LossCost(obs.PerceivedBallPosition.X * obs.AttackingDirectionX);
+        float forwardMeters = (terms.LandingXZ.X - obs.SelfPosition.X) * obs.AttackingDirectionX;
+        float effectiveAirLane = 1f - PassSuccessModel.AirborneGroundLaneWeight * (1f - lane);
+        float lobLineBreak = LineBreakPreference(
+            ballXZ, terms.LandingXZ, obs.AttackingDirectionX,
+            obs.VisiblePlayers, obs.SelfTeam, effectiveAirLane,
+            terms.CompletionProbability01);
+        float lobSpacePen = SpacePenetrationPreference(
+            obs, ballXZ, terms.LandingXZ, offsideLineProjX,
+            effectiveAirLane, terms.CompletionProbability01);
+        float preference = PassPreference(obs, forwardMeters, effectiveAirLane)
+                           + ApplySwitchPreferences(obs, mate, terms.LandingXZ, terms.CompletionProbability01)
+                           + MathF.Max(lobLineBreak, lobSpacePen);
+
+        ValueTerms valueTerms = new(
+            terms.CompletionProbability01, reception.Value, loss, preference);
+        var command = new FootballerCommand(
+            aimDirection, aimDirection, false, false, false, false, false, Vector3.Zero,
+            KickIntentType.LobbedThroughPass, new Vector3(aimDirection.X, 0f, aimDirection.Y), terms.Power01, 0f)
+        {
+            IntendedReceiverId = mate.PlayerId
+        };
+
+        _lastCandidates.Add(new UtilityCandidate($"Pass(LobbedThroughPass)To#{mate.PlayerId}", valueTerms.Value, command)
+        {
+            Key = new CandidateKey(CandidateKind.Pass, mate.PlayerId, LobbedSpacePassTag),
+            Terms = valueTerms,
+            TargetXZ = new Vector3(terms.LandingXZ.X, 0f, terms.LandingXZ.Y)
         });
         return true;
     }
@@ -3161,15 +3774,10 @@ public sealed class CandidateGenerator : IAiStateResettable
 
         // A8.2: one region formula, shared with the shallow search — the search's deeper examination and this
         // heuristic must place the same promise in the same place, or the two would disagree about the move.
-        Vector2 region = ShallowActionSearch.OneTwoRegion(
-            selfXZ, mateXZ, obs.AttackingDirectionX, OneTwoReturnForwardMeters, OneTwoReturnLateralMeters);
-        region = new Vector2(
-            Math.Clamp(region.X,
-                -_pitch.HalfLength + ShallowActionSearch.ReturnRegionPitchMarginX,
-                _pitch.HalfLength - ShallowActionSearch.ReturnRegionPitchMarginX),
-            Math.Clamp(region.Y,
-                -_pitch.HalfWidth + ShallowActionSearch.ReturnRegionPitchMarginY,
-                _pitch.HalfWidth - ShallowActionSearch.ReturnRegionPitchMarginY));
+        Vector2 region = ShallowActionSearch.SelectBestOneTwoRegion(
+            selfXZ, mateXZ, obs.AttackingDirectionX, OneTwoReturnForwardMeters, OneTwoReturnLateralMeters,
+            _pitch, obs.VisiblePlayers, obs.SelfTeam, chargeUncertainty: false,
+            out float space, out float lane);
 
         float progression = (region.X - selfXZ.X) * obs.AttackingDirectionX;
         if (progression < OneTwoMinProgressionMeters) return false;
@@ -3180,10 +3788,8 @@ public sealed class CandidateGenerator : IAiStateResettable
         float maxReturnProj = ShallowActionSearch.MaxOneTwoReturnProjection(offsideLineProjX, _pitch.HalfLength);
         if (region.X * obs.AttackingDirectionX > maxReturnProj) return false;
 
-        float space = EvaluateSpaceFreedom(region, obs.VisiblePlayers, obs.SelfTeam);
         if (space < OneTwoMinSpace01) return false;
 
-        float lane = EvaluateLaneClearance(mateXZ, region, obs.VisiblePlayers, obs.SelfTeam);
         if (lane < OneTwoMinLaneClearance01) return false;
 
         float travelSeconds = Vector2.Distance(selfXZ, region) / OneTwoRunnerSpeedMetersPerSecond;
@@ -3542,7 +4148,7 @@ public sealed class CandidateGenerator : IAiStateResettable
 
         int bestMateId = 0;
         Vector2 bestRegion = default;
-        float bestProj = float.NegativeInfinity;
+        float bestRank = float.NegativeInfinity;
 
         for (int i = 0; i < obs.VisiblePlayers.Count; i++)
         {
@@ -3556,16 +4162,53 @@ public sealed class CandidateGenerator : IAiStateResettable
                 continue;
             }
 
-            if (advert.Kind is not (RunKind.LateBoxArrival or RunKind.BlindSideArrival)) continue;
+            // ai81 (Batch 2.3): accept InBehind and Pin box adverts alongside LateBoxArrival/BlindSideArrival.
+            if (advert.Kind is not (RunKind.LateBoxArrival or RunKind.BlindSideArrival or RunKind.InBehind or RunKind.Pin))
+                continue;
             if (advert.MeetTick <= obs.Tick) continue;
 
             float proj = advert.MeetXZ.X * obs.AttackingDirectionX;
-            if (proj < CrossBoxProjX) continue;
-            if (proj <= bestProj) continue;
+            if (proj < CrossBoxProjX || MathF.Abs(advert.MeetXZ.Y) > 20f) continue;
 
-            bestProj = proj;
+            float space = EvaluateSpaceFreedom(advert.MeetXZ, obs.VisiblePlayers, obs.SelfTeam);
+            float rank = proj * 0.05f + space;
+            if (rank <= bestRank) continue;
+
+            bestRank = rank;
             bestMateId = mate.PlayerId;
             bestRegion = advert.MeetXZ;
+        }
+
+        // ai81 (Batch 2.3): when no box arrival advertisement is active, still allow a cross to an onside
+        // teammate already occupying the box who has NO contradicting non-box advertisement (so CheckShort
+        // adverts are respected and _communication == null fixtures stay unchanged).
+        if (bestMateId == 0)
+        {
+            float onsideMax = OffsideTactics.MaxAttackingProjection(_currentOffsideLineProjX);
+            for (int i = 0; i < obs.VisiblePlayers.Count; i++)
+            {
+                PerceivedEntity mate = obs.VisiblePlayers[i];
+                if (mate.Team != obs.SelfTeam || mate.PlayerId == obs.SelfId) continue;
+                if (mate.Role == TacticalRole.Goalkeeper) continue;
+
+                if (_communication.Runs.TryGetAdvertisement(obs.SelfTeam, mate.PlayerId, obs.Tick, out _))
+                    continue;
+
+                Vector2 mateXZ = new(mate.EstimatedPosition.X, mate.EstimatedPosition.Z);
+                float mateProj = mateXZ.X * obs.AttackingDirectionX;
+                if (mateProj < CrossBoxProjX || mateProj > onsideMax || MathF.Abs(mateXZ.Y) > 18f) continue;
+
+                Vector2 targetPoint = LeadRaisedTarget(obs, mate, ballXZ, mateXZ);
+                float space = EvaluateSpaceFreedom(targetPoint, obs.VisiblePlayers, obs.SelfTeam);
+                if (space < 0.25f) continue;
+
+                float rank = mateProj * 0.05f + space;
+                if (rank <= bestRank) continue;
+
+                bestRank = rank;
+                bestMateId = mate.PlayerId;
+                bestRegion = targetPoint;
+            }
         }
 
         if (bestMateId == 0) return;
@@ -3576,9 +4219,6 @@ public sealed class CandidateGenerator : IAiStateResettable
             obs, target, bestRegion, RaisedPassProfile.Cross, lane);
         if (!terms.Feasible) return;
 
-        // AIB-02e: a cross is a delivery. It keeps the delivery floor — a cross is a low-percentage ball by
-        // nature and its value is the box reception it creates — but a ball the raised model prices as lost is
-        // still refused at that floor.
         if (terms.CompletionProbability01 < MinViableDeliveryCompletion01)
         {
             Reject(bestMateId, RejectionLowCompletion);
@@ -3589,10 +4229,11 @@ public sealed class CandidateGenerator : IAiStateResettable
             obs, bestMateId, terms.LandingXZ, terms.LandingPressure01);
         float loss = ActionValueScale.LossCost(obs.PerceivedBallPosition.X * obs.AttackingDirectionX);
         float crossForward = (bestRegion.X - obs.SelfPosition.X) * obs.AttackingDirectionX;
-        // A7.6: the archetype's delivery appetite is a preference on the cross it already prices — a
-        // touchline winger wants it, an inside forward does not. The candidate itself is offered on exactly
-        // the same feasibility rules for both.
-        float crossPreference = PassPreference(obs, crossForward, lane)
+        // ai81: unblocked aerial crosses clear ground blockers, so use effective airborne lane clearance.
+        float effectiveCrossLane = terms.LaneBlocked
+            ? lane
+            : 1f - PassSuccessModel.AirborneGroundLaneWeight * (1f - lane);
+        float crossPreference = PassPreference(obs, crossForward, effectiveCrossLane)
             + (obs.SelfTendencies.CrossPreference01 - PlayerTendencyBaselines.CrossPreference)
             * CrossPreferenceScale;
         ValueTerms valueTerms = new(
@@ -3652,47 +4293,88 @@ public sealed class CandidateGenerator : IAiStateResettable
         float bestScore = float.NegativeInfinity;
         float loss = ActionValueScale.LossCost(obs.PerceivedBallPosition.X * obs.AttackingDirectionX);
 
+        float onsideMax = OffsideTactics.MaxAttackingProjection(_currentOffsideLineProjX);
         for (int i = 0; i < obs.VisiblePlayers.Count; i++)
         {
             PerceivedEntity mate = obs.VisiblePlayers[i];
             if (mate.Team != obs.SelfTeam || mate.PlayerId == obs.SelfId) continue;
             if (mate.Role == TacticalRole.Goalkeeper) continue;
 
-            if (!_communication.Runs.TryGetAdvertisement(
-                    obs.SelfTeam, mate.PlayerId, obs.Tick, out RunAdvertisement advert))
+            Vector2 drivenTarget;
+            PassArrivalPromise promise;
+            bool hasAdvert = _communication.Runs.TryGetAdvertisement(
+                                 obs.SelfTeam, mate.PlayerId, obs.Tick, out RunAdvertisement advert) &&
+                             advert.MeetTick > obs.Tick;
+            if (hasAdvert)
+            {
+                drivenTarget = advert.MeetXZ;
+                float distAdv = Vector2.Distance(ballXZ, drivenTarget);
+                if (distAdv < DrivenMinDistanceMeters || distAdv > MaxPassDistanceMeters) continue;
+                promise = new PassArrivalPromise(
+                    drivenTarget,
+                    advert.TicksUntilMeeting(obs.Tick) * SimConstants.FixedDeltaTime,
+                    advert.MeetRadiusMeters,
+                    advert.Promise01(obs.Tick));
+            }
+            else
+            {
+                // ai81 (Batch 2.3): allow fast driven passes to open switch/flank or forward outlets
+                // (>= 16 m, clean flat corridor) when no advert is active.
+                Vector2 mateXZ = new(mate.EstimatedPosition.X, mate.EstimatedPosition.Z);
+                float mateProj = mateXZ.X * obs.AttackingDirectionX;
+                if (mateProj > onsideMax) continue;
+
+                float distOpen = Vector2.Distance(ballXZ, mateXZ);
+                if (distOpen < 16f || distOpen > MaxPassDistanceMeters) continue;
+
+                float forwardOpen = (mateXZ.X - obs.SelfPosition.X) * obs.AttackingDirectionX;
+                bool isWideSwitch = MathF.Abs(mateXZ.Y - ballXZ.Y) >= TeamCallPlanner.SwitchMinLateralMeters;
+                if (!isWideSwitch && forwardOpen < 10f) continue;
+
+                float openSpace = EvaluateSpaceFreedom(mateXZ, obs.VisiblePlayers, obs.SelfTeam);
+                if (openSpace < 0.60f) continue;
+
+                drivenTarget = mateXZ;
+                float arrivalEst = Math.Clamp(distOpen / 19.0f, 0.70f, 2.0f);
+                promise = new PassArrivalPromise(drivenTarget, arrivalEst, 3.5f, 0.90f);
+            }
+
+            float lane = EvaluateLaneClearance(ballXZ, drivenTarget, obs.VisiblePlayers, obs.SelfTeam);
+            if (!hasAdvert && lane < 0.75f) continue;
+
+            LoftedPassTerms terms = _passSuccess.EstimateRaised(
+                obs, mate, drivenTarget, RaisedPassProfile.Driven, lane, promise);
+            if (!terms.Feasible || terms.LaneBlocked) continue;
+            if (terms.CompletionProbability01 < MinViableDeliveryCompletion01) continue;
+
+            // ai81: prevent fast driven passes near touchlines from skipping straight out of play.
+            Vector2 drivenAim = SimMath.SafeNormalize(drivenTarget - ballXZ, new Vector2(obs.AttackingDirectionX, 0f));
+            float postDrivenDist = RaisedPassModel.Default.DistanceAtTime(
+                RaisedPassProfile.Driven, terms.Power01, terms.FlightTimeSeconds + 0.45f);
+            Vector2 postDrivenXZ = ballXZ + drivenAim * postDrivenDist;
+            if (MathF.Abs(postDrivenXZ.X) > _pitch.HalfLength - 0.5f ||
+                MathF.Abs(postDrivenXZ.Y) > _pitch.HalfWidth - 0.5f)
             {
                 continue;
             }
 
-            if (advert.MeetTick <= obs.Tick) continue;
-
-            float distance = Vector2.Distance(ballXZ, advert.MeetXZ);
-            if (distance < DrivenMinDistanceMeters || distance > MaxPassDistanceMeters) continue;
-
-            float lane = EvaluateLaneClearance(ballXZ, advert.MeetXZ, obs.VisiblePlayers, obs.SelfTeam);
-            var promise = new PassArrivalPromise(
-                advert.MeetXZ,
-                advert.TicksUntilMeeting(obs.Tick) * SimConstants.FixedDeltaTime,
-                advert.MeetRadiusMeters,
-                advert.Promise01(obs.Tick));
-
-            LoftedPassTerms terms = _passSuccess.EstimateRaised(
-                obs, mate, advert.MeetXZ, RaisedPassProfile.Driven, lane, promise);
-            if (!terms.Feasible) continue;
-            // AIB-02e: a driven ball is a delivery to an announced arrival — it keeps the delivery floor.
-            if (terms.CompletionProbability01 < MinViableDeliveryCompletion01) continue;
-
             ReceptionValueTerms reception = _receptionValue.Evaluate(
                 obs, mate.PlayerId, terms.LandingXZ, terms.LandingPressure01);
-            float forward = (advert.MeetXZ.X - obs.SelfPosition.X) * obs.AttackingDirectionX;
+            float forward = (drivenTarget.X - obs.SelfPosition.X) * obs.AttackingDirectionX;
+            float drivenPref = PassPreference(obs, forward, lane)
+                               + ApplySwitchPreferences(obs, mate, terms.LandingXZ, terms.CompletionProbability01)
+                               + LineBreakPreference(
+                                   ballXZ, terms.LandingXZ, obs.AttackingDirectionX,
+                                   obs.VisiblePlayers, obs.SelfTeam, lane,
+                                   terms.CompletionProbability01);
             var valueTerms = new ValueTerms(
-                terms.CompletionProbability01, reception.Value, loss, PassPreference(obs, forward, lane));
+                terms.CompletionProbability01, reception.Value, loss, drivenPref);
 
             if (valueTerms.Value <= bestScore) continue;
             bestScore = valueTerms.Value;
             bestValueTerms = valueTerms;
             bestMateId = mate.PlayerId;
-            bestRegion = advert.MeetXZ;
+            bestRegion = drivenTarget;
             bestTerms = terms;
         }
 
@@ -3939,23 +4621,14 @@ public sealed class CandidateGenerator : IAiStateResettable
         // it ahead of the pass trigger so the emergency release can read it); every carry direction and the
         // shield action reuse that build.
 
-        // A9.6a/AIB-01: how soon an opponent can arrive at the carrier's own feet. The field was always built
-        // here but read only 5 m ahead, so a carry into a closing defender cost nothing (rendered-review
-        // finding 1). The risk is contact, not shadow: it is read from the arrival estimate rather than the
-        // old 2.2 m static ring, because a presser at 8.4 m/s covers that ring in a seventh of a second.
-        float ContactRisk(float arrivalSeconds)
-        {
-            if (arrivalSeconds < 0f || arrivalSeconds >= ActionValueScale.ContactRiskArrivalSeconds)
-                return 0f;
-
-            float closeness = Math.Clamp(
-                (ActionValueScale.ContactRiskArrivalSeconds - arrivalSeconds) /
+        // A9.6a/AIB-01/ai79 1.3: how soon an opponent can arrive at the carrier's own feet.
+        float closeness = (opponentArrivalSeconds >= 0f &&
+                           opponentArrivalSeconds < ActionValueScale.ContactRiskArrivalSeconds)
+            ? Math.Clamp(
+                (ActionValueScale.ContactRiskArrivalSeconds - opponentArrivalSeconds) /
                 (ActionValueScale.ContactRiskArrivalSeconds - ActionValueScale.ContactRiskFullArrivalSeconds),
-                0f, 1f);
-            return ActionValueScale.CarryContactRiskCost * closeness;
-        }
-
-        float contactRisk = ContactRisk(opponentArrivalSeconds);
+                0f, 1f)
+            : 0f;
 
         Vector2 bestDir = forwardDir;
         float bestScore = ScoreCarryDirection(obs, selfXZ, forwardDir, out float bestSpace);
@@ -3963,6 +4636,7 @@ public sealed class CandidateGenerator : IAiStateResettable
         // Candidate carries around the forward direction. The old set only looked at open space, so near
         // a touchline the *emptiest* direction was out of the pitch and the AI dutifully carried the ball
         // out of play. Boundary safety and the contact risk are part of the score now.
+        // ai79 1.2: when an opponent is within 3.2 m, add ±1.60 rad lateral evasion cuts.
         ReadOnlySpan<float> angles = [-0.45f, 0.45f, -0.85f, 0.85f, -1.25f, 1.25f];
         foreach (float ang in angles)
         {
@@ -3976,10 +4650,28 @@ public sealed class CandidateGenerator : IAiStateResettable
             }
         }
 
+        if (nearestOppDist < 3.2f)
+        {
+            ReadOnlySpan<float> evadeAngles = [-1.60f, 1.60f];
+            foreach (float ang in evadeAngles)
+            {
+                Vector2 candidate = RotateXZ(forwardDir, ang);
+                float score = ScoreCarryDirection(obs, selfXZ, candidate, out float space);
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    bestDir = candidate;
+                    bestSpace = space;
+                }
+            }
+        }
+
         // Keep the carry direction the player already chose unless another is clearly better. Without
         // this a defender standing on the carrier flips the pressure term left and right every tick and
         // the carrier runs on the spot: measured at 0.1 m of travel in two seconds in a 1v1 face-off.
-        if (_hasLastCarryDirection)
+        // ai79 1.2: waive hysteresis whenever the previous carry direction's near corridor becomes blocked.
+        if (_hasLastCarryDirection &&
+            EvaluateCarryCorridorClearance(obs, selfXZ, _lastCarryDirection) >= 0.5f)
         {
             float previousScore = ScoreCarryDirection(obs, selfXZ, _lastCarryDirection, out float previousSpace);
             if (previousScore >= 0f && previousScore >= bestScore - CarryDirectionHysteresis)
@@ -4006,6 +4698,50 @@ public sealed class CandidateGenerator : IAiStateResettable
             Math.Clamp(selfXZ.X + bestDir.X * 4.5f, -_pitch.HalfLength + CarryLineMargin, _pitch.HalfLength - CarryLineMargin),
             Math.Clamp(selfXZ.Y + bestDir.Y * 4.5f, -_pitch.HalfWidth + CarryLineMargin, _pitch.HalfWidth - CarryLineMargin));
         bestDir = SimMath.SafeNormalize(carryTarget - selfXZ, bestDir);
+
+        // ai79 1.3: front-cone static contact floor — a stationary blocker standing within 2.1 m in the
+        // carrier's forward ±56° cone cannot evade contact risk via zero velocity, and also counts as
+        // imminent contact for Carry commitment breaking.
+        for (int index = 0; index < obs.VisiblePlayers.Count; index++)
+        {
+            PerceivedEntity opponent = obs.VisiblePlayers[index];
+            if (opponent.Team == obs.SelfTeam) continue;
+
+            Vector2 toOpp = new(opponent.EstimatedPosition.X - selfXZ.X, opponent.EstimatedPosition.Z - selfXZ.Y);
+            float dist = toOpp.Length();
+            if (dist >= 2.4f) continue;
+
+            Vector2 toOppDir = dist > 1e-4f ? toOpp / dist : bestDir;
+            if (Vector2.Dot(toOppDir, bestDir) > 0.45f)
+            {
+                CarrierUnderImminentContact = true;
+                float staticCloseness = Math.Clamp((2.4f - dist) / 1.1f, 0f, 1f);
+                if (staticCloseness > closeness) closeness = staticCloseness;
+            }
+        }
+
+        float contactRisk = ActionValueScale.CarryContactRiskCost * closeness;
+        float bestCorridorClearance = EvaluateCarryCorridorClearance(obs, selfXZ, bestDir);
+        float blockedPathPenalty = bestCorridorClearance < 0.5f
+            ? ActionValueScale.CarryBlockedPathPenalty * (1f - bestCorridorClearance * 2f)
+            : 0f;
+
+        // ai80: a sharp (>= 60 deg) pivot under close pressure (< 3.0 m) takes ~0.25-0.35 s to execute
+        // and cannot erase contact risk by merely pointing into open sideways grass.
+        if (nearestOppDist < 3.0f)
+        {
+            Vector2 selfVelXZ = new(obs.SelfVelocity.X, obs.SelfVelocity.Z);
+            Vector2 motionRef = selfVelXZ.LengthSquared() > 0.25f
+                ? Vector2.Normalize(selfVelXZ)
+                : SimMath.SafeNormalize(obs.SelfFacingXZ, bestDir);
+            float turnDot = Vector2.Dot(motionRef, bestDir);
+            if (turnDot < 0.50f)
+            {
+                float prox01 = Math.Clamp((3.0f - nearestOppDist) / 1.5f, 0f, 1f);
+                float turnSeverity01 = Math.Clamp((0.50f - turnDot) / 0.80f, 0f, 1f);
+                blockedPathPenalty += 0.20f * prox01 * turnSeverity01;
+            }
+        }
 
         // The ball sits just ahead of the feet, so being pinned on the line is also a reason to release
         // it: a pass out of the pressure is worth more than another carry into the line.
@@ -4093,8 +4829,9 @@ public sealed class CandidateGenerator : IAiStateResettable
                           // AIB-07b: what the open ground ahead is worth, exactly zero when closed.
                           + advanceProspect
                           - ActionValueScale.CarryLinePenalty * linePressure
-                          // A9.6a: carrying into a closing defender costs the ball, so it costs value.
-                          - contactRisk;
+                          // A9.6a / ai79 1.3: carrying into a closing or blocking defender costs value.
+                          - contactRisk
+                          - blockedPathPenalty;
         // Preferences: forward progress (the same one a pass carries) and this player's dribbling.
         float carryPreference = ActionValueScale.ProgressBonus
                                 * Math.Clamp((carryTarget.X - selfXZ.X) * obs.AttackingDirectionX / 20f, -1f, 1f);
@@ -4253,7 +4990,8 @@ public sealed class CandidateGenerator : IAiStateResettable
         Vector2 goalXZ,
         in CarryChoice carry,
         Vector2 nearestOppXZ,
-        float nearestOppDist)
+        float nearestOppDist,
+        float opponentArrivalSeconds)
     {
         if (nearestOppDist < 0.8f || nearestOppDist > DribbleRadiusMeters) return;
 
@@ -4268,9 +5006,23 @@ public sealed class CandidateGenerator : IAiStateResettable
         float score = ScoreCarryDirection(obs, selfXZ, direction, out float space);
         if (score < 0f) return;
 
+        // ai80: scale TakeOnDefender risk with real contact threat so it cannot bypass Carry's pressure
+        // penalty and walk into a tackler when an outlet pass is available.
+        float takeOnCloseness = (opponentArrivalSeconds >= 0f &&
+                                 opponentArrivalSeconds < ActionValueScale.ContactRiskArrivalSeconds)
+            ? Math.Clamp(
+                (ActionValueScale.ContactRiskArrivalSeconds - opponentArrivalSeconds) /
+                (ActionValueScale.ContactRiskArrivalSeconds - ActionValueScale.ContactRiskFullArrivalSeconds),
+                0f, 1f)
+            : 0f;
+        if (nearestOppDist < 2.0f)
+            takeOnCloseness = MathF.Max(takeOnCloseness, Math.Clamp((2.0f - nearestOppDist) / 1.0f, 0f, 1f));
+        float takeOnContactPenalty = 0.35f * takeOnCloseness;
+
         float utility = ActionValueScale.TakeOnBaseValue
                         + ActionValueScale.TakeOnSpaceBonus * space
-                        - ActionValueScale.TakeOnRiskCost;
+                        - ActionValueScale.TakeOnRiskCost
+                        - takeOnContactPenalty;
         float takeOnPreference = (obs.SelfTendencies.DribblePreference01 - PlayerTendencyBaselines.DribblePreference) * 0.45f;
         // A7.2: man-on — the caller saw somebody already on him, so committing to beat that man is worse.
         if (obs.Calls.Kind == TeamCallKind.ManOn)
@@ -4795,10 +5547,17 @@ public sealed class CandidateGenerator : IAiStateResettable
         if (!IsInsidePitch(probe, 1.2f) || !IsInsidePitch(ballProbe, 0.2f))
             return -1f;
 
+        // ai79 1.2: check the immediate 0..3.5 m × 1.65 m carry corridor so an opponent right in front
+        // of the carrier collapses both space and direction score even when the 5.0 m probe sits in grass.
+        float corridorClearance01 = EvaluateCarryCorridorClearance(obs, selfXZ, dir);
+        space *= 0.25f + 0.75f * corridorClearance01;
+
         float marginX = _pitch.HalfLength - MathF.Abs(probe.X);
         float marginZ = _pitch.HalfWidth - MathF.Abs(probe.Y);
         float boundarySafety = Math.Clamp(MathF.Min(marginX, marginZ) / 3.0f, 0f, 1f);
         float score = 0.55f * space + 0.45f * boundarySafety;
+        if (corridorClearance01 < 0.65f)
+            score -= 0.35f * ((0.65f - corridorClearance01) / 0.65f);
 
         // AIB-04a: the opponent goal is the one fixed point the old score ignored. Everything here is derived
         // from the carrier's own observation and the pitch dimensions — no match state is read. The weight
@@ -4829,6 +5588,69 @@ public sealed class CandidateGenerator : IAiStateResettable
         }
 
         return score;
+    }
+
+    /// <summary>
+    /// Near-path carry corridor clearance in [0, 1] over 0 &lt; ahead &lt;= 3.5 m and |lateral| &lt;= 1.65 m
+    /// (ai79 1.2). Takes the worse of current position and 0.25 s velocity projection, exempting opponents
+    /// actively stepping laterally out of the corridor away from the carry axis.
+    /// </summary>
+    private static float EvaluateCarryCorridorClearance(
+        in FootballerObservation obs,
+        Vector2 selfXZ,
+        Vector2 direction)
+    {
+        const float horizonMeters = 3.5f;
+        const float fullBlockAheadMeters = 2.5f;
+        const float halfWidthMeters = 1.35f;
+        const float fullBlockLateralMeters = 0.95f;
+        const float lookaheadSeconds = 0.25f;
+
+        static float PointClearance(Vector2 rel, Vector2 dir, Vector2 perp)
+        {
+            float ahead = Vector2.Dot(rel, dir);
+            if (ahead <= 0f || ahead > horizonMeters) return 1f;
+
+            float absLat = MathF.Abs(Vector2.Dot(rel, perp));
+            if (absLat > halfWidthMeters) return 1f;
+
+            float aheadClear = Math.Clamp((ahead - fullBlockAheadMeters) / (horizonMeters - fullBlockAheadMeters), 0f, 1f);
+            float latClear = Math.Clamp((absLat - fullBlockLateralMeters) / (halfWidthMeters - fullBlockLateralMeters), 0f, 1f);
+            return MathF.Max(aheadClear, latClear);
+        }
+
+        Vector2 perpendicular = new(-direction.Y, direction.X);
+        float minClearance = 1f;
+
+        for (int index = 0; index < obs.VisiblePlayers.Count; index++)
+        {
+            PerceivedEntity opponent = obs.VisiblePlayers[index];
+            if (opponent.Team == obs.SelfTeam) continue;
+
+            Vector2 relNow = new(opponent.EstimatedPosition.X - selfXZ.X, opponent.EstimatedPosition.Z - selfXZ.Y);
+            float aheadNow = Vector2.Dot(relNow, direction);
+            if (aheadNow <= 0f) continue;
+
+            Vector2 velocityXZ = new(opponent.EstimatedVelocity.X, opponent.EstimatedVelocity.Z);
+            float lateralNow = Vector2.Dot(relNow, perpendicular);
+            float lateralSpeed = Vector2.Dot(velocityXZ, perpendicular);
+            if (MathF.Abs(lateralNow) > 0.4f &&
+                MathF.Sign(lateralNow) * lateralSpeed >= SprintPathEscapeSpeedMetersPerSecond)
+            {
+                continue;
+            }
+
+            float clearNow = PointClearance(relNow, direction, perpendicular);
+            float clearProj = PointClearance(relNow + velocityXZ * lookaheadSeconds, direction, perpendicular);
+            float worst = MathF.Min(clearNow, clearProj);
+            if (worst < minClearance)
+            {
+                minClearance = worst;
+                if (minClearance <= 0f) return 0f;
+            }
+        }
+
+        return minClearance;
     }
 
     /// <summary>True when a point is inside the pitch with the requested margin from every line.</summary>
@@ -5051,7 +5873,10 @@ public sealed class CandidateGenerator : IAiStateResettable
         // 3. All other 9 outfield players hold lanes, offer clean angles, and STAY ONSIDE — until the ball
         //    has been played to them (A5.4), at which point the line is history and pulling them back
         //    would be cancelling a legal run.
-        Vector2 targetSpotXZ = anchorXZ;
+        Vector2 shapeBaseXZ = obs.TacticalJob == TacticalJob.Shape && obs.TacticalJobAnchor is Vector3 shapeJobAnchor
+            ? new Vector2(shapeJobAnchor.X, shapeJobAnchor.Z)
+            : anchorXZ;
+        Vector2 targetSpotXZ = shapeBaseXZ;
 
         if (obs.TacticalJob == TacticalJob.DefensiveLine && obs.TacticalJobAnchor is Vector3 lineTarget)
         {
@@ -5065,17 +5890,16 @@ public sealed class CandidateGenerator : IAiStateResettable
         {
             if (obs.PossessingTeam == obs.SelfTeam && !OffsideTactics.IsReleased(obs))
             {
-                float phaseWave = obs.MatchTimeSeconds * 1.2f + obs.SelfId * 1.7f;
                 if (obs.SelfRole is TacticalRole.Striker or TacticalRole.Winger)
                 {
-                    float desiredProjX = (anchorXZ.X * obs.AttackingDirectionX) + 3.5f + 2.5f * MathF.Sin(phaseWave);
+                    float desiredProjX = anchorXZ.X * obs.AttackingDirectionX;
                     // Hold the tactical margin so attackers never camp offside (A5.4).
                     float onsideProjX = MathF.Min(desiredProjX, OffsideTactics.MaxAttackingProjection(offsideLineProjX));
                     targetSpotXZ.X = obs.AttackingDirectionX * Math.Clamp(onsideProjX, -_pitch.HalfLength + 4f, _pitch.HalfLength - 4f);
                 }
                 else if (obs.SelfRole == TacticalRole.CentralMidfielder)
                 {
-                    float desiredProjX = (anchorXZ.X * obs.AttackingDirectionX) + 2.5f * MathF.Cos(phaseWave);
+                    float desiredProjX = anchorXZ.X * obs.AttackingDirectionX;
                     float onsideProjX = MathF.Min(desiredProjX, offsideLineProjX - OffsideTactics.MidfieldMarginMeters);
                     targetSpotXZ.X = obs.AttackingDirectionX * Math.Clamp(onsideProjX, -_pitch.HalfLength + 5f, _pitch.HalfLength - 5f);
                 }
@@ -5083,13 +5907,21 @@ public sealed class CandidateGenerator : IAiStateResettable
 
             // Anti-crowding repulsion: wide passing spacing (8.5 m) only applies in team possession.
             // Out of possession only minimal personal-space separation applies so a compact box shell holds.
+            // For rest-defence back-line roles in possession, skip repulsion from fellow back-line / DM
+            // players so a CB is not pushed off his station by his partner CB or holding midfielder.
             bool inTeamPossession = obs.PossessingTeam == obs.SelfTeam;
+            bool isBackLineShape = obs.SelfRole is TacticalRole.CenterBack or TacticalRole.FullBack;
             float repulsionRadius = inTeamPossession ? 8.5f : 2.2f;
             float repulsionScale = inTeamPossession ? 1.25f : 0.6f;
             Vector2 repulsion = Vector2.Zero;
             foreach (var mate in obs.VisiblePlayers)
             {
                 if (mate.Team != obs.SelfTeam || mate.Role == TacticalRole.Goalkeeper) continue;
+                if (inTeamPossession && isBackLineShape &&
+                    mate.Role is TacticalRole.CenterBack or TacticalRole.FullBack or TacticalRole.DefensiveMidfielder)
+                {
+                    continue;
+                }
                 Vector2 mateXZ = new(mate.EstimatedPosition.X, mate.EstimatedPosition.Z);
                 Vector2 awayFromMate = selfXZ - mateXZ;
                 float d = awayFromMate.Length();
@@ -5101,16 +5933,14 @@ public sealed class CandidateGenerator : IAiStateResettable
 
             targetSpotXZ += repulsion;
 
-            // Audit F18: positional discipline (player) and positional freedom (team) bound how far a
-            // player strays from the formation anchor when taking up a support spot. At the neutral
-            // baselines (discipline 0.70, freedom 0.55) this allows ~7 m of drift; a free role may roam
-            // further, a disciplined one holds the structure.
-            float anchorDriftMeters = (2.5f + 12f * (1f - obs.SelfTendencies.PositionalDiscipline01))
-                                      * (0.70f + 0.80f * obs.TeamProfile.PositionalFreedom01);
-            Vector2 driftVec = targetSpotXZ - anchorXZ;
+            // Audit F18 + positional discipline: bound how far a player strays from the formation anchor
+            // when taking up a support spot so roles stay in their assigned corridors.
+            float anchorDriftMeters = (1.5f + 6.5f * (1f - obs.SelfTendencies.PositionalDiscipline01))
+                                      * (0.70f + 0.55f * obs.TeamProfile.PositionalFreedom01);
+            Vector2 driftVec = targetSpotXZ - shapeBaseXZ;
             float driftDist = driftVec.Length();
             if (driftDist > anchorDriftMeters && driftDist > 1e-3f)
-                targetSpotXZ = anchorXZ + (driftVec / driftDist) * anchorDriftMeters;
+                targetSpotXZ = shapeBaseXZ + (driftVec / driftDist) * anchorDriftMeters;
 
             // Re-enforce the tactical margin after repulsion when in possession — and only before release: a
             // receiver the ball is travelling to is not dragged back behind a line the law has already judged
@@ -5127,12 +5957,26 @@ public sealed class CandidateGenerator : IAiStateResettable
 
         Vector2 toTarget = targetSpotXZ - selfXZ;
         float distTarget = toTarget.Length();
+        float shapeRampMeters = obs.TacticalJob == TacticalJob.DefensiveLine ? 1.0f : 3.5f;
         Vector2 moveVec = distTarget > 0.45f
-            ? (toTarget / distTarget) * Math.Clamp(distTarget / 3.5f, 0.35f, 1.0f)
+            ? (toTarget / distTarget) * Math.Clamp(distTarget / shapeRampMeters, 0.35f, 1.0f)
             : Vector2.Zero;
 
-        bool shapeSprint = (obs.PossessingTeam == obs.SelfTeam ? distTarget > 8.0f : distTarget > 4.0f) ||
-                           (obs.PossessingTeam != obs.SelfTeam && IsRetreatSprintForced(obs, distTarget));
+        bool ballInOwnThird = obs.PerceivedBallPosition.X * obs.AttackingDirectionX <= -(_pitch.HalfLength / 3f);
+        float defendingSprintThreshold = obs.TacticalJob == TacticalJob.DefensiveLine
+            ? 1.15f
+            : (ballInOwnThird ? 4.5f : 6.5f);
+        bool retreatForced = obs.PossessingTeam != obs.SelfTeam && IsRetreatSprintForced(obs, distTarget);
+        bool shapeSprint = (obs.PossessingTeam == obs.SelfTeam ? distTarget > 8.0f : distTarget > defendingSprintThreshold) ||
+                           retreatForced;
+        if (obs.PossessingTeam != obs.SelfTeam &&
+            obs.TacticalJob != TacticalJob.DefensiveLine &&
+            obs.Stamina01 < 0.30f &&
+            Vector2.Distance(selfXZ, ballXZ) > 18.0f &&
+            !retreatForced)
+        {
+            shapeSprint = false;
+        }
         var shapeCmd = new FootballerCommand(
             moveVec, dirToBall, shapeSprint, false,
             false, false, false, Vector3.Zero, KickIntentType.None, Vector3.UnitX, 0f, 0f);
@@ -5207,8 +6051,21 @@ public sealed class CandidateGenerator : IAiStateResettable
 
             // ai64 (Task 2.1): velocity-matched arrival braking so a fast receiver does not blast past
             // MeetingPointXZ. StrideTouch keeps running unless inside 0.8 m and running across the pass line.
-            bool applyArrivalControl = plan.TouchKind != ReceptionTouchKind.StrideTouch;
-            if (!applyArrivalControl && distance < 0.8f && speed > 1.5f)
+            // Do not brake to a dead stop when chasing a ball travelling away/ahead in the same direction
+            // (e.g. a ToSpace / ToRun ball rolling ahead of the runner): throttling toward 0 m/s prevents
+            // the runner from ever overtaking the rolling ball and turns clean passes into RollPast chases.
+            bool ballAheadAndMovingAway =
+                ballSpeedXZ > 4.0f &&
+                Vector2.Dot(perceivedBallXZ - selfXZ, ballDirXZ) > -0.5f;
+            bool chasingSameDirectionBall =
+                plan.ArrivalSeconds > 0f &&
+                ballSpeedXZ > 4.0f &&
+                distance > ReceptionArrivalDeadbandMeters &&
+                Vector2.Dot(toMeeting / distance, ballDirXZ) > 0.55f &&
+                (ballAheadAndMovingAway || distance > 2.0f);
+            bool applyArrivalControl = plan.TouchKind != ReceptionTouchKind.StrideTouch &&
+                                       !chasingSameDirectionBall;
+            if (!applyArrivalControl && !chasingSameDirectionBall && distance < 0.8f && speed > 1.5f)
             {
                 float alongBallAxis = MathF.Abs(Vector2.Dot(selfVelXZ / speed, ballDirXZ));
                 if (alongBallAxis < 0.5f)
@@ -5222,7 +6079,7 @@ public sealed class CandidateGenerator : IAiStateResettable
                 moveDir = distance > ReceptionArrivalDeadbandMeters
                     ? toMeeting / distance
                     : dirToBall * 0.35f;
-                sprint = plan.Sprint && distance > ReceptionSprintDeadbandMeters;
+                sprint = (plan.Sprint || chasingSameDirectionBall) && distance > ReceptionSprintDeadbandMeters;
             }
             else if (distance <= ReceptionArrivalDeadbandMeters)
             {
@@ -5378,8 +6235,9 @@ public sealed class CandidateGenerator : IAiStateResettable
 
                 urgent = candidate.Action == PressAction.Intercept ||
                          (candidate.Action == PressAction.BlockShot && distance > 1.5f) ||
-                         (distance > 2.5f && candidate.Action is PressAction.SupportPress
-                             or PressAction.Cover or PressAction.Track or PressAction.Drop or PressAction.Screen) ||
+                         (distance > 2.5f && candidate.Action is PressAction.SupportPress or PressAction.Track) ||
+                         (distance > 3.5f && candidate.Action is PressAction.Cover or PressAction.Drop) ||
+                         (distance > 5.0f && candidate.Action == PressAction.Screen) ||
                          IsRetreatSprintForced(obs, distance);
             }
 
@@ -5433,7 +6291,7 @@ public sealed class CandidateGenerator : IAiStateResettable
     /// </summary>
     private static bool IsRetreatSprintForced(in FootballerObservation obs, float distance)
     {
-        if (distance <= 2.0f || obs.TeamTurnover.Response != TurnoverResponse.Retreat) return false;
+        if (distance <= 2.0f || obs.Stamina01 < 0.35f || obs.TeamTurnover.Response != TurnoverResponse.Retreat) return false;
         if (obs.SelfRole is not (TacticalRole.FullBack or TacticalRole.CenterBack
             or TacticalRole.DefensiveMidfielder or TacticalRole.CentralMidfielder or TacticalRole.Winger))
         {
@@ -5650,16 +6508,21 @@ public sealed class CandidateGenerator : IAiStateResettable
         Vector2 ballXZ = new(obs.PerceivedBallPosition.X, obs.PerceivedBallPosition.Z);
         Vector2 toTarget = targetXZ - selfXZ;
         float distance = toTarget.Length();
+        float rampMeters = obs.TacticalJob == TacticalJob.DefensiveLine ? 1.0f : 3.5f;
         Vector2 moveDir = distance > 0.4f
-            ? (toTarget / distance) * Math.Clamp(distance / 3.5f, 0.35f, 1.0f)
+            ? (toTarget / distance) * Math.Clamp(distance / rampMeters, 0.35f, 1.0f)
             : Vector2.Zero;
 
         bool sprint;
-        if (IsDefensiveJob(obs.TacticalJob))
+        if (obs.TacticalJob == TacticalJob.DefensiveLine)
+        {
+            sprint = distance > 1.15f || IsRetreatSprintForced(obs, distance);
+        }
+        else if (IsDefensiveJob(obs.TacticalJob))
         {
             bool ballThreatInOwnHalf = obs.PerceivedBallPosition.X * obs.AttackingDirectionX < 0f &&
                                        obs.PerceivedBallVelocity.X * obs.AttackingDirectionX < -0.5f;
-            sprint = distance > (ballThreatInOwnHalf ? 2.0f : 3.5f) || IsRetreatSprintForced(obs, distance);
+            sprint = distance > (ballThreatInOwnHalf ? 3.0f : 5.0f) || IsRetreatSprintForced(obs, distance);
         }
         else
         {
@@ -5887,25 +6750,30 @@ public sealed class CandidateGenerator : IAiStateResettable
         DefensiveLineBand band = obs.TeamLineBand;
         if (!band.IsValid) return targetXZ;
 
-        float maxAllowedProj = band.MaxProjX;
+        bool isBackLine = obs.SelfRole is TacticalRole.CenterBack or TacticalRole.FullBack;
+        float backLineAllowance = obs.SelfRole == TacticalRole.CenterBack ? 2.5f : 4.0f;
+
+        float maxAllowedProj = band.LineCeilingProjX;
         if (obs.TacticalJob == TacticalJob.Marker)
         {
             float ballProj = obs.PerceivedBallPosition.X * obs.AttackingDirectionX;
+            float referenceProj = ballProj;
             if (obs.JobTargetPlayerId is int targetId &&
                 TryGetVisibleEntity(obs, targetId, out Vector2 threatXZ, out _))
             {
-                float threatProj = threatXZ.X * obs.AttackingDirectionX;
-                maxAllowedProj = MathF.Max(band.MaxProjX, threatProj);
+                referenceProj = threatXZ.X * obs.AttackingDirectionX;
             }
-            else
-            {
-                maxAllowedProj = MathF.Max(band.MaxProjX, ballProj);
-            }
+
+            maxAllowedProj = isBackLine
+                ? MathF.Min(band.ProjX + backLineAllowance, MathF.Max(band.ProjX, referenceProj))
+                : MathF.Max(band.ProjX, referenceProj);
         }
         else if (obs.TacticalJob == TacticalJob.CoverDefender)
         {
             float ballProj = obs.PerceivedBallPosition.X * obs.AttackingDirectionX;
-            maxAllowedProj = MathF.Max(band.MaxProjX, ballProj);
+            maxAllowedProj = isBackLine
+                ? MathF.Min(band.ProjX + backLineAllowance, MathF.Max(band.ProjX, ballProj))
+                : MathF.Max(band.ProjX, ballProj);
         }
 
         float targetProj = targetXZ.X * obs.AttackingDirectionX;
@@ -6131,13 +6999,18 @@ public sealed class CandidateGenerator : IAiStateResettable
                 oppVelocityXZ *= PassSuccessModel.OpponentSprintSpeed / speed;
             int positions = speed >= LaneProjectionMinSpeedMetersPerSecond ? 2 : 1;
 
+            // ai79 2.4: PassSuccessModel callers (chargeUncertainty == true) scale projection lookahead with
+            // pass distance (0.35..0.65 s) so 18-25 m corridors see defenders stepping into the lane.
+            float horizonSeconds = chargeUncertainty
+                ? Math.Clamp(segLen / 28f, LaneProjectionHorizonSeconds, 0.65f)
+                : LaneProjectionHorizonSeconds;
             float ratio = 1f;
             for (int position = 0; position < positions; position++)
             {
                 if (position == 0 && pastTargetUpLaneSprinter) continue;
                 Vector2 pointXZ = position == 0
                     ? oppXZ
-                    : oppXZ + oppVelocityXZ * LaneProjectionHorizonSeconds;
+                    : oppXZ + oppVelocityXZ * horizonSeconds;
                 Vector2 sampleRel = pointXZ - fromXZ;
                 float sampleProj = Vector2.Dot(sampleRel, segDir);
                 if (sampleProj <= 0.4f || sampleProj >= segLen - 0.3f) continue;

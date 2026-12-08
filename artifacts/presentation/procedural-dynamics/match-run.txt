@@ -1,0 +1,7 @@
+﻿Command: Godot_v4.7.2-stable_mono_win64_console.exe --path src/FootballSim.Godot --scene res://MainMatchScene.tscn --resolution 1280x720 --windowed --disable-vsync --quit-after 900
+Captured: 2026-11-26T15:27:41.1250714+03:00
+SimulationVersion: check on-screen tag; presentation-only change
+---
+Godot Engine v4.7.2.stable.mono.official.ed1daf0bf - https://godotengine.org
+Vulkan 1.4.359 - Forward+ - Using Device #0: AMD - AMD Radeon RX 7800 XT
+

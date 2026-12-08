@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using System.Threading.Tasks;
 using Xunit;
 using Xunit.Abstractions;
 using FootballSim;
@@ -236,16 +237,21 @@ public sealed class ReplayAndCoverageTests
     /// </list>
     /// </summary>
     [Fact]
+    [Trait("Category", "Slow")]
     public void F23_MultiSeedTacticalReport_HoldsAcrossTheSeedSet()
     {
         ulong[] seeds = { 2026UL, 4242UL, 91UL, 777UL };
-        var failures = new List<string>();
-        var widthDifferences = new List<float>();
-        int totalShots = 0;
-        int quietSeeds = 0;
+        var seedResults = new (
+            ulong Seed,
+            bool Completed,
+            float ClockSeconds,
+            MatchAnalyticsSummary Analytics,
+            int RequestedKicks,
+            int ExecutedKicks)[seeds.Length];
 
-        foreach (ulong seed in seeds)
+        Parallel.For(0, seeds.Length, i =>
         {
+            ulong seed = seeds[i];
             var sim = new MatchSimulationEngine(new PreMatchConfig
             {
                 Seed = seed,
@@ -278,15 +284,35 @@ public sealed class ReplayAndCoverageTests
                 }
             }
 
-            MatchAnalyticsSummary a = sim.Analytics;
-            bool completed = sim.Rules.Phase == MatchPhase.FullTime;
+            seedResults[i] = (
+                seed,
+                sim.Rules.Phase == MatchPhase.FullTime,
+                sim.Rules.MatchClockSeconds,
+                sim.Analytics,
+                requestedKicks,
+                executedKicks);
+        });
+
+        var failures = new List<string>();
+        var widthDifferences = new List<float>(seeds.Length);
+        int totalShots = 0;
+        int quietSeeds = 0;
+
+        foreach (var r in seedResults)
+        {
+            ulong seed = r.Seed;
+            MatchAnalyticsSummary a = r.Analytics;
+            bool completed = r.Completed;
+            int requestedKicks = r.RequestedKicks;
+            int executedKicks = r.ExecutedKicks;
+
             // A4: the profile comparison is made on the possession-scoped span, the shape a team holds
             // with the ball. The unconditional span is reported beside it.
             float widthDifference = a.HomeAttackingWidthMeters - a.AwayAttackingWidthMeters;
             widthDifferences.Add(widthDifference);
 
             _output.WriteLine(
-                $"Seed {seed}: FT={completed} clock={sim.Rules.MatchClockSeconds:F1}s " +
+                $"Seed {seed}: FT={completed} clock={r.ClockSeconds:F1}s " +
                 $"score={a.HomeGoals}-{a.AwayGoals} width={a.HomeAttackingWidthMeters:F1}/{a.AwayAttackingWidthMeters:F1}m " +
                 $"(all-tick {a.HomeAverageTeamWidthMeters:F1}/{a.AwayAverageTeamWidthMeters:F1}m) " +
                 $"passes={a.HomePassesAttempted}/{a.AwayPassesAttempted} completed={a.HomePassesCompleted}/{a.AwayPassesCompleted} " +

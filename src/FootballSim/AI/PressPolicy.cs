@@ -246,13 +246,13 @@ public static class PressPolicy
     public const float JockeyBypassRisk = 0.30f;
 
     /// <summary>Base score of the screen act, before the shadow it casts and the travel to it (A6.2).</summary>
-    private const float ScreenBaseScore = 0.90f;
+    private const float ScreenBaseScore = 1.03f;
 
     /// <summary>How much of the shadow a screening point casts the screen's score carries.</summary>
-    private const float ScreenShadowWeight = 0.16f;
+    private const float ScreenShadowWeight = 0.12f;
 
     /// <summary>How much travelling to a screening point costs, per unit of <see cref="ScreenTravelReferenceMeters"/>.</summary>
-    private const float ScreenTravelWeight = 0.05f;
+    private const float ScreenTravelWeight = 0.08f;
 
     /// <summary>Distance over which the screen's travel cost is charged.</summary>
     private const float ScreenTravelReferenceMeters = 30f;
@@ -362,7 +362,10 @@ public static class PressPolicy
     public const float InterceptRayMaxDistanceMeters = 14f;
 
     /// <summary>Maximum perpendicular distance from the carrier-to-goal ray for a defender to block a shot.</summary>
-    public const float ShotBlockRayMaxDistanceMeters = 7f;
+    public const float ShotBlockRayMaxDistanceMeters = 4.0f;
+
+    /// <summary>Maximum carrier-to-goal distance at which a non-presser steps onto the ray to block a shot.</summary>
+    private const float ShotBlockActivationRangeMeters = 19.5f;
 
     // ---------------------------------------------------------------------------------------------
     // Builders.
@@ -430,7 +433,7 @@ public static class PressPolicy
                               obs.Calls.Kind == TeamCallKind.Cover;
         float bypass = BypassRisk(
             obs, presserXZ, carrierXZ, carrierId, hasCarrier, goalSide, pitch);
-        float danger = Clamp01(1f - Vector2.Distance(carrierXZ, ownGoalXZ) / pitch.HalfLength);
+        float danger = Clamp01(1f - Vector2.Distance(carrierXZ, ownGoalXZ) / (pitch.HalfLength * 1.65f));
         PressEvidence evidence = ReadEvidence(obs, hasCarrier, carrierVel, carrierXZ, ballXZ, pitch);
 
         float urgency = Clamp01(
@@ -636,37 +639,45 @@ public static class PressPolicy
             runner.Team != obs.SelfTeam)
         {
             Vector2 runnerXZ = new(runner.EstimatedPosition.X, runner.EstimatedPosition.Z);
-            Vector2 runnerVel = new(runner.EstimatedVelocity.X, runner.EstimatedVelocity.Z);
-            Vector2 runnerGoalSide = GoalSideXZ(runnerXZ, obs, pitch);
-            Vector2 target = ClampToPitch(
-                runnerXZ + runnerVel * 0.12f + runnerGoalSide * TrackStandoffMeters, pitch);
-            float shadow = CoverShadow01(
-                target, situation, obs.VisiblePlayers, obs.SelfTeam, obs.AttackingDirectionX, pitch);
-            buffer[count++] = new PressCandidate(
-                PressAction.Track, target, marked,
-                0.97f + 0.15f * shadow - 0.05f * Clamp01(carrierDistance / 40f),
-                shadow, IsPrimary: false);
-            if (count >= buffer.Length) return count;
-        }
+            bool isBackLine = obs.SelfRole is TacticalRole.CenterBack or TacticalRole.FullBack;
+            float runnerProj = runnerXZ.X * obs.AttackingDirectionX;
+            bool skipTrack = isBackLine &&
+                             obs.TeamLineBand.IsValid &&
+                             runnerProj > -pitch.HalfLength + 18.0f &&
+                             runnerProj > obs.TeamLineBand.ProjX + DefensiveLineModel.BackLineMarkerReleaseAheadMeters;
 
-        if (obs.TacticalJob == TacticalJob.DefensiveLine && situation.BypassRisk01 >= DropBypassRisk)
-        {
-            Vector2 anchor = obs.TacticalJobAnchor is Vector3 line
-                ? new Vector2(line.X, line.Z)
-                : selfXZ;
-            Vector2 target = ClampToPitch(
-                anchor - new Vector2(obs.AttackingDirectionX * DropMeters, 0f), pitch);
-            buffer[count++] = new PressCandidate(
-                PressAction.Drop, target, 0,
-                0.90f + 0.12f * situation.BypassRisk01, 0f, IsPrimary: false);
-            if (count >= buffer.Length) return count;
+            if (!skipTrack)
+            {
+                Vector2 runnerVel = new(runner.EstimatedVelocity.X, runner.EstimatedVelocity.Z);
+                Vector2 runnerGoalSide = GoalSideXZ(runnerXZ, obs, pitch);
+                Vector2 target = ClampToPitch(
+                    runnerXZ + runnerVel * 0.12f + runnerGoalSide * TrackStandoffMeters, pitch);
+
+                if (isBackLine && obs.TeamLineBand.IsValid)
+                {
+                    float maxTrackProj = obs.TeamLineBand.ProjX +
+                        (obs.SelfRole == TacticalRole.CenterBack ? 2.5f : 4.0f);
+                    if (target.X * obs.AttackingDirectionX > maxTrackProj)
+                        target.X = obs.AttackingDirectionX * maxTrackProj;
+                }
+
+                float shadow = CoverShadow01(
+                    target, situation, obs.VisiblePlayers, obs.SelfTeam, obs.AttackingDirectionX, pitch);
+                buffer[count++] = new PressCandidate(
+                    PressAction.Track, target, marked,
+                    0.97f + 0.15f * shadow - 0.05f * Clamp01(carrierDistance / 40f),
+                    shadow, IsPrimary: false);
+                if (count >= buffer.Length) return count;
+            }
         }
 
         bool screenEligibleRole = obs.SelfRole is TacticalRole.DefensiveMidfielder or TacticalRole.CentralMidfielder ||
             (obs.SelfRole is TacticalRole.Winger or TacticalRole.FullBack && carrierDistance <= 16f);
         if (obs.TacticalJob == TacticalJob.Shape &&
             screenEligibleRole &&
-            TryFindScreen(obs, situation, pitch, out Vector2 screenXZ, out int screenId, out float shadow01))
+            carrierDistance <= 24f &&
+            TryFindScreen(obs, situation, pitch, out Vector2 screenXZ, out int screenId, out float shadow01) &&
+            (Vector2.Distance(selfXZ, screenXZ) <= 14.0f || carrierDistance <= 14.0f))
         {
             float travel = Clamp01(Vector2.Distance(selfXZ, screenXZ) / ScreenTravelReferenceMeters);
             buffer[count++] = new PressCandidate(
@@ -967,8 +978,38 @@ public static class PressPolicy
         shadow01 = 0f;
         if (!situation.HasCarrier) return false;
 
+        Vector2 selfXZ = new(obs.SelfPosition.X, obs.SelfPosition.Z);
+        if (Vector2.DistanceSquared(selfXZ, situation.CarrierXZ) > 26f * 26f)
+            return false;
+
         Vector2 goalSide = GoalSideXZ(situation.CarrierXZ, obs, pitch);
         IReadOnlyList<PerceivedEntity> visible = obs.VisiblePlayers;
+
+        // AI77 (P1-3): pre-filter eligible screening teammates once before scanning receivers to avoid O(V^2).
+        Span<Vector2> matePositions = stackalloc Vector2[8];
+        Span<int> mateIds = stackalloc int[8];
+        int mateCount = 0;
+        float mateRangeSq = (ScreenDangerMeters + 4f) * (ScreenDangerMeters + 4f);
+        for (int m = 0; m < visible.Count; m++)
+        {
+            PerceivedEntity mate = visible[m];
+            if (mate.Team != obs.SelfTeam ||
+                mate.PlayerId == obs.SelfId ||
+                mate.PlayerId == situation.PresserId ||
+                mate.Role is not (TacticalRole.DefensiveMidfielder or TacticalRole.CentralMidfielder or TacticalRole.Winger))
+                continue;
+
+            Vector2 mateXZ = new(mate.EstimatedPosition.X, mate.EstimatedPosition.Z);
+            float distSq = Vector2.DistanceSquared(mateXZ, situation.CarrierXZ);
+            if (distSq <= 2.5f * 2.5f || distSq > mateRangeSq) continue;
+
+            matePositions[mateCount] = mateXZ;
+            mateIds[mateCount] = mate.PlayerId;
+            mateCount++;
+            if (mateCount >= matePositions.Length) break;
+        }
+
+        float bestScore = 0f;
         float bestDanger = 0f;
         Vector2 bestReceiver = default;
 
@@ -985,8 +1026,36 @@ public static class PressPolicy
 
             float centrality = 1f - 0.35f * Clamp01(MathF.Abs(receiverXZ.Y) / pitch.HalfWidth);
             float danger = Clamp01(forward / ScreenDangerMeters) * centrality;
-            if (danger <= bestDanger + 1e-5f) continue;
+            if (danger <= bestScore + 1e-5f) continue;
 
+            Vector2 candidateScreenXZ = ClampToPitch(
+                situation.CarrierXZ + (receiverXZ - situation.CarrierXZ) * ScreenFraction, pitch);
+            float distToScreenPoint = Vector2.Distance(selfXZ, candidateScreenXZ);
+            float score = danger * (1f - 0.45f * Clamp01(distToScreenPoint / 22f));
+            if (score <= bestScore + 1e-5f) continue;
+
+            bool alreadyScreened = false;
+            if (mateCount > 0)
+            {
+                Vector2 laneMidpoint = (situation.CarrierXZ + receiverXZ) * 0.5f;
+                float selfDistToMidSq = Vector2.DistanceSquared(selfXZ, laneMidpoint);
+                for (int m = 0; m < mateCount; m++)
+                {
+                    Vector2 mateXZ = matePositions[m];
+                    if (LaneBlockage(mateXZ, situation.CarrierXZ, receiverXZ) < 0.55f) continue;
+
+                    float mateDistToMidSq = Vector2.DistanceSquared(mateXZ, laneMidpoint);
+                    if (mateDistToMidSq < selfDistToMidSq - 0.5f ||
+                        (MathF.Abs(mateDistToMidSq - selfDistToMidSq) <= 0.5f && mateIds[m] < obs.SelfId))
+                    {
+                        alreadyScreened = true;
+                        break;
+                    }
+                }
+            }
+            if (alreadyScreened) continue;
+
+            bestScore = score;
             bestDanger = danger;
             bestReceiver = receiverXZ;
             receiverId = entity.PlayerId;
@@ -1011,8 +1080,9 @@ public static class PressPolicy
         float projection = Vector2.Dot(pointXZ - fromXZ, direction);
         if (projection <= 0.5f || projection >= length) return 0f;
 
-        float perpendicular = Vector2.Distance(pointXZ, fromXZ + direction * projection);
-        return Clamp01(1f - perpendicular / CoverCorridorMeters);
+        float perpendicularSq = Vector2.DistanceSquared(pointXZ, fromXZ + direction * projection);
+        if (perpendicularSq >= CoverCorridorMeters * CoverCorridorMeters) return 0f;
+        return Clamp01(1f - MathF.Sqrt(perpendicularSq) / CoverCorridorMeters);
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -1039,15 +1109,28 @@ public static class PressPolicy
     /// This is the whole "an unsupported press can lose to delay" rule, expressed as a distance rather than
     /// as a different action, because the act — closing the carrier down — is the same either way.
     /// </summary>
-    public static float PressStandoffFor(in PressSituation situation) => situation.Turnover switch
+    public static float PressStandoffFor(in PressSituation situation)
     {
-        TurnoverResponse.CounterPress => PressStandoffMeters,
-        TurnoverResponse.Retreat => RetreatStandoffMeters,
-        TurnoverResponse.DelayRecover => DelayStandoffMeters,
-        _ => !situation.HasCoverBehind && situation.BypassRisk01 > JockeyBypassRisk
-            ? DelayStandoffMeters
-            : PressStandoffMeters
-    };
+        float standoff = situation.Turnover switch
+        {
+            TurnoverResponse.CounterPress => PressStandoffMeters,
+            TurnoverResponse.Retreat => RetreatStandoffMeters,
+            TurnoverResponse.DelayRecover => DelayStandoffMeters,
+            _ => !situation.HasCoverBehind && situation.BypassRisk01 > JockeyBypassRisk
+                ? DelayStandoffMeters
+                : PressStandoffMeters
+        };
+
+        bool ownBoxDanger = situation.Danger01 >= 0.80f;
+        if (situation.Evidence.Touchline01 >= 0.55f ||
+            (situation.Turnover != TurnoverResponse.Retreat &&
+             (situation.Evidence.Touchline01 >= 0.40f || (ownBoxDanger && situation.HasCoverBehind))))
+        {
+            standoff = MathF.Min(standoff, 1.55f);
+        }
+
+        return standoff;
+    }
 
     /// <summary>The direction from a point toward this player's own goal.</summary>
     public static Vector2 GoalSideXZ(Vector2 fromXZ, in FootballerObservation obs, PitchDimensions pitch) =>
@@ -1087,7 +1170,7 @@ public static class PressPolicy
         if (Vector2.Distance(situation.CarrierXZ, ownGoalXZ) <= 22.0f)
             return false;
 
-        if (situation.Evidence.Touchline01 >= 0.70f && situation.HasCoverBehind)
+        if (situation.Evidence.Touchline01 >= 0.55f && situation.HasCoverBehind)
             return false;
 
         Vector2 ballXZ = new(obs.PerceivedBallPosition.X, obs.PerceivedBallPosition.Z);
@@ -1172,7 +1255,13 @@ public static class PressPolicy
         float selfProj = Vector2.Dot(selfXZ - ballXZ, ballDir);
         float clampedProj = Math.Clamp(selfProj, 0f, MathF.Max(0f, stopDist));
         float selfRayDist = Vector2.Distance(selfXZ, ballXZ + ballDir * clampedProj);
-        if (selfRayDist > InterceptRayMaxDistanceMeters) return false;
+        float maxRayDist = obs.SelfRole switch
+        {
+            TacticalRole.CenterBack => 5.5f,
+            TacticalRole.FullBack => 7.0f,
+            _ => InterceptRayMaxDistanceMeters
+        };
+        if (selfRayDist > maxRayDist) return false;
 
         if (!TimeToReachModel.TrySolveDeceleratingIntercept(
                 ReachKinematics.FromObservation(obs),
@@ -1201,6 +1290,23 @@ public static class PressPolicy
         interceptXZ = ClampToPitch(meetingXZ, pitch);
 
         float myDistToIntercept = Vector2.Distance(selfXZ, interceptXZ);
+        if (obs.SelfRole is TacticalRole.CenterBack or TacticalRole.FullBack)
+        {
+            float interceptProj = interceptXZ.X * obs.AttackingDirectionX;
+            bool inOwnBox = interceptProj <= -pitch.HalfLength + 18.0f;
+            float maxTravelDist = obs.SelfRole == TacticalRole.CenterBack ? 6.0f : 8.0f;
+            if (!inOwnBox && myDistToIntercept > maxTravelDist)
+                return false;
+
+            if (obs.TeamLineBand.IsValid)
+            {
+                float zoneAhead = obs.SelfRole == TacticalRole.CenterBack
+                    ? DefensiveLineModel.CbZoneAheadOfBandMeters
+                    : DefensiveLineModel.FbZoneAheadOfBandMeters;
+                if (interceptProj > obs.TeamLineBand.ProjX + zoneAhead)
+                    return false;
+            }
+        }
         float responderDist = situation.PresserId > 0 && situation.PresserId != obs.SelfId
             ? Vector2.Distance(situation.PresserXZ, interceptXZ)
             : float.MaxValue;
@@ -1219,9 +1325,15 @@ public static class PressPolicy
             if (mate.Team != obs.SelfTeam || mate.Role == TacticalRole.Goalkeeper) continue;
             if (mate.PlayerId == obs.SelfId || mate.PlayerId == situation.PresserId) continue;
 
+            float mateMaxRayDist = mate.Role switch
+            {
+                TacticalRole.CenterBack => 5.5f,
+                TacticalRole.FullBack => 7.0f,
+                _ => InterceptRayMaxDistanceMeters
+            };
             Vector2 mateXZ = new(mate.EstimatedPosition.X, mate.EstimatedPosition.Z);
             float mateProj = Math.Clamp(Vector2.Dot(mateXZ - ballXZ, ballDir), 0f, MathF.Max(0f, stopDist));
-            if (Vector2.Distance(mateXZ, ballXZ + ballDir * mateProj) > InterceptRayMaxDistanceMeters) continue;
+            if (Vector2.Distance(mateXZ, ballXZ + ballDir * mateProj) > mateMaxRayDist) continue;
 
             float mateDist = Vector2.Distance(mateXZ, interceptXZ);
             if (mateDist > myDistToIntercept + 1.5f) continue;
@@ -1257,16 +1369,17 @@ public static class PressPolicy
         Vector2 ownGoalXZ = new(-obs.AttackingDirectionX * pitch.HalfLength, 0f);
         Vector2 seg = ownGoalXZ - situation.CarrierXZ;
         float segLen = seg.Length();
-        if (segLen < 2.5f || segLen > ActionValueScale.ShotRangeMeters) return false;
+        if (segLen < 2.5f || segLen > ShotBlockActivationRangeMeters) return false;
 
         Vector2 segDir = seg / segLen;
 
-        // If the primary presser already sits goal-side directly on the shooting ray, the lane is contested.
+        // If the primary presser already sits goal-side close to the shooting ray and carrier, the lane is contested.
         if (situation.PresserId > 0)
         {
             float presserT = Vector2.Dot(situation.PresserXZ - situation.CarrierXZ, segDir);
             if (presserT > 0.3f && presserT < segLen - 0.5f &&
-                Vector2.Distance(situation.PresserXZ, situation.CarrierXZ + segDir * presserT) <= 1.3f)
+                Vector2.Distance(situation.PresserXZ, situation.CarrierXZ + segDir * presserT) <= 2.2f &&
+                Vector2.Distance(situation.PresserXZ, situation.CarrierXZ) <= 3.5f)
             {
                 return false;
             }
@@ -1359,7 +1472,10 @@ public static class PressPolicy
         int? presserId,
         int? carrierId,
         int? humanPlayerId,
-        PitchDimensions? pitch = null)
+        PitchDimensions? pitch = null,
+        DefensiveLineBand lineBand = default,
+        float attackDirX = 0f,
+        TeamFormation? formation = null)
     {
         if (presserId is not int presser || carrierId is not int carrier) return 0;
         PitchDimensions activePitch = pitch ?? DefaultPitch;
@@ -1379,6 +1495,38 @@ public static class PressPolicy
 
         if (!found) return 0;
 
+        bool enforceZoneLeash = attackDirX != 0f;
+        float carrierProj = enforceZoneLeash ? carrierXZ.X * attackDirX : 0f;
+        bool hasNonCbSupport = false;
+        if (enforceZoneLeash)
+        {
+            for (int i = 0; i < players.Count; i++)
+            {
+                FootballerState candidate = players[i];
+                if (candidate.Team != team || !candidate.IsActiveOnPitch) continue;
+                if (candidate.Id == presser || candidate.Id == humanPlayerId) continue;
+                if (candidate.Role == TacticalRole.CenterBack) continue;
+                if (!IsSupportEligible(candidate.Role, carrierXZ, activePitch, attackDirX)) continue;
+                if (candidate.Role == TacticalRole.FullBack)
+                {
+                    float fbSlotZ = formation is not null && formation.TryGetWorldAnchor(candidate.Id, attackDirX, out Vector3 worldSlot)
+                        ? worldSlot.Z
+                        : (candidate.TacticalAnchor == Vector3.Zero
+                            ? candidate.Position.Z
+                            : candidate.TacticalAnchor.Z);
+                    if (!IsFullBackSupportInZone(carrierXZ, fbSlotZ, lineBand, carrierProj))
+                        continue;
+                }
+
+                Vector2 pXZ = new(candidate.Position.X, candidate.Position.Z);
+                if (Vector2.Distance(pXZ, carrierXZ) <= SupportEngageMeters)
+                {
+                    hasNonCbSupport = true;
+                    break;
+                }
+            }
+        }
+
         int bestId = 0;
         float bestDistance = float.MaxValue;
 
@@ -1387,7 +1535,47 @@ public static class PressPolicy
             FootballerState player = players[i];
             if (player.Team != team || !player.IsActiveOnPitch) continue;
             if (player.Id == presser || player.Id == humanPlayerId) continue;
-            if (!IsSupportEligible(player.Role, carrierXZ, activePitch)) continue;
+            if (!IsSupportEligible(player.Role, carrierXZ, activePitch, attackDirX)) continue;
+
+            if (enforceZoneLeash)
+            {
+                float slotZ = formation is not null && formation.TryGetWorldAnchor(player.Id, attackDirX, out Vector3 worldSlot)
+                    ? worldSlot.Z
+                    : (player.TacticalAnchor == Vector3.Zero ? player.Position.Z : player.TacticalAnchor.Z);
+                if (player.Role == TacticalRole.CenterBack)
+                {
+                    if (!DefensiveLineModel.IsInsideBackLineZone(
+                            TacticalRole.CenterBack, carrierXZ, slotZ, lineBand, attackDirX, activePitch.HalfLength))
+                        continue;
+
+                    if (carrierProj > -18.0f && hasNonCbSupport)
+                        continue;
+
+                    int totalBackLine = 0;
+                    int otherBackLineHolding = 0;
+                    float lineLimit = lineBand.IsValid
+                        ? lineBand.ProjX + DefensiveLineModel.FbZoneAheadOfBandMeters
+                        : -14.0f;
+                    for (int j = 0; j < players.Count; j++)
+                    {
+                        FootballerState mate = players[j];
+                        if (mate.Team != team || !mate.IsActiveOnPitch) continue;
+                        if (mate.Role is not (TacticalRole.CenterBack or TacticalRole.FullBack)) continue;
+                        totalBackLine++;
+                        if (mate.Id == presser || mate.Id == player.Id) continue;
+                        if (mate.Position.X * attackDirX <= lineLimit)
+                            otherBackLineHolding++;
+                    }
+                    int requiredHolding = totalBackLine >= 3 ? 2 : 1;
+                    if (totalBackLine >= 2 && otherBackLineHolding < requiredHolding)
+                        continue;
+                }
+                else if (player.Role == TacticalRole.FullBack)
+                {
+                    if (!IsFullBackSupportInZone(carrierXZ, slotZ, lineBand, carrierProj))
+                        continue;
+                }
+            }
 
             Vector2 playerXZ = new(player.Position.X, player.Position.Z);
             float distance = Vector2.Distance(playerXZ, carrierXZ);
@@ -1411,12 +1599,76 @@ public static class PressPolicy
     {
         int bestId = 0;
         float bestDistance = float.MaxValue;
+        bool enforceZoneLeash = obs.TeamLineBand.IsValid && obs.AttackingDirectionX != 0f;
+        float carrierProj = carrierXZ.X * obs.AttackingDirectionX;
 
-        if (IsSupportEligible(obs.SelfRole, carrierXZ, pitch) && obs.SelfId != presserId)
+        bool hasNonCbSupport = false;
+        if (enforceZoneLeash)
         {
-            bestId = obs.SelfId;
-            bestDistance = Vector2.Distance(
-                new Vector2(obs.SelfPosition.X, obs.SelfPosition.Z), carrierXZ);
+            if (obs.SelfId != presserId &&
+                obs.SelfRole != TacticalRole.CenterBack &&
+                IsSupportEligible(obs.SelfRole, carrierXZ, pitch, obs.AttackingDirectionX) &&
+                (obs.SelfRole != TacticalRole.FullBack ||
+                 IsFullBackSupportInZone(carrierXZ,
+                     obs.TacticalAnchorPosition == Vector3.Zero ? obs.SelfPosition.Z : obs.TacticalAnchorPosition.Z,
+                     obs.TeamLineBand, carrierProj)) &&
+                Vector2.Distance(new Vector2(obs.SelfPosition.X, obs.SelfPosition.Z), carrierXZ) <= SupportEngageMeters)
+            {
+                hasNonCbSupport = true;
+            }
+            else
+            {
+                IReadOnlyList<PerceivedEntity> mates = obs.VisiblePlayers;
+                for (int i = 0; i < mates.Count; i++)
+                {
+                    PerceivedEntity entity = mates[i];
+                    if (entity.Team != obs.SelfTeam || entity.PlayerId == presserId) continue;
+                    if (entity.Role == TacticalRole.CenterBack) continue;
+                    if (!IsSupportEligible(entity.Role, carrierXZ, pitch, obs.AttackingDirectionX)) continue;
+                    if (entity.Role == TacticalRole.FullBack &&
+                        !IsFullBackSupportInZone(carrierXZ, entity.EstimatedPosition.Z, obs.TeamLineBand, carrierProj))
+                    {
+                        continue;
+                    }
+
+                    Vector2 mateXZ = new(entity.EstimatedPosition.X, entity.EstimatedPosition.Z);
+                    if (Vector2.Distance(mateXZ, carrierXZ) <= SupportEngageMeters)
+                    {
+                        hasNonCbSupport = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (obs.SelfId != presserId && IsSupportEligible(obs.SelfRole, carrierXZ, pitch, obs.AttackingDirectionX))
+        {
+            bool allowed = true;
+            if (enforceZoneLeash)
+            {
+                float selfSlotZ = obs.TacticalAnchorPosition == Vector3.Zero
+                    ? obs.SelfPosition.Z
+                    : obs.TacticalAnchorPosition.Z;
+                if (obs.SelfRole == TacticalRole.CenterBack)
+                {
+                    allowed = DefensiveLineModel.IsInsideBackLineZone(
+                                  TacticalRole.CenterBack, carrierXZ, selfSlotZ,
+                                  obs.TeamLineBand, obs.AttackingDirectionX, pitch.HalfLength) &&
+                              !(carrierProj > -18.0f && hasNonCbSupport) &&
+                              HasRequiredBackLineHoldingFromObs(obs, presserId, obs.SelfId);
+                }
+                else if (obs.SelfRole == TacticalRole.FullBack)
+                {
+                    allowed = IsFullBackSupportInZone(carrierXZ, selfSlotZ, obs.TeamLineBand, carrierProj);
+                }
+            }
+
+            if (allowed)
+            {
+                bestId = obs.SelfId;
+                bestDistance = Vector2.Distance(
+                    new Vector2(obs.SelfPosition.X, obs.SelfPosition.Z), carrierXZ);
+            }
         }
 
         IReadOnlyList<PerceivedEntity> visible = obs.VisiblePlayers;
@@ -1425,7 +1677,27 @@ public static class PressPolicy
             PerceivedEntity entity = visible[i];
             if (entity.Team != obs.SelfTeam) continue;
             if (entity.PlayerId == presserId) continue;
-            if (!IsSupportEligible(entity.Role, carrierXZ, pitch)) continue;
+            if (!IsSupportEligible(entity.Role, carrierXZ, pitch, obs.AttackingDirectionX)) continue;
+
+            if (enforceZoneLeash)
+            {
+                if (entity.Role == TacticalRole.CenterBack)
+                {
+                    if (!DefensiveLineModel.IsInsideBackLineZone(
+                            TacticalRole.CenterBack, carrierXZ, entity.EstimatedPosition.Z,
+                            obs.TeamLineBand, obs.AttackingDirectionX, pitch.HalfLength))
+                        continue;
+                    if (carrierProj > -18.0f && hasNonCbSupport)
+                        continue;
+                    if (!HasRequiredBackLineHoldingFromObs(obs, presserId, entity.PlayerId))
+                        continue;
+                }
+                else if (entity.Role == TacticalRole.FullBack)
+                {
+                    if (!IsFullBackSupportInZone(carrierXZ, entity.EstimatedPosition.Z, obs.TeamLineBand, carrierProj))
+                        continue;
+                }
+            }
 
             Vector2 mateXZ = new(entity.EstimatedPosition.X, entity.EstimatedPosition.Z);
             float distance = Vector2.Distance(mateXZ, carrierXZ);
@@ -1440,15 +1712,106 @@ public static class PressPolicy
         return bestId;
     }
 
+    private static bool IsFullBackSupportInZone(
+        Vector2 carrierXZ,
+        float slotZ,
+        in DefensiveLineBand lineBand,
+        float carrierProj)
+    {
+        bool sameFlank = (slotZ != 0f && MathF.Sign(carrierXZ.Y) == MathF.Sign(slotZ)) ||
+                         MathF.Abs(carrierXZ.Y - slotZ) <= DefensiveLineModel.FbZoneMaxLateralFromSlotMeters;
+        bool depthOk = !lineBand.IsValid || carrierProj <= lineBand.ProjX + DefensiveLineModel.FbZoneAheadOfBandMeters;
+        return sameFlank && depthOk;
+    }
+
+    private static bool HasRequiredBackLineHoldingFromObs(in FootballerObservation obs, int presserId, int excludeId)
+    {
+        float lineLimit = obs.TeamLineBand.IsValid
+            ? obs.TeamLineBand.ProjX + DefensiveLineModel.FbZoneAheadOfBandMeters
+            : -14.0f;
+        int totalBackLine = 0;
+        int count = 0;
+
+        if (obs.SelfRole is TacticalRole.CenterBack or TacticalRole.FullBack)
+        {
+            totalBackLine++;
+            if (obs.SelfId != presserId &&
+                obs.SelfId != excludeId &&
+                obs.SelfPosition.X * obs.AttackingDirectionX <= lineLimit)
+            {
+                count++;
+            }
+        }
+
+        IReadOnlyList<PerceivedEntity> visible = obs.VisiblePlayers;
+        for (int i = 0; i < visible.Count; i++)
+        {
+            PerceivedEntity entity = visible[i];
+            if (entity.Team != obs.SelfTeam) continue;
+            if (entity.Role is not (TacticalRole.CenterBack or TacticalRole.FullBack)) continue;
+            totalBackLine++;
+            if (entity.PlayerId == presserId || entity.PlayerId == excludeId) continue;
+            if (entity.EstimatedPosition.X * obs.AttackingDirectionX <= lineLimit)
+                count++;
+        }
+
+        if (totalBackLine < 2) return true;
+        int requiredHolding = totalBackLine >= 3 ? 2 : 1;
+        return count >= requiredHolding;
+    }
+
     /// <summary>
-    /// Phase 3 (D5): roles allowed to step in as the second defender — central defenders, holding and
-    /// central midfielders (outside touchline trap lanes where the line acts as second defender and CMs
-    /// screen the exit), plus full-backs when the carrier is in the wide channel (|Z| >= 12 m).
+    /// Phase 3 (D5) + AI76: roles allowed to step in as the second defender — central defenders (zonal/line
+    /// gated in <see cref="ElectSupportPresser"/>), holding midfielders, central midfielders (outside touchline
+    /// trap lanes where the line acts as second defender and CMs screen the exit), full-backs on their own
+    /// wide channel (<c>|Z| >= 12 m</c>), and wingers in the wide channel when defending in the own half.
     /// </summary>
-    private static bool IsSupportEligible(TacticalRole role, Vector2 carrierXZ, PitchDimensions pitch) =>
+    private static bool IsSupportEligible(TacticalRole role, Vector2 carrierXZ, PitchDimensions pitch, float attackDirX = 0f) =>
         role is TacticalRole.CenterBack or TacticalRole.DefensiveMidfielder ||
-        (role == TacticalRole.CentralMidfielder && Touchline01(carrierXZ, pitch) < TrapPolicy.TrapTouchline01Gate) ||
-        (role == TacticalRole.FullBack && MathF.Abs(carrierXZ.Y) >= 12f);
+        (role == TacticalRole.CentralMidfielder && Touchline01(carrierXZ, pitch) < 0.50f) ||
+        (role == TacticalRole.FullBack && MathF.Abs(carrierXZ.Y) >= 12f) ||
+        (role == TacticalRole.Winger && MathF.Abs(carrierXZ.Y) >= 12f && (attackDirX == 0f || carrierXZ.X * attackDirX <= 0f));
+
+    /// <summary>
+    /// AI77: true when the locked human player is on the defending team against a controlled
+    /// opponent carrier and is actively pressing within 3.5 m (either within 2.2 m or moving
+    /// toward the carrier). Pure read-only helper so AI cover and support press anchor around
+    /// the human's actual press without letting an idle human turn AI off the ball.
+    /// </summary>
+    public static bool IsHumanActivelyPressing(
+        IReadOnlyList<FootballerState> players,
+        TeamId defendingTeam,
+        int? humanPlayerId,
+        BallPossessionSnapshot possession,
+        Vector2 carrierXZ)
+    {
+        if (humanPlayerId is not int hId) return false;
+        if (possession.State != BallControlState.Controlled || possession.PossessionTeam == defendingTeam)
+            return false;
+
+        FootballerState? human = null;
+        for (int i = 0; i < players.Count; i++)
+        {
+            if (players[i].Id == hId)
+            {
+                human = players[i];
+                break;
+            }
+        }
+
+        if (human is null || !human.IsActiveOnPitch || human.Team != defendingTeam)
+            return false;
+
+        Vector2 humanXZ = new(human.Position.X, human.Position.Z);
+        Vector2 toCarrier = carrierXZ - humanXZ;
+        float dist = toCarrier.Length();
+        if (dist > 3.5f) return false;
+        if (dist <= 2.2f) return true;
+
+        Vector2 humanVel = new(human.Velocity.X, human.Velocity.Z);
+        Vector2 dirToCarrier = toCarrier / dist;
+        return Vector2.Dot(humanVel, dirToCarrier) > 0.5f;
+    }
 
     private static bool HasTeammateBehind(
         in FootballerObservation obs,

@@ -38,6 +38,8 @@ public sealed class AiRuntimeConfig
     /// </summary>
     public static readonly AiRuntimeConfig Legacy = new()
     {
+        DecisionVarietySpan = 0f,
+        EnableIndividualTacticalGating = false,
         EnableScheduledDecisions = false,
         EnableScanning = false,
         EnableTeamCalls = false,
@@ -309,6 +311,25 @@ public sealed class AiRuntimeConfig
     public bool EnableCognitiveError { get; init; } = true;
 
     /// <summary>
+    /// Small fresh-player decision variety floor applied alongside cognitive evaluation error so near-tie
+    /// opening options diverge naturally across different match seeds without causing blunders.
+    /// </summary>
+    public float DecisionVarietySpan { get; init; } = 0.025f;
+
+    /// <summary>
+    /// Whether per-player <see cref="FootballSim.Core.PlayerAttributes.TacticalIQ01"/> gates individual
+    /// elite tactical abilities (shallow continuation search, switch recognition, and pass-target vision
+    /// budget). Disabled in <see cref="Legacy"/> for ablation clarity.
+    /// </summary>
+    public bool EnableIndividualTacticalGating { get; init; } = true;
+
+    /// <summary>Minimum per-player <c>TacticalIQ01</c> required to run depth-2 shallow continuation search.</summary>
+    public float ShallowSearchMinTacticalIQ01 { get; init; } = 0.64f;
+
+    /// <summary>Minimum per-player <c>TacticalIQ01</c> required to recognize switch / overload-to-isolate passes.</summary>
+    public float SwitchRecognitionMinTacticalIQ01 { get; init; } = 0.62f;
+
+    /// <summary>
     /// Whether the match fields <b>archetypes</b> — playmaker, ball winner, inverted fullback, touchline
     /// winger, inside forward, target forward, sweeper keeper — as preferences on the one decision pipeline
     /// (A7.6, see <see cref="PlayerArchetypeProfile"/>). <b>On by default</b>: this is the behaviour the
@@ -497,7 +518,8 @@ public sealed class AiRuntimeConfig
         $"range {ScanAttentionRangeMeters:F0}m) " +
         $"calls({(EnableTeamCalls ? "on" : "off")} delay {TeamCallCommunicationDelayTicks}t) " +
         $"reception({(EnableReceptionPlanning ? "on" : "off")}) " +
-        $"cognitive({(EnableCognitiveError ? "on" : "off")}) " +
+        $"cognitive({(EnableCognitiveError ? "on" : "off")} var {DecisionVarietySpan:F3}) " +
+        $"iqgate({(EnableIndividualTacticalGating ? "on" : "off")} search {ShallowSearchMinTacticalIQ01:F2} switch {SwitchRecognitionMinTacticalIQ01:F2}) " +
         $"archetypes({(EnableArchetypes ? "on" : "off")}) " +
         $"combinations({(EnableCombinations ? "on" : "off")}) " +
         $"search({(EnableShallowSearch ? "on" : "off")}) " +
@@ -622,6 +644,17 @@ public static class AiRuntimeConfigValidation
         // made); it is deliberately not the default, because the delay is what the milestone is about.
         RequireRange(config.TeamCallCommunicationDelayTicks, 0, MaxTeamCallDelayTicks, name,
             nameof(AiRuntimeConfig.TeamCallCommunicationDelayTicks));
+
+        RequireFinite(config.DecisionVarietySpan, name, nameof(AiRuntimeConfig.DecisionVarietySpan));
+        RequireRange(config.DecisionVarietySpan, 0f, 0.25f, name, nameof(AiRuntimeConfig.DecisionVarietySpan));
+
+        RequireFinite(config.ShallowSearchMinTacticalIQ01, name, nameof(AiRuntimeConfig.ShallowSearchMinTacticalIQ01));
+        RequireRange(config.ShallowSearchMinTacticalIQ01, 0f, 1f, name,
+            nameof(AiRuntimeConfig.ShallowSearchMinTacticalIQ01));
+
+        RequireFinite(config.SwitchRecognitionMinTacticalIQ01, name, nameof(AiRuntimeConfig.SwitchRecognitionMinTacticalIQ01));
+        RequireRange(config.SwitchRecognitionMinTacticalIQ01, 0f, 1f, name,
+            nameof(AiRuntimeConfig.SwitchRecognitionMinTacticalIQ01));
     }
 
     private static void RequireFinite(float value, string owner, string field)

@@ -1,0 +1,43 @@
+﻿== World soak: 20 season(s), seed 20261127 ==
+World: Republic of Valdoria | 108 clubs | 2592 players | 6 divisions
+SimulationVersion: ai68-rs1
+
+Season  1: 1836 league matches, 5016 goals (2.732/match), cup ties 107, transfers  125, retirements   30, intakes 161, managers  60
+Season  2: 1836 league matches, 4783 goals (2.605/match), cup ties 107, transfers  103, retirements   77, intakes 164, managers  46
+Season  3: 1836 league matches, 4665 goals (2.541/match), cup ties 107, transfers  257, retirements  104, intakes 169, managers  50
+Season  4: 1836 league matches, 4505 goals (2.454/match), cup ties 107, transfers  296, retirements  127, intakes 117, managers  44
+Season  5: 1836 league matches, 4525 goals (2.465/match), cup ties 107, transfers  424, retirements  142, intakes 134, managers  54
+Season  6: 1836 league matches, 4500 goals (2.451/match), cup ties 107, transfers  267, retirements  128, intakes 119, managers  34
+Season  7: 1836 league matches, 4424 goals (2.410/match), cup ties 107, transfers  431, retirements  149, intakes 122, managers  42
+Season  8: 1836 league matches, 4389 goals (2.391/match), cup ties 107, transfers  359, retirements  185, intakes 161, managers  42
+Season  9: 1836 league matches, 4210 goals (2.293/match), cup ties 107, transfers  372, retirements  150, intakes 134, managers  52
+Season 10: 1836 league matches, 4048 goals (2.205/match), cup ties 107, transfers  368, retirements  160, intakes 137, managers  46
+Season 11: 1836 league matches, 4087 goals (2.226/match), cup ties 107, transfers  345, retirements  200, intakes 165, managers  44
+Season 12: 1836 league matches, 4167 goals (2.270/match), cup ties 107, transfers  302, retirements  236, intakes 167, managers  52
+Season 13: 1836 league matches, 4244 goals (2.312/match), cup ties 107, transfers  303, retirements  221, intakes 173, managers  46
+Season 14: 1836 league matches, 4086 goals (2.225/match), cup ties 107, transfers  284, retirements  216, intakes 162, managers  48
+Season 15: 1836 league matches, 4179 goals (2.276/match), cup ties 107, transfers  332, retirements  197, intakes 168, managers  44
+Season 16: 1836 league matches, 4219 goals (2.298/match), cup ties 107, transfers  316, retirements  184, intakes 159, managers  42
+Season 17: 1836 league matches, 4118 goals (2.243/match), cup ties 107, transfers  310, retirements  199, intakes 167, managers  54
+Season 18: 1836 league matches, 4060 goals (2.211/match), cup ties 107, transfers  279, retirements  178, intakes 150, managers  50
+Season 19: 1836 league matches, 4125 goals (2.247/match), cup ties 107, transfers  300, retirements  165, intakes 172, managers  48
+Season 20: 1836 league matches, 4188 goals (2.281/match), cup ties 107, transfers  281, retirements  183, intakes 166, managers  48
+
+== World health ==
+Active population:      2822
+Mean age:               24.12
+Age distribution:       <=18 446  19-21 551  22-24 552  25-27 482  28-30 426  31+ 365
+Tier mean OVR:          T1 74.6  T2 69.1  T3 59.1  T4 49.3  T5 41.4  T6 34.5
+Tier separation T1>T3>T6: True
+Goals per league match: 2.357 (86538 goals in 36720 matches; cup ties 2140)
+Promotions / relegations: 250 / 250
+Transfers / retirements / youth intakes: 6054 / 3231 / 3067
+Manager changes:        946
+Cup champion:           Kelderfeld Town (season 20)
+Top scorer:             Ysandra Fontaine (21 goals)
+
+World generation:       55 ms
+Simulation:             5588 ms (279 ms/season)
+Save snapshot size:     10640 KiB (estimated JSON floor)
+
+SOAK RESULT: HEALTHY

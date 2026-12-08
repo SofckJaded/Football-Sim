@@ -45,7 +45,7 @@ public static class AttributeMapper
     private const float AgilityTurnRateMax = 11.2f;
     private const float Balance01Min = 0.48f;
     private const float Balance01Max = 0.96f;
-    private const float FootAccuracy01Min = 0.48f;
+    private const float FootAccuracy01Min = 0.40f;
     private const float FootAccuracy01Max = 0.96f;
     private const float ShotPowerMin = 24.0f;
     private const float ShotPowerMax = 35.5f;
@@ -55,11 +55,17 @@ public static class AttributeMapper
     private const float Composure01Max = 0.96f;
     private const float GoalkeepingReflex01Min = 0.45f;
     private const float GoalkeepingReflex01Max = 0.96f;
+    private const float TacticalIQ01Min = 0.35f;
+    private const float TacticalIQ01Max = 0.96f;
+    private const float Tackling01Min = 0.38f;
+    private const float Tackling01Max = 0.96f;
+    private const float Dribbling01Min = 0.38f;
+    private const float Dribbling01Max = 0.96f;
     private const float ReactionDelayMin = 0.04f;
     private const float ReactionDelayMax = 0.16f;
 
     // ---------------------------------------------------------------------------------------------
-    // Blend weights for the two composite fields.
+    // Blend weights for the composite fields.
     // ---------------------------------------------------------------------------------------------
 
     /// <summary>A passer's weight in <see cref="PlayerAttributes.FootAccuracy01"/>; the finisher takes the rest.</summary>
@@ -70,6 +76,11 @@ public static class AttributeMapper
     private const float ReactionPositioningWeight = 0.45f;
     private const float ReactionComposureWeight = 0.35f;
     private const float ReactionOffTheBallWeight = 0.20f;
+
+    /// <summary>Tactical IQ weights for <see cref="PlayerAttributes.TacticalIQ01"/> (they sum to 1).</summary>
+    private const float TacticalIQVisionWeight = 0.45f;
+    private const float TacticalIQPositioningWeight = 0.35f;
+    private const float TacticalIQOffTheBallWeight = 0.20f;
 
     // ---------------------------------------------------------------------------------------------
     // Tendency offset spans. Each is the peak-to-peak movement a 1 -> 99 world attribute (or 0 -> 100
@@ -111,6 +122,11 @@ public static class AttributeMapper
             ReactionComposureWeight * Sanitized(source.Current(AttributeId.Composure)) +
             ReactionOffTheBallWeight * Sanitized(source.Current(AttributeId.OffTheBall));
 
+        // Tactical IQ blends vision, positioning, and off-the-ball movement for cognitive & tactical gating.
+        float tacticalIQ = TacticalIQVisionWeight * Sanitized(source.Current(AttributeId.Vision)) +
+            TacticalIQPositioningWeight * Sanitized(source.Current(AttributeId.Positioning)) +
+            TacticalIQOffTheBallWeight * Sanitized(source.Current(AttributeId.OffTheBall));
+
         return new PlayerAttributes
         {
             PreferredFoot = player.PreferredFoot,
@@ -128,7 +144,10 @@ public static class AttributeMapper
                 Map(anticipation, ReactionDelayMax, ReactionDelayMin), ReactionDelayMin, ReactionDelayMax),
             Composure01 = Map(source.Current(AttributeId.Composure), Composure01Min, Composure01Max),
             GoalkeepingReflex01 = Map(
-                source.Current(AttributeId.Goalkeeping), GoalkeepingReflex01Min, GoalkeepingReflex01Max)
+                source.Current(AttributeId.Goalkeeping), GoalkeepingReflex01Min, GoalkeepingReflex01Max),
+            TacticalIQ01 = Map(tacticalIQ, TacticalIQ01Min, TacticalIQ01Max),
+            Tackling01 = Map(source.Current(AttributeId.Tackling), Tackling01Min, Tackling01Max),
+            Dribbling01 = Map(source.Current(AttributeId.Dribbling), Dribbling01Min, Dribbling01Max)
         };
     }
 
@@ -254,8 +273,13 @@ public static class AttributeMapper
         (AttributeMetadata.MaximumCeiling - AttributeMetadata.MinimumValue);
 
     /// <summary>World attribute mapped linearly onto an engine range; the mapping is strictly increasing.</summary>
-    private static float Map(float worldValue, float engineMinimum, float engineMaximum) =>
-        engineMinimum + (engineMaximum - engineMinimum) * Unit(worldValue);
+    private static float Map(float worldValue, float engineMinimum, float engineMaximum)
+    {
+        float value = engineMinimum + (engineMaximum - engineMinimum) * Unit(worldValue);
+        return engineMinimum <= engineMaximum
+            ? Math.Clamp(value, engineMinimum, engineMaximum)
+            : Math.Clamp(value, engineMaximum, engineMinimum);
+    }
 
     /// <summary>World attribute as a 0..1 weight for the tendency offsets.</summary>
     private static float Attribute01(float worldValue) => Unit(worldValue);

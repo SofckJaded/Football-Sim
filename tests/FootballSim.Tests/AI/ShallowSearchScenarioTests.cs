@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using System.Threading.Tasks;
 using FootballSim;
 using FootballSim.AI;
 using FootballSim.Core;
@@ -28,12 +29,20 @@ public sealed class ShallowSearchScenarioTests
     // ---------------------------------------------------------------------------------------------
 
     [Fact]
+    [Trait("Category", "Slow")]
     public void TheSearch_ExecutesMoreContinuations_ThanTheHeuristicBuild()
     {
-        int onContinued = CountContinuations(search: true, out int onPublished, out bool onFullTime,
-            out string onStory);
-        int offContinued = CountContinuations(search: false, out int offPublished, out bool offFullTime,
-            out string offStory);
+        int onContinued = 0, onPublished = 0;
+        bool onFullTime = false;
+        string onStory = string.Empty;
+
+        int offContinued = 0, offPublished = 0;
+        bool offFullTime = false;
+        string offStory = string.Empty;
+
+        Parallel.Invoke(
+            () => onContinued = CountContinuations(search: true, out onPublished, out onFullTime, out onStory),
+            () => offContinued = CountContinuations(search: false, out offPublished, out offFullTime, out offStory));
 
         Assert.True(onFullTime && offFullTime, "the fixtures did not reach full time");
         Assert.True(onPublished > onContinued,
@@ -148,7 +157,7 @@ public sealed class ShallowSearchScenarioTests
                 // own gate and is held off so both columns differ by the search and nothing else.
                 EnableSwitchRecognition = false
             },
-            HalfDurationSeconds = 45f,
+            HalfDurationSeconds = 90f,
             BallPosition = new Vector3(-5.6f, 0.11f, 0f),
             BallSetup = ScenarioBallSetup.Controlled,
             BallOwnerPlayerId = CarrierId,
@@ -191,22 +200,41 @@ public sealed class ShallowSearchScenarioTests
         var endings = new int[7];
         var kinds = new int[3];
 
-        foreach (ulong seed in SearchSeeds)
+        var perSeed = new (int Published, int Continued, bool FullTime, int[] Endings, int[] Kinds)[SearchSeeds.Length];
+
+        Parallel.For(0, SearchSeeds.Length, i =>
         {
+            ulong seed = SearchSeeds[i];
             var engine = new MatchSimulationEngine(SearchScenario(search, seed));
-            int maxTicks = (int)(45f * 2.25f * 60f) + 1200;
+            int maxTicks = (int)(90f * 2.25f * 60f) + 1200;
             while (engine.Rules.Phase != MatchPhase.FullTime && engine.CurrentTick < maxTicks)
                 engine.StepTick();
 
             CombinationCoordinator contracts = engine.Communication.Combinations;
-            published += contracts.PublishedCount;
-            continued += contracts.ContinuedCount;
-            reachedFullTime &= engine.Rules.Phase == MatchPhase.FullTime;
+            var seedEndings = new int[7];
+            var seedKinds = new int[3];
+            for (int reason = 1; reason < seedEndings.Length; reason++)
+                seedEndings[reason] = contracts.CountOfEnd((CombinationEndReason)reason);
+            for (int kind = 1; kind < seedKinds.Length; kind++)
+                seedKinds[kind] = contracts.CountOfPublished((CombinationKind)kind);
 
+            perSeed[i] = (
+                contracts.PublishedCount,
+                contracts.ContinuedCount,
+                engine.Rules.Phase == MatchPhase.FullTime,
+                seedEndings,
+                seedKinds);
+        });
+
+        foreach (var s in perSeed)
+        {
+            published += s.Published;
+            continued += s.Continued;
+            reachedFullTime &= s.FullTime;
             for (int reason = 1; reason < endings.Length; reason++)
-                endings[reason] += contracts.CountOfEnd((CombinationEndReason)reason);
+                endings[reason] += s.Endings[reason];
             for (int kind = 1; kind < kinds.Length; kind++)
-                kinds[kind] += contracts.CountOfPublished((CombinationKind)kind);
+                kinds[kind] += s.Kinds[kind];
         }
 
         var parts = new System.Text.StringBuilder();

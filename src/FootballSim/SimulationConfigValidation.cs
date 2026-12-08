@@ -235,6 +235,9 @@ public static class SimulationConfigValidation
             throw new ArgumentOutOfRangeException($"{name}.ReactionDelaySeconds", attributes.ReactionDelaySeconds, "ReactionDelaySeconds cannot be negative.");
         Require01(attributes.Composure01, $"{name}.Composure01");
         Require01(attributes.GoalkeepingReflex01, $"{name}.GoalkeepingReflex01");
+        Require01(attributes.TacticalIQ01, $"{name}.TacticalIQ01");
+        Require01(attributes.Tackling01, $"{name}.Tackling01");
+        Require01(attributes.Dribbling01, $"{name}.Dribbling01");
     }
 
     /// <summary>Validates the nine behaviour tendencies (each is a 0..1 blend weight).</summary>
@@ -269,6 +272,7 @@ public static class SimulationConfigValidation
         Require01(profile.PositionalFreedom01, $"{name}.PositionalFreedom01");
         // A9.1: the explicit zone/man axis; 0.50 is its neutral value.
         Require01(profile.ManOrientation01, $"{name}.ManOrientation01");
+        Require01(profile.TacticalCohesion01, $"{name}.TacticalCohesion01");
         RequireFinite(profile.CounterPressDurationSeconds, $"{name}.CounterPressDurationSeconds");
         if (profile.CounterPressDurationSeconds < 0f)
         {

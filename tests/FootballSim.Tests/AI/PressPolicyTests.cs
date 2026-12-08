@@ -272,8 +272,9 @@ public sealed class PressPolicyTests
     }
 
     /// <summary>
-    /// A line that has been beaten drops toward its own goal: a runner beyond the press turns the line
-    /// duty's hold into a retreat.
+    /// A line whose press has been beaten drops together in the shared <see cref="DefensiveLineModel"/>:
+    /// individual line defenders no longer emit unsynchronized per-player <see cref="PressAction.Drop"/>
+    /// overrides from their private sight cones.
     /// </summary>
     [Fact]
     public void ABeatenLineDrops()
@@ -298,12 +299,26 @@ public sealed class PressPolicyTests
 
         Span<PressCandidate> buffer = stackalloc PressCandidate[PressPolicy.MaxCandidates];
         int count = PressPolicy.Build(observation, situation, Pitch, buffer);
+        for (int i = 0; i < count; i++)
+            Assert.NotEqual(PressAction.Drop, buffer[i].Action);
 
-        Assert.Equal(1, count);
-        Assert.Equal(PressAction.Drop, buffer[0].Action);
-        Assert.False(buffer[0].IsPrimary);
-        Assert.Equal(-28f - PressPolicy.DropMeters, buffer[0].TargetXZ.X, 0.01f);
-        Assert.Equal(4f, buffer[0].TargetXZ.Y, 0.01f);
+        // Shared line model drops all defenders together on the same tick.
+        var lineCbA = State(SelfId, TeamId.Home, TacticalRole.CenterBack, new Vector2(-28f, 4f));
+        var lineCbB = State(OtherMateId, TeamId.Home, TacticalRole.CenterBack, new Vector2(-28f, -4f));
+        var presser = State(PresserId, TeamId.Home, TacticalRole.DefensiveMidfielder, new Vector2(-34f, 0f));
+        var carrier = State(CarrierId, TeamId.Away, TacticalRole.Striker, new Vector2(-36f, 0f));
+        var runner = State(RunnerId, TeamId.Away, TacticalRole.Winger, new Vector2(-48f, 0f));
+        var players = new[] { lineCbA, lineCbB, presser, carrier, runner };
+        var ball = new BallState { Position = new Vector3(-36f, 0.11f, 0f), LastTouchedByTeam = TeamId.Away, LastTouchedByPlayerId = CarrierId };
+        var possession = new BallPossessionSnapshot(BallControlState.Controlled, TeamId.Away, CarrierId, null);
+
+        DefensiveLineBand band = DefensiveLineModel.Evaluate(
+            TeamId.Home, players, ball, possession,
+            TeamBelief.FromTruth(TeamId.Home, players),
+            TeamTacticalProfile.PossessionControl, 1f, Pitch);
+
+        Assert.True(band.IsValid);
+        Assert.Equal(-DefensiveLineModel.BypassDropMeters, band.BypassDropShiftMeters, 0.01f);
     }
 
     // ---------------------------------------------------------------------------------------------

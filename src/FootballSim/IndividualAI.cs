@@ -50,6 +50,7 @@ public sealed class TacticalUtilityAiController : IFootballerController, IAiStat
     private readonly AiRuntimeConfig _ai;
     private readonly AiScheduler _scheduler;
     private readonly IntentExecutor _executor = new();
+    private readonly ulong _decisionSeed;
     private int _decisionsComputed;
     private string _committedActionName = "Idle";
     private CandidateKey _committedKey;
@@ -70,12 +71,14 @@ public sealed class TacticalUtilityAiController : IFootballerController, IAiStat
     public TacticalUtilityAiController(
         PitchDimensions pitch,
         MatchCommunicationContext? communication = null,
-        AiRuntimeConfig? ai = null)
+        AiRuntimeConfig? ai = null,
+        ulong decisionSeed = 0UL)
     {
         _pitch = pitch;
         _generator = new CandidateGenerator(pitch, communication, ai);
         _ai = ai ?? AiRuntimeConfig.Default;
         _scheduler = new AiScheduler(_ai);
+        _decisionSeed = decisionSeed;
     }
 
     public ControllerSourceType SourceType => ControllerSourceType.AI;
@@ -331,6 +334,7 @@ public sealed class TacticalUtilityAiController : IFootballerController, IAiStat
             ? PlayerCognitiveState.Compute(obs.SelfAttributes, obs.Stamina01)
             : CognitiveState.Neutral(obs.SelfAttributes.ReactionDelaySeconds);
         float evaluationSpan = cognitive.EvaluationError01 * PlayerCognitiveState.EvaluationUtilitySpan;
+        float totalBiasSpan = evaluationSpan + (_ai.EnableCognitiveError && _decisionSeed != 0UL ? _ai.DecisionVarietySpan : 0f);
 
         // The best raw candidate this decision, alongside the best one the player *believed* before
         // commitment was added — the pair is what makes "the misjudgement changed the choice" a measured
@@ -338,8 +342,15 @@ public sealed class TacticalUtilityAiController : IFootballerController, IAiStat
         // hold with a misjudgement.
         UtilityCandidate rawBest = default;
         float rawBestScore = float.NegativeInfinity;
-        CandidateKey believedBestKey = CandidateKey.None;
-        float believedBestScore = float.NegativeInfinity;
+        CandidateKey cognitiveBestKey = CandidateKey.None;
+        float cognitiveBestScore = float.NegativeInfinity;
+
+        // ai79 1.5 / ai80: if the carrier is holding a Carry or Shield commitment while an opponent enters
+        // immediate contact reach, drop the hold bonus and allow a higher-scoring release (Pass, Shot,
+        // Clearance) to break switch hysteresis immediately instead of getting tackled mid-shield.
+        bool breakCarryHold = onBall &&
+                              _committedKey.Kind is CandidateKind.Carry or CandidateKind.Shield &&
+                              _generator.CarrierUnderImminentContact;
 
         foreach (var cand in _generator.Candidates)
         {
@@ -350,22 +361,27 @@ public sealed class TacticalUtilityAiController : IFootballerController, IAiStat
                 rawBest = cand;
             }
 
-            if (evaluationSpan > 0f)
+            if (totalBiasSpan > 0f)
             {
-                score += PlayerCognitiveState.EvaluationBias(obs.SelfId, obs.Tick, cand.Key) * evaluationSpan;
-            }
-
-            if (score > believedBestScore)
-            {
-                believedBestScore = score;
-                believedBestKey = cand.Key;
+                float bias = PlayerCognitiveState.EvaluationBias(obs.SelfId, obs.Tick, cand.Key, _decisionSeed);
+                if (evaluationSpan > 0f)
+                {
+                    float cognitiveScore = score + bias * evaluationSpan;
+                    if (cognitiveScore > cognitiveBestScore)
+                    {
+                        cognitiveBestScore = cognitiveScore;
+                        cognitiveBestKey = cand.Key;
+                    }
+                }
+                score += bias * totalBiasSpan;
             }
 
             // Identity, not label: the same act against the same target keeps its commitment even if the
             // display name is reworded or the target point moves by centimetres.
             // A9.2: the bonus is part of the hold this switch owns. Off is the ablation — every decision is
             // taken on this tick's raw scores — so no bonus is added even if a window were somehow live.
-            if (_ai.EnableCommitment && _commitmentTimer > 0f && cand.Key == _committedKey)
+            if (_ai.EnableCommitment && _commitmentTimer > 0f && cand.Key == _committedKey &&
+                !(breakCarryHold && cand.Key.Kind is CandidateKind.Carry or CandidateKind.Shield))
                 score += _ai.CommitmentBonus;
 
             UtilityCandidate scored = cand with { UtilityScore = score };
@@ -393,7 +409,7 @@ public sealed class TacticalUtilityAiController : IFootballerController, IAiStat
         // A7.5's evidence hook: did the misjudgement change which candidate looked best? Recorded before the
         // switch rule, because the claim is about the ranking the error acted on, not about the final
         // committed action. Diagnostics only — nothing in the decision path reads it.
-        LastEvaluationChangedChoice = evaluationSpan > 0f && hasBest && !believedBestKey.Equals(rawBest.Key);
+        LastEvaluationChangedChoice = evaluationSpan > 0f && hasBest && !cognitiveBestKey.Equals(rawBest.Key);
         LastRawBestActionName = hasBest ? rawBest.ActionName : "none";
         if (LastEvaluationChangedChoice) _evaluationChangedDecisions++;
 
@@ -410,7 +426,9 @@ public sealed class TacticalUtilityAiController : IFootballerController, IAiStat
         // scores, so no current action is tracked or defended below; before the audit the ablation removed
         // the window and bonus but kept holding the chosen action against marginal challengers.
         bool commitmentEnabled = _ai.EnableCommitment;
-        if (commitmentEnabled && hasCurrent && hasBest && !best.Key.Equals(current.Key) &&
+        bool bypassSwitchHold = breakCarryHold &&
+                                best.Key.Kind is CandidateKind.Pass or CandidateKind.Shot or CandidateKind.Clearance;
+        if (commitmentEnabled && !bypassSwitchHold && hasCurrent && hasBest && !best.Key.Equals(current.Key) &&
             !ShouldSwitch(best.UtilityScore, current.UtilityScore, _ai.SwitchAbsoluteMargin, _ai.SwitchRelativeMargin))
         {
             runnerUp = best;

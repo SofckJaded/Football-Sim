@@ -144,7 +144,8 @@ public sealed class Aib3JobTests
         AssertDutyTarget(TacticalJob.DefensiveCover, selfXZ, anchorXZ, maxProjX, minProjX, clamped: true);
         AssertDutyTarget(TacticalJob.CoverDefender, selfXZ, anchorXZ, maxProjX, minProjX, clamped: true);
 
-        // Marker: opponent threat is at X=12 (> band max 6), anchor is ahead at X=14 -> bounded at 12 m.
+        // Marker: midfield marker (DM) is bounded goal-side of its assigned threat (12 m), while a
+        // CenterBack marker is clamped to the back-line ceiling + 2.5 m (8.5 m).
         var generator = new CandidateGenerator(Pitch, communication: null,
             new AiRuntimeConfig { EnableCombinations = false });
         generator.GenerateOffBallCandidates(
@@ -152,18 +153,31 @@ public sealed class Aib3JobTests
                 selfXZ, anchorXZ, ballXZ: new Vector2(-14f, 0f), TacticalJob.Marker, TeamId.Away,
                 [Opponent(AttackerId, TacticalRole.Striker, 12f, 4f)],
                 Band(proj: maxProjX, min: minProjX, max: maxProjX),
-                jobTargetPlayerId: AttackerId),
+                jobTargetPlayerId: AttackerId,
+                selfRole: TacticalRole.DefensiveMidfielder),
             OpponentGoal, OwnGoal, selfXZ, isPrimaryBallResponder: false, offsideLineProjX: 0f);
         (int markerCount, UtilityCandidate markerOnly) = SingleJobCandidate(generator, TacticalJob.Marker);
         Assert.Equal(1, markerCount);
         Assert.Equal(12f, markerOnly.TargetXZ!.Value.X, precision: 3);
 
-        // CoverDefender behind a high ball (ball at +16 > band max 6): not dragged back to 6 m.
+        generator.GenerateOffBallCandidates(
+            DefenderObservation(
+                selfXZ, anchorXZ, ballXZ: new Vector2(-14f, 0f), TacticalJob.Marker, TeamId.Away,
+                [Opponent(AttackerId, TacticalRole.Striker, 12f, 4f)],
+                Band(proj: maxProjX, min: minProjX, max: maxProjX),
+                jobTargetPlayerId: AttackerId,
+                selfRole: TacticalRole.CenterBack),
+            OpponentGoal, OwnGoal, selfXZ, isPrimaryBallResponder: false, offsideLineProjX: 0f);
+        (_, UtilityCandidate cbMarkerOnly) = SingleJobCandidate(generator, TacticalJob.Marker);
+        Assert.Equal(maxProjX + 2.5f, cbMarkerOnly.TargetXZ!.Value.X, precision: 3);
+
+        // CoverDefender (midfield DM) behind a high ball (ball at +16 > band max 6): not dragged back to 6 m.
         generator.GenerateOffBallCandidates(
             DefenderObservation(
                 selfXZ, anchorXZ, ballXZ: new Vector2(16f, 0f), TacticalJob.CoverDefender, TeamId.Away,
                 [Opponent(AttackerId, TacticalRole.Striker, 12f, 4f)],
-                Band(proj: maxProjX, min: minProjX, max: maxProjX)),
+                Band(proj: maxProjX, min: minProjX, max: maxProjX),
+                selfRole: TacticalRole.DefensiveMidfielder),
             OpponentGoal, OwnGoal, selfXZ, isPrimaryBallResponder: false, offsideLineProjX: 0f);
         (int coverCount, UtilityCandidate coverOnly) = SingleJobCandidate(generator, TacticalJob.CoverDefender);
         Assert.Equal(1, coverCount);
@@ -437,14 +451,14 @@ public sealed class Aib3JobTests
         Assert.Equal(otherCentreBack, request.OwnerPlayerId);
 
         float regionProj = request.Region.X * -1f;
-        Assert.Equal(band.MaxProjX, regionProj, precision: 3);
+        Assert.Equal(band.ProjX, regionProj, precision: 3);
         Assert.True(regionProj < staticSlotProj - 0.01f,
             $"the protected region {regionProj:F2} m is not goal-side of the static slot {staticSlotProj:F2} m");
         Assert.Equal(staticSlot.Z, request.Region.Z, precision: 3);
 
         TeamJobAssignment duty = coordinator.Get(otherCentreBack)!.Value;
         Assert.Equal(TacticalJob.ProtectGap, duty.Job);
-        Assert.Equal(band.MaxProjX, duty.Anchor.X * -1f, precision: 3);
+        Assert.Equal(band.ProjX, duty.Anchor.X * -1f, precision: 3);
     }
 
     /// <summary>
@@ -583,11 +597,12 @@ public sealed class Aib3JobTests
         TeamId possessingTeam,
         IReadOnlyList<PerceivedEntity> visible,
         DefensiveLineBand lineBand,
-        int? jobTargetPlayerId = null) => new()
+        int? jobTargetPlayerId = null,
+        TacticalRole selfRole = TacticalRole.CenterBack) => new()
     {
         SelfId = SelfId,
         SelfTeam = TeamId.Home,
-        SelfRole = TacticalRole.CenterBack,
+        SelfRole = selfRole,
         SelfPosition = new Vector3(selfXZ.X, 0f, selfXZ.Y),
         SelfVelocity = Vector3.Zero,
         SelfFacingXZ = new Vector2(1f, 0f),

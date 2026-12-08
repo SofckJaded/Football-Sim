@@ -29,6 +29,7 @@ public sealed partial class PlayerVisualRig : Node3D
     private readonly MeshInstance3D? _rightBoot;
     private readonly MeshInstance3D? _leftHand;
     private readonly MeshInstance3D? _rightHand;
+    private readonly Label3D? _positionBadge;
 
     /// <summary>
     /// Takes ownership of the already built and parented parts. Internal on purpose: <see cref="PlayerRigFactory"/>
@@ -43,6 +44,7 @@ public sealed partial class PlayerVisualRig : Node3D
         if (parts.HumanRing is not null) AddChild(parts.HumanRing);
         if (parts.DirPointer is not null) AddChild(parts.DirPointer);
         AddChild(parts.BodyPivot);
+        if (parts.PositionBadge is not null) AddChild(parts.PositionBadge);
 
         _bodyPivot = parts.BodyPivot;
         _torsoPivot = parts.TorsoPivot;
@@ -53,10 +55,25 @@ public sealed partial class PlayerVisualRig : Node3D
         _rightBoot = parts.RightBoot;
         _leftHand = parts.LeftHand;
         _rightHand = parts.RightHand;
+        _positionBadge = parts.PositionBadge;
 
         // The resting alpha belongs to the shared shadow material definition; capturing it here keeps one
         // source of truth for "how dark is the disc" while the pose supplies only a 0..1 fade multiplier.
         _shadowBaseAlpha = parts.ShadowMaterial is null ? 1f : parts.ShadowMaterial.AlbedoColor.A;
+    }
+
+    /// <summary>Shows or hides the debug position/number badge attached to this player model.</summary>
+    public void SetPositionBadgeVisible(bool visible)
+    {
+        if (_positionBadge is not null) _positionBadge.Visible = visible;
+    }
+
+    /// <summary>Updates the debug position/number badge text and tint directly on this player model.</summary>
+    public void SetPositionBadge(string text, Color color)
+    {
+        if (_positionBadge is null) return;
+        if (_positionBadge.Text != text) _positionBadge.Text = text;
+        if (_positionBadge.Modulate != color) _positionBadge.Modulate = color;
     }
 
     /// <summary>

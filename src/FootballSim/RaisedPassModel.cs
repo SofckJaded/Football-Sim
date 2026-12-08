@@ -57,11 +57,10 @@ public sealed class RaisedPassModel
     public const int TimeSamples = 480;
 
     /// <summary>
-    /// Calibration stop, in metres. Deliberately short of the goal line and the byline so a calibration
-    /// ball never meets the pitch boundary logic: the longest pass the AI intends is 32 m, and the longest
-    /// ball in the table is a full-power cross at roughly that range.
+    /// Calibration stop, in metres. Long enough to calibrate full-power crossfield lofted switches (ai81,
+    /// up to ~48 m) while remaining short of half a pitch length so boundary logic never interferes.
     /// </summary>
-    public const float MaxCalibrationDistance = 48f;
+    public const float MaxCalibrationDistance = 56f;
 
     /// <summary>
     /// How far from the requested point a landing may be before the delivery is not offered, in metres.

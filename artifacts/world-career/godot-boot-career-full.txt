@@ -1,0 +1,17 @@
+Godot Engine v4.7.2.stable.mono.official.ed1daf0bf - https://godotengine.org
+
+CAREER_BOOT: session ok player=Boot Check club=Honeymere Athletic season=1 fixtures=1854
+CAREER_BOOT: public view ok role=FullBack
+CAREER_BOOT: inbox ok messages=2
+CAREER_BOOT: save path ok slot=C:/Users/rikos/AppData/Roaming/Godot/app_userdata/FootballSimulation/career\career-slot-0.json
+CAREER_BOOT: autosave ok=True 
+CAREER_BOOT: save/load ok=True player=Boot Check bytes=4432868
+CAREER_BOOT: switching to hub
+CAREER_BOOT: panel Overview ok
+CAREER_BOOT: panel My Player ok
+CAREER_BOOT: panel Training ok
+CAREER_BOOT: panel Competitions ok
+CAREER_BOOT: panel Squad & Club ok
+CAREER_BOOT: panel Inbox ok
+CAREER_BOOT: hub panels exercised
+CAREER_BOOT: done

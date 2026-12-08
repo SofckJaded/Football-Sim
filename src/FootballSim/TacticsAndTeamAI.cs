@@ -516,7 +516,7 @@ public sealed class TeamTacticalCoordinator
 
         float ballNormX = Math.Clamp((ball.Position.X * attackDirX) / _pitch.HalfLength, -1f, 1f);
         float lineShift = (profile.DefensiveLineHeight01 - 0.5f) * 18.0f;
-        float longitudinalCompression = attacking ? (1.0f - 0.22f * profile.Compactness01) : (1.0f - 0.45f * profile.Compactness01);
+        float longitudinalCompression = attacking ? (1.0f - 0.22f * profile.Compactness01) : (1.0f - 0.50f * profile.Compactness01);
 
         // Role-specific dynamic forward runs when in possession.
         //
@@ -552,27 +552,36 @@ public sealed class TeamTacticalCoordinator
         // build-up and defensive anchors are the pre-fix formula exactly.
         float finalThirdProgress01 = 0f;
         float defensiveDepthProgress01 = 0f;
+        float midfieldStepUp01 = 0f;
         if (attacking)
         {
             finalThirdProgress01 = Math.Clamp(
                 (ballNormX - FinalThirdNormX) / (1f - FinalThirdNormX), 0f, 1f);
+            midfieldStepUp01 = Math.Clamp(ballNormX, 0f, 1f);
         }
         else
         {
-            defensiveDepthProgress01 = Math.Clamp((-ballNormX - 0.15f) / 0.85f, 0f, 1f);
+            defensiveDepthProgress01 = Math.Clamp((0.10f - ballNormX) / 1.10f, 0f, 1f);
         }
 
         float finalThirdPush = finalThirdProgress01 * FinalThirdProgressionFor(slot.Role);
+        float dmStepUp = slot.Role == TacticalRole.DefensiveMidfielder
+            ? 3.5f * midfieldStepUp01
+            : 0f;
         float ownThirdCollapse = defensiveDepthProgress01 *
                                  OwnThirdCollapseFor(slot.Role) *
                                  (0.75f + 0.25f * profile.Compactness01);
+        float ballDepthFollow = attacking
+            ? ballNormX * 11.5f
+            : (ballNormX < 0f ? ballNormX * 16.5f : ballNormX * 11.5f);
 
         float worldX = attackDirX * (
             baseNormX * (_pitch.HalfLength * TeamFormation.NormXToWorldScale) * longitudinalCompression +
-            ballNormX * 11.5f +
+            ballDepthFollow +
             lineShift +
-            (attacking ? roleAttackPush * 0.65f : -4.0f) +
+            (attacking ? roleAttackPush * 0.65f : DefendingRoleOffsetFor(slot.Role)) +
             finalThirdPush +
+            dmStepUp +
             ownThirdCollapse);
 
         float widthScale = attacking
@@ -582,9 +591,35 @@ public sealed class TeamTacticalCoordinator
         // Keep players in their horizontal lanes instead of collapsing onto the ball's Z coordinate
         float ballLateralShift = attacking
             ? ball.Position.Z * 0.08f
-            : ball.Position.Z * (0.28f + 0.14f * profile.Compactness01);
+            : ball.Position.Z * (0.36f + 0.16f * profile.Compactness01);
+        if (!attacking)
+        {
+            float maxShift = slot.Role switch
+            {
+                TacticalRole.CenterBack => 7.5f,
+                TacticalRole.FullBack => 8.0f,
+                TacticalRole.DefensiveMidfielder or TacticalRole.CentralMidfielder or TacticalRole.Winger => 9.0f,
+                _ => 12.0f
+            };
+            ballLateralShift = Math.Clamp(ballLateralShift, -maxShift, maxShift);
+        }
 
         float worldZ = baseNormZ * _pitch.HalfWidth * widthScale + ballLateralShift;
+        if (!attacking && MathF.Abs(slot.NormZ) > 0.05f)
+        {
+            if (slot.Role == TacticalRole.FullBack)
+            {
+                worldZ = slot.NormZ > 0f
+                    ? MathF.Max(worldZ, 4.0f)
+                    : MathF.Min(worldZ, -4.0f);
+            }
+            else if (slot.Role == TacticalRole.Winger)
+            {
+                worldZ = slot.NormZ > 0f
+                    ? MathF.Max(worldZ, 2.0f)
+                    : MathF.Min(worldZ, -2.0f);
+            }
+        }
 
         worldX = Math.Clamp(worldX, -_pitch.HalfLength + 4.0f, _pitch.HalfLength - 4.0f);
         worldZ = Math.Clamp(worldZ, -_pitch.HalfWidth + 2.5f, _pitch.HalfWidth - 2.5f);
@@ -605,9 +640,22 @@ public sealed class TeamTacticalCoordinator
         TacticalRole.Winger => 8.0f,
         TacticalRole.CentralMidfielder => 13.0f,
         TacticalRole.FullBack => 8.0f,
-        TacticalRole.DefensiveMidfielder => 7.0f,
+        TacticalRole.DefensiveMidfielder => 8.5f,
         TacticalRole.CenterBack => 2.0f,
         _ => 3.0f
+    };
+
+    /// <summary>
+    /// AI77: defending longitudinal station offset by role so front and midfield lines stay compactly
+    /// connected to the back four even in mid-block without lifting the back four upfield.
+    /// </summary>
+    private static float DefendingRoleOffsetFor(TacticalRole role) => role switch
+    {
+        TacticalRole.Striker => -19.5f,
+        TacticalRole.Winger => -12.0f,
+        TacticalRole.CentralMidfielder => -8.0f,
+        TacticalRole.DefensiveMidfielder => -5.5f,
+        _ => -4.0f
     };
 
     /// <summary>
@@ -616,12 +664,12 @@ public sealed class TeamTacticalCoordinator
     /// </summary>
     private static float OwnThirdCollapseFor(TacticalRole role) => role switch
     {
-        TacticalRole.Winger => -14.0f,
-        TacticalRole.CentralMidfielder => -12.0f,
-        TacticalRole.DefensiveMidfielder => -9.0f,
-        TacticalRole.FullBack => -7.0f,
-        TacticalRole.CenterBack => -5.0f,
-        TacticalRole.Striker => -8.0f,
+        TacticalRole.Winger => -16.5f,
+        TacticalRole.CentralMidfielder => -14.5f,
+        TacticalRole.DefensiveMidfielder => -10.5f,
+        TacticalRole.FullBack => -7.5f,
+        TacticalRole.CenterBack => -5.5f,
+        TacticalRole.Striker => -15.5f,
         _ => -6.0f
     };
 

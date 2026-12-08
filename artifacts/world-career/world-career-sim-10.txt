@@ -1,0 +1,60 @@
+﻿== World career simulation ==
+SimulationVersion: ai68-rs1
+Players: CLI Career | mode Authentic | backstory LocalClubYouth | start age 17 | seed 20261127
+World: Republic of Valdoria, 108 clubs, 2850 active players (4137 registered including retired)
+Seasons played: 10 | runtime 3340 ms
+
+== Season ledger ==
+S 1 Oakenfell United         T5  22 apps ( 14 starts)  1439 min   6G   1A rating 6.63
+S 2 Oakenfell United         T5  12 apps (  7 starts)   746 min   0G   2A rating 6.49
+S 3 Oakenfell United         T5  12 apps (  5 starts)   615 min   1G   0A rating 6.45
+S 4 Oakenfell United         T5  12 apps (  8 starts)   792 min   2G   1A rating 6.77
+S 5 Tindermere United        T4  10 apps (  6 starts)   648 min   2G   0A rating 6.74 | Promoted
+S 6 Tindermere United        T3  11 apps (  2 starts)   355 min   1G   0A rating 6.39 | Relegated
+S 7 Tindermere United        T4   1 apps (  0 starts)    15 min   0G   0A rating 6.04 | Promoted
+S 8 Tindermere United        T3   9 apps (  8 starts)   741 min   2G   0A rating 6.55 | Relegated
+S 9 Tindermere United        T4   7 apps (  2 starts)   254 min   0G   0A rating 6.20
+S10 Tindermere United        T4  10 apps (  7 starts)   715 min   3G   0A rating 6.94
+
+Career totals: 106 apps, 17 goals, 4 assists, 6.58 average rating
+Best division reached: tier 3
+Final club: Tindermere United | status: Key Starter
+
+== Attribute trajectory (current / ceiling) ==
+Top speed   45.8 ->  46.0 / 52.0
+Passing     30.4 ->  50.0 / 56.7
+Finishing   33.2 ->  54.3 / 61.8
+Composure   29.9 ->  49.2 / 55.7
+Overall now: 48.3
+
+== Emergent identity over time ==
+S1: FullBack (FullBack)
+S2: FullBack (FullBack)
+S3: FullBack (FullBack)
+S4: FullBack (FullBack)
+S5: FullBack (FullBack)
+S6: FullBack (FullBack)
+S7: FullBack (FullBack)
+S8: DefensiveMidfielder (DefensiveMidfielder)
+S9: DefensiveMidfielder (DefensiveMidfielder)
+S10: DefensiveMidfielder (DefensiveMidfielder)
+Current style tags: Balanced Profile
+Coach view: Long-term project
+
+== Training focuses chosen ==
+S1: DefendingAndPositioning
+S2: DefendingAndPositioning
+S3: DefendingAndPositioning
+S4: DefendingAndPositioning
+S5: DefendingAndPositioning
+S6: DefendingAndPositioning
+S7: DefendingAndPositioning
+S8: DefendingAndPositioning
+S9: DefendingAndPositioning
+S10: DefendingAndPositioning
+
+== Honours ==
+(none)
+
+FINAL STATUS: Journeyman
+A hard-working lower-league career with real minutes and a few moves.

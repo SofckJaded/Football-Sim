@@ -1,0 +1,60 @@
+﻿== World career simulation ==
+SimulationVersion: ai68-rs1
+Players: CLI Career | mode Custom | backstory StreetFootball | start age 17 | seed 20261127
+World: Republic of Valdoria, 108 clubs, 2875 active players (4140 registered including retired)
+Seasons played: 10 | runtime 3276 ms
+
+== Season ledger ==
+S 1 Honeymere Athletic       T6  34 apps ( 30 starts)  2777 min   4G   5A rating 6.63
+S 2 Underfell Rangers        T5  13 apps (  9 starts)   867 min   1G   0A rating 6.55
+S 3 Underfell Rangers        T5  10 apps (  9 starts)   837 min   2G   0A rating 6.52
+S 4 Valewood Athletic        T4   9 apps (  8 starts)   745 min   1G   0A rating 6.50
+S 5 Valewood Athletic        T4  13 apps (  7 starts)   716 min   2G   1A rating 6.59
+S 6 Valewood Athletic        T4  14 apps (  6 starts)   715 min   1G   0A rating 6.56
+S 7 Marsend Athletic         T3   7 apps (  1 starts)   219 min   0G   0A rating 6.40
+S 8 Marsend Athletic         T3   3 apps (  0 starts)    48 min   0G   0A rating 5.99
+S 9 Marsend Athletic         T3   0 apps (  0 starts)     0 min   0G   0A rating 0.00
+S10 Marsend Athletic         T3   0 apps (  0 starts)     0 min   0G   0A rating 0.00
+
+Career totals: 103 apps, 11 goals, 6 assists, 6.55 average rating
+Best division reached: tier 3
+Final club: Marsend Athletic | status: First Team
+
+== Attribute trajectory (current / ceiling) ==
+Top speed   57.1 ->  57.3 / 64.7
+Passing     36.8 ->  64.9 / 72.5
+Finishing   31.8 ->  55.4 / 62.8
+Composure   38.3 ->  65.1 / 75.7
+Overall now: 54.1
+
+== Emergent identity over time ==
+S1: Winger (Winger)
+S2: Winger (Winger)
+S3: Winger (Winger)
+S4: Winger (Winger)
+S5: Winger (Winger)
+S6: Winger (Winger)
+S7: CentralMidfielder (CentralMidfielder)
+S8: CentralMidfielder (CentralMidfielder)
+S9: CentralMidfielder (CentralMidfielder)
+S10: CentralMidfielder (CentralMidfielder)
+Current style tags: Balanced Profile
+Coach view: Long-term project
+
+== Training focuses chosen ==
+S1: BallControlAndDribbling
+S2: BallControlAndDribbling
+S3: BallControlAndDribbling
+S4: BallControlAndDribbling
+S5: BallControlAndDribbling
+S6: BallControlAndDribbling
+S7: PassingAndVision
+S8: PassingAndVision
+S9: PassingAndVision
+S10: PassingAndVision
+
+== Honours ==
+(none)
+
+FINAL STATUS: Journeyman
+A hard-working lower-league career with real minutes and a few moves.

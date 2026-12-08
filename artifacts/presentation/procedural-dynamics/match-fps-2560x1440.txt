@@ -1,0 +1,10 @@
+﻿Command: Godot_v4.7.2-stable_mono_win64_console.exe --path src/FootballSim.Godot --scene res://MainMatchScene.tscn --resolution 2560x1440 --windowed --disable-vsync --print-fps --quit-after 6000
+Captured: 2026-11-26 (window not foreground, as in the 2026-11-23 baseline procedure)
+Presentation: articulated rigs + full procedural dynamics (P0-P6)
+Samples=4  Min=922  Median=1099  Max=1112 FPS
+Pre-change baseline (artifacts/presentation/baseline/README.md): Min=801 Median=1140 Max=1241 FPS - the difference is inside run-to-run variance.
+--- raw samples ---
+Project FPS: 922
+Project FPS: 1062
+Project FPS: 1112
+Project FPS: 1099

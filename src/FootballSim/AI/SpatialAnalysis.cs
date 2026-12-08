@@ -381,6 +381,32 @@ public sealed class LocalPressureField
         return seconds >= 0f && seconds <= horizon ? seconds : -1f;
     }
 
+    /// <summary>
+    /// Exact arrival time (in seconds) of the fastest perceived opponent to <paramref name="pointXZ"/>
+    /// within <paramref name="horizon"/>, or -1 if no opponent can arrive inside the horizon.
+    /// Evaluates directly against <paramref name="obs"/>.<see cref="FootballerObservation.VisiblePlayers"/>
+    /// without snapping to the 3 m grid or returning -1 near touchline boundary margins (ai79 1.1).
+    /// </summary>
+    public static float EstimateNearestOpponentArrival(
+        in FootballerObservation obs,
+        Vector2 pointXZ,
+        float horizon = HorizonSeconds)
+    {
+        float best = -1f;
+        var players = obs.VisiblePlayers;
+        for (int i = 0; i < players.Count; i++)
+        {
+            PerceivedEntity entity = players[i];
+            if (entity.Team == obs.SelfTeam) continue;
+
+            float arrival = EstimateArrivalSeconds(ReachKinematics.FromEntity(entity), pointXZ, horizon);
+            if (arrival >= 0f && (best < 0f || arrival < best))
+                best = arrival;
+        }
+
+        return best;
+    }
+
     private bool IsOutsidePitch(Vector2 pointXZ) =>
         MathF.Abs(pointXZ.X) > _pitch.HalfLength - BoundaryMarginMeters ||
         MathF.Abs(pointXZ.Y) > _pitch.HalfWidth - BoundaryMarginMeters;

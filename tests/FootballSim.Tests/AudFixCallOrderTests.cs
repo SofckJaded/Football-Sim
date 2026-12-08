@@ -442,14 +442,66 @@ public sealed class AudFixCallOrderTests
     /// this match (1195/289 possession ticks, 500/102 controlled ticks, 11/2 attempted, 10/1 completed passes,
     /// 0/0 shots/goals, 4/0 published/continued combinations), so the constant is re-captured at
     /// <c>ai75-rs1</c>. The AUD-13c property is still pinned by the zero-delay tests above.</para>
+    /// <para><b>2026-11-29 Defense Line Discipline &amp; Zonal Responsibility re-capture (<c>ai76-rs1</c>):</b>
+    /// shared back-line zone contract in <c>DefensiveLineModel</c>, CB/FB zonal gating and release across
+    /// <c>ElectSupportPresser</c>, <c>CoverDefender</c>, <c>AssignMarkers</c>/<c>PressAction.Track</c>,
+    /// <c>TryFindIntercept</c>, <c>TryFindShotBlock</c>, and hardened <c>BallResponderElection</c> CB/FB leash
+    /// move this match (1008/492 possession ticks, 571/167 controlled ticks, 9/4 attempted, 9/4 completed
+    /// passes, 0/0 shots/goals, 9/0 published/continued combinations), so the constant is re-captured at
+    /// <c>ai76-rs1</c>. The AUD-13c property is still pinned by the zero-delay tests above.</para>
+    /// <para><b>2026-12-01 AI Defense Compactness, Midfield Pressing &amp; Stamina re-capture (<c>ai77-rs1</c>):</b>
+    /// ball-relative block depth &amp; defending role offsets, attacking rest-defence step-up, <c>Shape</c>
+    /// incumbency release, weak-side/CB corridor balance, FullBack flank-ownership &amp; opposite-flank leash,
+    /// midfield outlet marking &amp; multi-lane <c>Screen</c> splitting, goal-side leash filter, human press
+    /// coordination, and sprint/stamina calibration move this match (757/743 possession ticks, 376/313
+    /// controlled ticks, 9/7 attempted, 8/6 completed passes, 0/0 shots/goals, 6/0 published/continued
+    /// combinations), so the constant is re-captured at <c>ai77-rs1</c>. The AUD-13c property is still pinned
+    /// by the zero-delay tests above.</para>
+    /// <para><b>2026-12-02 AI Positioning, Defensive Line &amp; Offside Discipline re-capture (<c>ai78-rs1</c>):</b>
+    /// <c>band.ProjX</c>/<c>LineCeilingProjX</c> back-line leashes, immediate turnover anchor &amp; band refresh,
+    /// flattened offside line (<c>BallSideAdvanceMeters = 0.75 m</c>, <c>FarSideTuckMeters = 0.25 m</c>),
+    /// shared bypass drop in <c>DefensiveLineModel</c>, tighter line recovery sprint/ramp, CB
+    /// <c>ProtectGap</c>/<c>NearOutlet</c>/<c>DefensiveCover</c> bounds, <c>NominalSlot</c>-tethered job
+    /// selection &amp; refinement, clamped defending lateral shifts, removal of <c>phaseWave</c>, and disabled
+    /// 11v11 <c>ReviewMismatch</c> move this match (1218/282 possession ticks, 701/146 controlled ticks,
+    /// 9/5 attempted, 9/4 completed passes, 0/0 shots/goals, 6/1 published/continued combinations), so the
+    /// constant is re-captured at <c>ai78-rs1</c>. The AUD-13c property is still pinned by the zero-delay tests
+    /// above.</para>
+    /// <para><b>2026-12-02 AI Passing Accuracy, Reception Stability &amp; Carrier Awareness re-capture (<c>ai79-rs1</c>):</b>
+    /// direct touchline-safe <c>EstimateNearestOpponentArrival</c>, near-path carry corridor clearance &amp;
+    /// lateral evasion cuts, recalibrated contact risk with front-cone static floor &amp; imminent-contact
+    /// commitment break, pressured flank/overlap outlet ranking, paced <c>ToSpace</c> &amp; overrun defender
+    /// guard with near/far probe comparison, mid-lane quarter-point step-in &amp; distance-scaled clearance
+    /// horizon, pre-kick reception glide guard, downstream <c>TryMeet</c> check, and decelerating upstream
+    /// <c>ComputeBallInterceptTarget</c> move this match (785/715 possession ticks, 335/504 controlled ticks,
+    /// 7/3 attempted, 7/3 completed passes, 0/1 shots/goals, 3/0 published/continued combinations), so the
+    /// constant is re-captured at <c>ai79-rs1</c>. The AUD-13c property is still pinned by the zero-delay
+    /// tests above.</para>
+    /// <para><b>2026-12-04 AI Aerial Passing &amp; Through-Ball / Space Delivery re-capture (<c>ai81-rs1</c>):</b>
+    /// extended lofted launch range above 0.85 power &amp; 56 m calibration, ball-origin <c>EstimateRaised</c>
+    /// with pressure-sensitive uncontested airborne control (0.74 vs 0.68) and reduced unblocked ground-corridor
+    /// tax (<c>AirborneGroundLaneWeight = 0.18</c>), aerial switch parity &amp; 32–46 m switch admission,
+    /// <c>LobbedThroughPass</c> (<c>LobToSpace</c>) over blocked ground corridors, non-<c>OneTwo</c> advertised
+    /// <c>ToRun</c> paced overrun rescue, multi-geometry <c>ToSpace</c> probing, and bounded
+    /// <c>SpacePenetrationPreference</c> move this match (1196/288 possession ticks, 431/100 controlled ticks,
+    /// 11/1 attempted, 10/1 completed passes, 0/0 shots/goals, 3/2 published/continued combinations), so the
+    /// constant is re-captured at <c>ai81-rs1</c>. The AUD-13c property is still pinned by the zero-delay
+    /// tests above.</para>
+    /// <para><b>2026-12-08 AI Skill Differentiation &amp; Match Opening Variety re-capture (<c>ai82-rs1</c>):</b>
+    /// seeded <c>EvaluationBias</c> (<c>RandomStream.Decision</c>) with fresh-player <c>DecisionVarietySpan</c>,
+    /// non-linear execution scatter &amp; pass-weight scatter, <c>TacticalIQ01</c> / <c>Tackling01</c> /
+    /// <c>Dribbling01</c> wiring, scan cadence scaling, and per-player / per-team tactical gating move this match
+    /// (724/746 possession ticks, 458/307 controlled ticks, 3/6 attempted, 3/5 completed passes, 1/0 shots/goals,
+    /// 2/0 published/continued combinations), so the constant is re-captured at <c>ai82-rs1</c>. The AUD-13c
+    /// property is still pinned by the zero-delay tests above.</para>
     /// </summary>
     private const string ExpectedDefaultScenarioFingerprint =
-        "tick=1500|ball=-12.52624,-14.630352|players=1:-42.1419,-2.9616125;2:-13.3853655,8.517598;" +
-        "3:-12.644865,-14.904569;4:-22.054535,6.3750014;5:-12.909452,-29.094933;6:-5.219252,-1.4168918;" +
-        "7:20.13601,26.078815;8:-17.288424,-3.3911831;9:18.78813,-0.8633482;10:12.201186,-14.50897;" +
-        "11:16.61564,-27.288935;12:48.38744,-0.8471999;13:20.648453,6.9088073;14:20.446762,-15.277567;" +
-        "15:20.26953,-0.35445982;16:18.039797,-2.178447;17:-2.6167176,0.580785;18:-4.9774175,7.2704144;" +
-        "19:-3.791844,4.0264645;20:-10.688544,-3.2850296;21:3.6623883,-2.5988479;22:-7.512648,-14.600783;|" +
-        "analytics=1195,289,500,102,11,2,10,1,0,0,0,0|calls=190,4642,181,0|" +
-        "combinations=4,0,0,0,2,0,0";
+        "tick=1500|ball=-17.906937,1.7361568|players=1:-49.02886,-0.016179234;2:-22.720177,4.677282;" +
+        "3:-19.621323,-20.602612;4:-23.756973,-1.2874708;5:-22.420784,-9.591463;6:-18.232672,-20.149565;" +
+        "7:-10.225119,6.5085635;8:-18.482073,-19.446823;9:-13.734656,-7.3567476;10:-17.393015,1.6342719;" +
+        "11:-0.55101806,-14.124138;12:36.297478,-1.3345441;13:13.761839,20.40847;14:13.752207,-21.179592;" +
+        "15:3.5447373,8.1406;16:1.8869586,-12.536642;17:4.735823,-0.8550985;18:-17.216145,22.042303;" +
+        "19:-10.518882,15.942461;20:-13.313368,-10.314387;21:-0.7782708,-9.741242;22:-18.978851,-20.253721;|" +
+        "analytics=724,746,458,307,3,6,3,5,1,0,1,0|calls=152,3958,150,0|" +
+        "combinations=2,0,0,0,1,0,0";
 }

@@ -99,12 +99,15 @@ public sealed class AttributeMapperTests
         Assert.InRange(mapped.StaminaCapacity, 0.72f, 1.25f);
         Assert.InRange(mapped.AgilityTurnRate, 7.2f, 11.2f);
         Assert.InRange(mapped.Balance01, 0.48f, 0.96f);
-        Assert.InRange(mapped.FootAccuracy01, 0.48f, 0.96f);
+        Assert.InRange(mapped.FootAccuracy01, 0.40f, 0.96f);
         Assert.InRange(mapped.ShotPowerMax, 24.0f, 35.5f);
         Assert.InRange(mapped.FirstTouch01, 0.48f, 0.96f);
         Assert.InRange(mapped.Composure01, 0.45f, 0.96f);
         Assert.InRange(mapped.ReactionDelaySeconds, 0.04f, 0.16f);
         Assert.InRange(mapped.GoalkeepingReflex01, 0.45f, 0.96f);
+        Assert.InRange(mapped.TacticalIQ01, 0.35f, 0.96f);
+        Assert.InRange(mapped.Tackling01, 0.38f, 0.96f);
+        Assert.InRange(mapped.Dribbling01, 0.38f, 0.96f);
     }
 
     [Fact]

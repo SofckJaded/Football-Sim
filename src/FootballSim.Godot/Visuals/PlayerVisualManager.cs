@@ -45,6 +45,7 @@ public sealed class PlayerVisualManager
     private MatchPhase _lastGoalPhase = MatchPhase.PreKickoff;
     private TeamId? _scoringTeam;
     private int? _scorerPlayerId;
+    private bool _debugBadgesVisible;
 
     public PlayerVisualManager(PlayerDynamicsSettings? settings = null)
     {
@@ -57,6 +58,34 @@ public sealed class PlayerVisualManager
     /// <summary>Number of registered players; a quick sanity check for the scene's own count.</summary>
     public int Count => _entries.Count;
 
+    /// <summary>Shows or hides the debug position/shirt badge attached to every player model.</summary>
+    public void SetDebugBadgesVisible(bool visible)
+    {
+        _debugBadgesVisible = visible;
+        foreach (PlayerEntry entry in _entries.Values)
+            entry.Rig.SetPositionBadgeVisible(visible);
+    }
+
+    /// <summary>Updates one player model's position badge text and colour.</summary>
+    public void UpdatePositionBadge(int playerId, string text, Color color)
+    {
+        if (_entries.TryGetValue(playerId, out PlayerEntry? entry))
+            entry.Rig.SetPositionBadge(text, color);
+    }
+
+    /// <summary>Removes and frees all registered player rigs so a scenario can be reset cleanly.</summary>
+    public void Clear()
+    {
+        foreach (PlayerEntry entry in _entries.Values)
+            entry.Rig.QueueFree();
+        _entries.Clear();
+        _lastConsumedContactTick = 0;
+        _lastConsumedTrainingTick = 0;
+        _lastGoalPhase = MatchPhase.PreKickoff;
+        _scoringTeam = null;
+        _scorerPlayerId = null;
+    }
+
     /// <summary>
     /// Builds the articulated rig for one participant, adds it to <paramref name="parent"/> and registers a
     /// solver for it. Called once per participant when the scene is built.
@@ -66,6 +95,7 @@ public sealed class PlayerVisualManager
         if (_entries.ContainsKey(player.Id)) return;
 
         PlayerVisualRig rig = _factory.Create(player, isHuman, _settings.Style);
+        rig.SetPositionBadgeVisible(_debugBadgesVisible);
         parent.AddChild(rig);
         _entries[player.Id] = new PlayerEntry
         {
@@ -99,9 +129,6 @@ public sealed class PlayerVisualManager
             ScanStatus scan = ScanStatus.None;
             FootballerObservation? observation = engine.GetLastObservation(player.Id);
             if (observation is not null) scan = observation.Scan;
-
-            GoalkeeperState keeperState = GoalkeeperState.Positioning;
-            if (engine.GetController(player.Id) is GoalkeeperController keeper) keeperState = keeper.State;
 
             GoalkeeperController? keeperController = engine.GetController(player.Id) as GoalkeeperController;
             bool humanControlActive = engine.LockedHumanController is { IsSpectatorMode: false };

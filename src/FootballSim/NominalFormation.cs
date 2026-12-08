@@ -208,13 +208,23 @@ public sealed class TeamFormation
 
         // Nudge the slot part of the way toward where he actually plays. Repeated only after another
         // full window, and never by more than the step, so the formation drifts instead of jumping.
+        // Clamp back-line / wide roles inside their legal flank and vertical band.
         float progress = player.Position.X * attackDirX;
         float targetNormX = Math.Clamp(progress / (_pitch.HalfLength * NormXToWorldScale), -1f, 1f);
         float targetNormZ = Math.Clamp(player.Position.Z / _pitch.HalfWidth, -1f, 1f);
-        var moved = new NominalSlot(
-            slot.Role,
-            slot.NormX + (targetNormX - slot.NormX) * ReassignStep,
-            slot.NormZ + (targetNormZ - slot.NormZ) * ReassignStep);
+        float nextNormX = slot.NormX + (targetNormX - slot.NormX) * ReassignStep;
+        float nextNormZ = slot.NormZ + (targetNormZ - slot.NormZ) * ReassignStep;
+        if (slot.Role is TacticalRole.CenterBack or TacticalRole.FullBack)
+            nextNormX = MathF.Min(nextNormX, 0f);
+        if (slot.Role is TacticalRole.CenterBack or TacticalRole.FullBack or TacticalRole.Winger &&
+            MathF.Abs(slot.NormZ) > 0.05f)
+        {
+            nextNormZ = slot.NormZ > 0f
+                ? MathF.Max(nextNormZ, 0.05f)
+                : MathF.Min(nextNormZ, -0.05f);
+        }
+
+        var moved = new NominalSlot(slot.Role, nextNormX, nextNormZ);
 
         _mismatchSeconds[player.Id] = 0f;
         return Reassign(player.Id, moved);

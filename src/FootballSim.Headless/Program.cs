@@ -59,6 +59,9 @@ public static class Program
             case "--defense":
                 return RunDefenseEvidence(args) ? 0 : 1;
 
+            case "--pass-tackle-audit":
+                return PassTackleAudit.Run(args) ? 0 : 1;
+
             case "--turnovers":
                 return RunTurnoverEvidence(args) ? 0 : 1;
 
@@ -110,6 +113,9 @@ public static class Program
             case "--world-career-sim":
                 return WorldCommands.RunCareerSim(args);
 
+            case "--tier-diff":
+                return WorldCommands.RunTierDiff(args);
+
             default:
                 Console.WriteLine("FootballSim.Headless CLI Runner");                Console.WriteLine("  dotnet run --project src/FootballSim.Headless -- --physics-lab");
                 Console.WriteLine("  dotnet run --project src/FootballSim.Headless -- --match-5v5 [on|legacy]");
@@ -139,6 +145,7 @@ public static class Program
                 Console.WriteLine("  dotnet run --project src/FootballSim.Headless -- --ablations [seeds] [halfSeconds]");
                 Console.WriteLine("  dotnet run --project src/FootballSim.Headless -- --world-soak [seasons=20] [seed=20261127]");
                 Console.WriteLine("  dotnet run --project src/FootballSim.Headless -- --world-career-sim [seasons=10] [authentic|custom] [elite|regional|local|street|multisport] [potential]");
+                Console.WriteLine("  dotnet run --project src/FootballSim.Headless -- --tier-diff [seeds=5] [halfSeconds=240]");
                 Console.WriteLine();
                 Console.WriteLine("Every match mode exits non-zero when the match did not actually reach full time");
                 Console.WriteLine("(audit F23: hitting the tick cap is no longer reported as a completed match).");
@@ -192,10 +199,16 @@ public static class Program
             Console.WriteLine("Available scenarios:");
             foreach (ScenarioLibrary.Definition listed in ScenarioLibrary.All)
                 Console.WriteLine($"  {listed.Key,-26} {listed.Intent}");
+            Console.WriteLine("Debug scenarios:");
+            foreach (DebugScenarios.Definition listed in DebugScenarios.All)
+                Console.WriteLine($"  {listed.Key,-26} {listed.Intent} (variants: 0..{listed.VariantCount - 1} or 'all')");
             return 0;
         }
 
         string key = args[1];
+        if (DebugScenarios.Find(key) is { } debugDef)
+            return RunDebugScenarioCommand(debugDef, args);
+
         ScenarioLibrary.Definition? definition =
             ScenarioLibrary.All.FirstOrDefault(d => d.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
         if (definition is null)
@@ -225,6 +238,48 @@ public static class Program
             Console.WriteLine($"  {result.Decisions[i].Describe()}");
 
         return result.ReachedFullTime || result.TicksRun == ticks ? 0 : 1;
+    }
+
+    private static int RunDebugScenarioCommand(DebugScenarios.Definition definition, string[] args)
+    {
+        int ticks = args.Length > 2 && int.TryParse(args[2], out int requestedTicks) && requestedTicks > 0
+            ? requestedTicks
+            : 600;
+
+        bool runAll = args.Length <= 3 || args[3].Equals("all", StringComparison.OrdinalIgnoreCase);
+        int singleVariant = 0;
+        if (!runAll && !int.TryParse(args[3], out singleVariant))
+            runAll = true;
+
+        int startVariant = runAll ? 0 : singleVariant;
+        int endVariant = runAll ? definition.VariantCount - 1 : singleVariant;
+
+        var combined = new System.Text.StringBuilder(8192);
+        for (int variant = startVariant; variant <= endVariant; variant++)
+        {
+            MatchSimulationEngine engine = definition.CreateEngine(variant);
+            var recorder = new OneTwoDebugRecorder(engine, engine.Scenario?.Name ?? definition.Key);
+
+            for (int t = 0; t < ticks && engine.Rules.Phase != MatchPhase.FullTime; t++)
+            {
+                engine.StepTick();
+                recorder.AfterTick();
+            }
+
+            string report = recorder.BuildReport();
+            Console.WriteLine(report);
+            combined.AppendLine(report);
+        }
+
+        string outPath = System.IO.Path.Combine("artifacts", "advanced-ai", "one-two-debug.txt");
+        if (System.IO.Directory.Exists("artifacts"))
+        {
+            System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(outPath)!);
+            System.IO.File.WriteAllText(outPath, combined.ToString(), new System.Text.UTF8Encoding(false));
+            Console.WriteLine($"[Wrote UTF-8 report to {outPath}]");
+        }
+
+        return 0;
     }
 
     /// <summary>
@@ -2545,7 +2600,10 @@ public static class Program
         // decision that never reached the ball.
         int crosses = 0;
         int lofted = 0;
+        int lobbedThrough = 0;
         int driven = 0;
+        int groundPasses = 0;
+        int throughPasses = 0;
 
         while (engine.Rules.Phase != MatchPhase.FullTime && engine.CurrentTick < maxTicks)
         {
@@ -2563,9 +2621,11 @@ public static class Program
                     executedKicks++;
                     switch (attempt.Intent)
                     {
+                        case KickIntentType.GroundPass: groundPasses++; break;
+                        case KickIntentType.ThroughPass: throughPasses++; break;
                         case KickIntentType.Cross: crosses++; break;
-                        case KickIntentType.LoftedPass:
-                        case KickIntentType.LobbedThroughPass: lofted++; break;
+                        case KickIntentType.LoftedPass: lofted++; break;
+                        case KickIntentType.LobbedThroughPass: lobbedThrough++; break;
                         case KickIntentType.DrivenPass: driven++; break;
                     }
                 }
@@ -2603,7 +2663,8 @@ public static class Program
                           + $"{engine.Communication.Calls.SuppressedCount} suppressed | "
                           + $"{engine.Communication.Calls.ExpiredCount} expired | "
                           + $"{DescribeKindCounts(callCounts)}");
-        Console.WriteLine($"Airborne (A5.5)   : {crosses} crosses | {lofted} lofted | {driven} driven executed");
+        Console.WriteLine($"Airborne (A5.5)   : {crosses} crosses | {lofted + lobbedThrough} lofted ({lofted} loft + {lobbedThrough} lob-through) | {driven} driven executed");
+        Console.WriteLine($"Pass intents      : Ground {groundPasses} | Through {throughPasses} | Lofted {lofted} | LobThrough {lobbedThrough} | Driven {driven} | Cross {crosses}");
         RestartCoordinator restarts = engine.Communication.Restarts;
         Console.WriteLine($"Restart routines  : {restarts.RaisedCount} raised | "
                           + $"taken {restarts.CountOfEnd(RestartEndReason.Taken)} | "

@@ -517,17 +517,29 @@ public static class WorldMatchBridge
             player, role, identity.Archetype, stamina);
     }
 
-    /// <summary>The manager's engine tactical profile, or the neutral profile when the club has no manager.</summary>
+    /// <summary>The manager's engine tactical profile with club-derived tactical cohesion.</summary>
     private static TeamTacticalProfile ManagerProfileOf(WorldState world, WorldClub club)
     {
-        if (club.ManagerId.IsValid &&
-            world.Managers.TryGet(club.ManagerId, out WorldManager? manager) &&
-            manager is not null)
+        WorldManager? manager = null;
+        if (club.ManagerId.IsValid && world.Managers.TryGet(club.ManagerId, out WorldManager? found))
         {
-            return manager.TacticalProfile;
+            manager = found;
         }
 
-        return new TeamTacticalProfile();
+        TeamTacticalProfile baseProfile = manager?.TacticalProfile ?? new TeamTacticalProfile();
+        float tierBase = club.Tier switch
+        {
+            1 => 0.92f,
+            2 => 0.82f,
+            3 => 0.72f,
+            4 => 0.60f,
+            5 => 0.45f,
+            _ => 0.32f
+        };
+        int reputation = manager?.Reputation ?? 50;
+        float repDelta = ((reputation - 50f) / 50f) * 0.08f;
+        float cohesion = Math.Clamp(tierBase + repDelta, 0.20f, 1.00f);
+        return baseProfile.WithTacticalCohesion(cohesion);
     }
 
     /// <summary>Match seed derived from the world seed and the fixture id (a pure function of both).</summary>

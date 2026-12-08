@@ -1,10 +1,56 @@
+using System;
 using Godot;
 using FootballSim.Core;
 using FootballSim.Locomotion;
 using FootballSim.Presentation;
+using FootballSim.Tactics;
 using NVector3 = System.Numerics.Vector3;
 
 namespace FootballSim.GodotClient.Visuals;
+
+/// <summary>
+/// Resolves concise tactical position abbreviations (<c>GK</c>, <c>RB</c>, <c>RCB</c>, <c>LCB</c>, <c>LB</c>,
+/// <c>CDM</c>, <c>RCM</c>, <c>LCM</c>, <c>CAM</c>, <c>RW</c>, <c>LW</c>, <c>ST</c>) from a player's role and
+/// normalized formation slot so every model and debug readout uses the same vocabulary.
+/// </summary>
+public static class PlayerPositionCodes
+{
+    public static string ForPlayer(FootballerState player, TeamFormation? formation = null, int teamSize = 11)
+    {
+        if (player.Role == TacticalRole.Goalkeeper) return "GK";
+
+        float normX;
+        float normZ;
+        if (formation is not null && formation.TryGet(player.Id, out NominalSlot slot))
+        {
+            normX = slot.NormX;
+            normZ = slot.NormZ;
+        }
+        else
+        {
+            (_, normX, normZ) = TeamTacticalCoordinator.GetFormationRoleAndSlot(player.ShirtNumber, teamSize);
+        }
+
+        return FromRoleAndSlot(player.Role, normX, normZ, player.ShirtNumber);
+    }
+
+    public static string FromRoleAndSlot(TacticalRole role, float normX, float normZ, int shirtNumber = 0)
+    {
+        return role switch
+        {
+            TacticalRole.Goalkeeper => "GK",
+            TacticalRole.CenterBack => normZ > 0.05f ? "RCB" : normZ < -0.05f ? "LCB" : "CB",
+            TacticalRole.FullBack => normZ > 0.05f ? "RB" : normZ < -0.05f ? "LB" : "FB",
+            TacticalRole.DefensiveMidfielder => normZ > 0.12f ? "RDM" : normZ < -0.12f ? "LDM" : "CDM",
+            TacticalRole.CentralMidfielder => shirtNumber == 10 || normX >= 0.18f
+                ? "CAM"
+                : normZ > 0.08f ? "RCM" : normZ < -0.08f ? "LCM" : "CM",
+            TacticalRole.Winger => normZ > 0.05f ? "RW" : normZ < -0.05f ? "LW" : "W",
+            TacticalRole.Striker => normZ > 0.12f ? "RS" : normZ < -0.12f ? "LS" : "ST",
+            _ => role.ToString().ToUpperInvariant()
+        };
+    }
+}
 
 /// <summary>
 /// Builds <see cref="PlayerVisualRig"/> instances and owns the resources they share.
@@ -36,6 +82,8 @@ public sealed class PlayerRigFactory
     private static readonly Color HumanRingColor = new(0.0f, 0.95f, 1.0f);
     private static readonly Color HumanRingEmissionColor = new(0.0f, 0.85f, 1.0f);
     private static readonly Color GazeCueColor = new(0.10f, 0.08f, 0.07f);
+    private static readonly Color HomeBadgeColor = new(0.56f, 0.84f, 1.00f);
+    private static readonly Color AwayBadgeColor = new(1.00f, 0.62f, 0.58f);
 
     /// <summary>
     /// Resting alpha of the ground shadow. The pose's <c>ShadowAlpha</c> is a 0..1 multiplier on top of it,
@@ -314,6 +362,24 @@ public sealed class PlayerRigFactory
                 new Vector3(DirPointerForwardOffset, RigDimensions.DirPointerHeight, 0f));
         }
 
+        string posCode = PlayerPositionCodes.ForPlayer(player);
+        var positionBadge = new Label3D
+        {
+            Name = "PositionBadge",
+            Text = $"#{player.ShirtNumber} {posCode}",
+            Position = new Vector3(0f, 1.72f, 0f),
+            Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+            FixedSize = true,
+            NoDepthTest = true,
+            PixelSize = 0.00075f,
+            FontSize = 14,
+            OutlineSize = 3,
+            Modulate = player.Team == TeamId.Home ? HomeBadgeColor : AwayBadgeColor,
+            OutlineModulate = new Color(0.03f, 0.05f, 0.08f, 0.94f),
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+            Visible = false
+        };
+
         PlayerRigParts parts = new()
         {
             GroundShadow = groundShadow,
@@ -326,7 +392,8 @@ public sealed class PlayerRigFactory
             LeftBoot = leftBoot,
             RightBoot = rightBoot,
             LeftHand = leftHand,
-            RightHand = rightHand
+            RightHand = rightHand,
+            PositionBadge = positionBadge
         };
 
         PlayerVisualRig rig = new(in parts) { Name = $"Player{player.Id}" };
@@ -370,4 +437,5 @@ internal readonly struct PlayerRigParts
     public MeshInstance3D? RightBoot { get; init; }
     public MeshInstance3D? LeftHand { get; init; }
     public MeshInstance3D? RightHand { get; init; }
+    public Label3D? PositionBadge { get; init; }
 }

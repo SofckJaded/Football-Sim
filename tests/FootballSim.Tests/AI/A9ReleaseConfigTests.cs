@@ -98,6 +98,7 @@ public sealed class A9ReleaseConfigTests
     /// provenance a comparison needs) and it is deterministic, so a paired run is reproducible.
     /// </summary>
     [Fact]
+    [Trait("Category", "Slow")]
     public void Legacy_ReachesFullTime_AndIsDeterministic()
     {
         MatchSimulationEngine first = NewEngine(AiRuntimeConfig.Legacy);

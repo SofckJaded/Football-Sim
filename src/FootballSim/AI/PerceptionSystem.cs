@@ -485,12 +485,13 @@ public sealed class PerceptionSystem
         bool staleThreat = false;
         if (!isCarrier)
         {
-            // A7.6: the staleness threshold is this player's own scan appetite — the archetype's one
-            // perception preference, applied to the existing attention policy (an eager player refreshes a
-            // sighting sooner and therefore turns his head more often).
+            // A7.6 + Tactical IQ scaling: staleness threshold and attention range reflect both
+            // scan appetite and per-player tactical IQ.
+            float tacticalIQ = self.Attributes.TacticalIQ01;
             staleThreat = memory.TryFindStaleOpponent(
-                self.Team, tick, self.Position, _scanPlanner.RefreshAgeTicksFor(self.Tendencies.ScanAppetite01),
-                _scanPlanner.AttentionRangeMeters, out threat);
+                self.Team, tick, self.Position,
+                _scanPlanner.RefreshAgeTicksFor(self.Tendencies.ScanAppetite01, tacticalIQ),
+                _scanPlanner.AttentionRangeMetersFor(tacticalIQ), out threat);
         }
 
         Vector2 threatDirection = default;
@@ -505,7 +506,7 @@ public sealed class PerceptionSystem
 
         return _scanPlanner.Think(new ScanSituation(
             self.Id, tick, self.FacingXZ, receiving, isCarrier,
-            staleThreat, threatDirection, threatDistance));
+            staleThreat, threatDirection, threatDistance, self.Attributes.TacticalIQ01));
     }
 
     /// <summary>

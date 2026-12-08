@@ -368,9 +368,11 @@ public static class TimeToReachModel
     }
 
     /// <summary>
-    /// Shared ball-intercept point used by attacking receivers: uses constant-velocity interception when
-    /// reachable inside the ball's physical grass roll-out distance, otherwise falls back to the
-    /// decelerating-ray scan.
+    /// Shared ball-intercept point used by attacking receivers (ai79 3.3): when the receiver stands ahead
+    /// of an approaching ground ball (<c>along &gt; 0 &amp;&amp; along &lt;= stopDist + 2.0f &amp;&amp; perp &lt;= 6.0f</c>),
+    /// scans the decelerating trajectory first and picks the earliest reachable point at or upstream of
+    /// <c>along + 1.5 m</c> so the receiver never chases a constant-velocity point behind his back.
+    /// Falls back to constant-velocity / decelerating-ray chase for balls moving away or wide across.
     /// </summary>
     public static Vector2 ComputeBallInterceptTarget(
         in ReachKinematics kinematics,
@@ -386,16 +388,57 @@ public static class TimeToReachModel
         }
 
         float ballSpeed = ballVelXZ.Length();
-        float stopDist = ballSpeed * ballSpeed / (2f * ApproxGroundBallDecel);
+        Vector2 ballDir = ballVelXZ / ballSpeed;
+        float stopTime = ballSpeed / ApproxGroundBallDecel;
+        float rawStopDist = 0.5f * ballSpeed * stopTime;
+        float stopDist = TruncateStopDistToPitch(ballXZ, ballDir, rawStopDist, pitch);
+        Vector2 stopPointXZ = ballXZ + ballDir * stopDist;
+
+        Vector2 selfXZ = kinematics.PositionXZ;
+        float along = Vector2.Dot(selfXZ - ballXZ, ballDir);
+        float clampedAlong = Math.Clamp(along, 0f, stopDist);
+        Vector2 projOnRay = ballXZ + ballDir * clampedAlong;
+        float perp = Vector2.Distance(selfXZ, projOnRay);
+
+        if (along > 0f && along <= stopDist + 2.0f && perp <= 6.0f)
+        {
+            for (int i = 0; i < DecelSampleTimes.Length; i++)
+            {
+                float t = DecelSampleTimes[i];
+                if (t > stopTime + 0.15f) break;
+
+                float tClamped = MathF.Min(t, stopTime);
+                float distAlong = MathF.Min(
+                    stopDist,
+                    ballSpeed * tClamped - 0.5f * ApproxGroundBallDecel * tClamped * tClamped);
+                if (distAlong > along + 1.5f) break;
+
+                Vector2 sampleXZ = ballXZ + ballDir * distAlong;
+                if (ToPoint(kinematics, sampleXZ, horizonSeconds: t, sprint: true).Reachable)
+                {
+                    reachable = true;
+                    return ClampToPitch(sampleXZ, pitch);
+                }
+            }
+
+            if (perp <= 3.0f)
+            {
+                reachable = true;
+                return perp <= 1.0f ? ClampToPitch(ballXZ, pitch) : ClampToPitch(projOnRay, pitch);
+            }
+        }
 
         if (TrySolveInterception(kinematics, ballXZ, ballVelXZ, out Vector2 meeting, out _, DefaultHorizonSeconds) &&
-            Vector2.Distance(ballXZ, meeting) <= stopDist * 1.05f)
+            Vector2.Distance(ballXZ, meeting) <= stopDist * 1.05f &&
+            Vector2.Dot(meeting - ballXZ, ballDir) <= stopDist + 0.5f)
         {
             reachable = true;
             return ClampToPitch(meeting, pitch);
         }
 
         reachable = TrySolveDeceleratingIntercept(kinematics, ballXZ, ballVelXZ, out Vector2 decelPoint, out _);
+        if (Vector2.Dot(decelPoint - ballXZ, ballDir) > stopDist)
+            decelPoint = stopPointXZ;
         return ClampToPitch(decelPoint, pitch);
     }
 

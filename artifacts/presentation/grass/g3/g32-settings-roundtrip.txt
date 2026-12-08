@@ -1,0 +1,58 @@
+﻿=== G3.2 settings round-trip: fresh process loads persisted pitch/detail ===
+Godot Engine v4.7.2.stable.mono.official.ed1daf0bf - https://godotengine.org
+Vulkan 1.4.359 - Forward+ - Using Device #0: AMD - AMD Radeon RX 7800 XT
+
+VERIFY mode=stored-low
+VERIFY main-menu button: 3.  Settings
+VERIFY row label present: true
+VERIFY items=["Low", "Medium", "High"] selected=0 text=Low
+VERIFY screenshot C:/Games/geminiball/artifacts/presentation/grass/g3/settings-pitch-detail-stored-low.png size=2560x1440 err=0
+
+=== settings.cfg after reload (unchanged) ===
+[meta]
+
+version=3
+
+[display]
+
+width=2560
+height=1440
+
+[pitch]
+
+detail="Low"
+
+[match]
+
+half_minutes=4
+position_index=9
+debug_mode=false
+
+[controls]
+
+MoveUp="W"
+MoveDown="S"
+MoveLeft="A"
+MoveRight="D"
+Sprint="Shift"
+Pass="Space"
+ThroughPass="E"
+Cross="C"
+Shoot="F"
+ChipShot="V"
+Tackle="R"
+Shield="Ctrl"
+HighModifier="Q"
+
+[gamepad]
+
+Sprint="axis:TriggerRight"
+Shield="axis:TriggerLeft"
+HighModifier="button:LeftShoulder"
+Pass="button:A"
+ThroughPass="button:Y"
+Cross="button:X"
+Shoot="button:B"
+ChipShot="button:RightShoulder"
+Tackle="button:X"
+

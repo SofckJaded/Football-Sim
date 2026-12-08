@@ -391,6 +391,19 @@ public sealed class PassSuccessModel
     public const float AirborneControl01 = 0.68f;
 
     /// <summary>
+    /// ai81: control survival share for an uncontested lofted or crossed reception (defenderTerm &gt;= 0.85).
+    /// Strictly below MaxCompletion01 (0.97) so an open ground lane always beats a loft to the same target.
+    /// </summary>
+    public const float UncontestedAirborneControl01 = 0.74f;
+
+    /// <summary>
+    /// ai81: bounded ground-corridor lane weight for an unblocked lofted/cross ball that flies over ground
+    /// blockers (&gt; AirborneBlockHeightMeters), preserving AUD-06 lane sensitivity without taxing a high
+    /// ball like a ground pass.
+    /// </summary>
+    public const float AirborneGroundLaneWeight = 0.18f;
+
+    /// <summary>
     /// Share of a <b>driven</b> delivery's completion that survives its pace (A5.5b).
     ///
     /// A driven ball is not an airborne ball and must not be charged as one: it is struck flat and fast
@@ -829,10 +842,12 @@ public sealed class PassSuccessModel
         if (!float.IsFinite(distanceMeters) || distanceMeters <= 1f)
             return LoftedPassTerms.None;
 
-        Vector2 selfXZ = new(obs.SelfPosition.X, obs.SelfPosition.Z);
+        Vector2 fromXZ = SimMath.IsFinite(obs.PerceivedBallPosition)
+            ? new Vector2(obs.PerceivedBallPosition.X, obs.PerceivedBallPosition.Z)
+            : new Vector2(obs.SelfPosition.X, obs.SelfPosition.Z);
         Vector2 receiverXZ = new(receiver.EstimatedPosition.X, receiver.EstimatedPosition.Z);
-        Vector2 aim = SimMath.SafeNormalize(receiverXZ - selfXZ, new Vector2(obs.AttackingDirectionX, 0f));
-        Vector2 target = selfXZ + aim * distanceMeters;
+        Vector2 aim = SimMath.SafeNormalize(receiverXZ - fromXZ, new Vector2(obs.AttackingDirectionX, 0f));
+        Vector2 target = fromXZ + aim * distanceMeters;
 
         return EstimateRaised(obs, receiver, target, RaisedPassProfile.Lofted, laneClearance01);
     }
@@ -883,10 +898,12 @@ public sealed class PassSuccessModel
         float laneClearance01,
         PassArrivalPromise promise = default)
     {
-        Vector2 selfXZ = new(obs.SelfPosition.X, obs.SelfPosition.Z);
-        if (!SimMath.IsFinite(selfXZ) || !SimMath.IsFinite(targetXZ)) return LoftedPassTerms.None;
+        Vector2 fromXZ = SimMath.IsFinite(obs.PerceivedBallPosition)
+            ? new Vector2(obs.PerceivedBallPosition.X, obs.PerceivedBallPosition.Z)
+            : new Vector2(obs.SelfPosition.X, obs.SelfPosition.Z);
+        if (!SimMath.IsFinite(fromXZ) || !SimMath.IsFinite(targetXZ)) return LoftedPassTerms.None;
 
-        float distance = Vector2.Distance(selfXZ, targetXZ);
+        float distance = Vector2.Distance(fromXZ, targetXZ);
         if (!float.IsFinite(distance) || distance <= 1f) return LoftedPassTerms.None;
 
         RaisedPassModel flights = RaisedPassModel.Default;
@@ -910,8 +927,8 @@ public sealed class PassSuccessModel
         }
 
         // The real landing, not the aimed point.
-        Vector2 aim = SimMath.SafeNormalize(targetXZ - selfXZ, new Vector2(obs.AttackingDirectionX, 0f));
-        Vector2 landing = selfXZ + aim * range;
+        Vector2 aim = SimMath.SafeNormalize(targetXZ - fromXZ, new Vector2(obs.AttackingDirectionX, 0f));
+        Vector2 landing = fromXZ + aim * range;
 
         float receiverTerm;
         float receiverArrival;
@@ -930,7 +947,23 @@ public sealed class PassSuccessModel
             ReachEstimate receiverReach = TimeToReachModel.ToPoint(
                 ReachKinematics.FromEntity(receiver), landing, MathF.Max(flight, 1f));
             receiverArrival = receiverReach.Reachable ? receiverReach.Seconds : flight + 1f;
-            receiverTerm = Math.Clamp(0.5f + (flight - receiverArrival) / ReceiverMarginScaleSeconds, 0f, 1f);
+            float reachTerm = Math.Clamp(0.5f + (flight - receiverArrival) / ReceiverMarginScaleSeconds, 0f, 1f);
+            if (promised)
+            {
+                // ai81: promised lofted/lobbed balls into space (or advertised runs) price promise confidence
+                // alongside real reach to the calibrated landing so a committed runner is valued honestly
+                // without over-penalizing timing on a fixed-arc flight.
+                float promiseArrival = Math.Clamp(promise.ArrivalSeconds, 0f, 6f);
+                float tolerance = PromiseTimingToleranceSeconds(promise.MeetRadiusMeters);
+                float mistiming = MathF.Max(0f, MathF.Abs(flight - promiseArrival) - tolerance);
+                float timingTerm = Math.Clamp(1f - mistiming / ReceiverMarginScaleSeconds, 0f, 1f);
+                float promiseTerm = Math.Clamp(promise.Confidence01, 0f, 1f) * timingTerm;
+                receiverTerm = MathF.Max(reachTerm * Math.Clamp(promise.Confidence01, 0.5f, 1f), promiseTerm);
+            }
+            else
+            {
+                receiverTerm = reachTerm;
+            }
         }
 
         // AIB-10 (audit 2026-11-23, finding 4): the landing contest is measured against the moment the ball
@@ -1002,14 +1035,18 @@ public sealed class PassSuccessModel
         // says so, and the corridor can only trim its lane term by the model's own lane weight.
         float laneClearance = Math.Clamp(float.IsFinite(laneClearance01) ? laneClearance01 : 0f, 0f, 1f);
         bool laneBlocked = IsAirborneLaneBlocked(
-            selfXZ, targetXZ, profile, power, obs.VisiblePlayers, obs.SelfTeam, flight, landing);
+            fromXZ, targetXZ, profile, power, obs.VisiblePlayers, obs.SelfTeam, flight, landing);
         float lane = laneBlocked
             ? 0f
             : profile == RaisedPassProfile.Driven
                 ? laneClearance
-                : 1f - LaneWeight * (1f - laneClearance);
+                : 1f - AirborneGroundLaneWeight * (1f - laneClearance);
 
-        float control = profile == RaisedPassProfile.Driven ? DrivenControl01 : AirborneControl01;
+        // ai81: uncontested airborne landings (wide-open switches/lobs with defenderTerm >= 0.85) are
+        // controlled reliably (0.86), smoothly scaling down to AirborneControl01 (0.68) under aerial contest.
+        float openShare = Math.Clamp((defenderTerm - 0.35f) / 0.50f, 0f, 1f);
+        float airborneControl = AirborneControl01 + (UncontestedAirborneControl01 - AirborneControl01) * openShare;
+        float control = profile == RaisedPassProfile.Driven ? DrivenControl01 : airborneControl;
         float completion = receiverTerm
                            * ((1f - LaneWeight) * defenderTerm + LaneWeight * lane)
                            * control
@@ -1098,7 +1135,7 @@ public sealed class PassSuccessModel
             Vector2 relative = new Vector2(
                 opponent.EstimatedPosition.X, opponent.EstimatedPosition.Z) - fromXZ;
             float along = Vector2.Dot(relative, direction);
-            if (along <= 0.5f || along >= length) continue;
+            if (along <= 0.15f || along >= length) continue;
             if (MathF.Abs(Vector2.Dot(relative, normal)) > LaneContactReachMeters + 0.35f) continue;
 
             // Inside the landing contest, a defender is excused from the block only when the arrival term
@@ -1228,10 +1265,10 @@ public sealed class PassSuccessModel
         }
 
         // Bounded, allocation-free lane-point buffer for the step-in test, shared by every opponent in the
-        // query: the perpendicular foot, the down-lane midpoint, the arrival point, an optional closed-form
-        // head-on crossing point for past-target up-lane sprinters, and up to
-        // <see cref="LaneLookaheadSamples"/> points along the defender's own run.
-        Span<float> lanePoints = stackalloc float[5 + LaneLookaheadSamples];
+        // query: the perpendicular foot, optional quarter-down-lane point, the down-lane midpoint, the arrival
+        // point, an optional closed-form head-on crossing point, and up to <see cref="LaneLookaheadSamples"/>
+        // points along the defender's own run.
+        Span<float> lanePoints = stackalloc float[6 + LaneLookaheadSamples];
 
         for (int i = 0; i < visiblePlayers.Count; i++)
         {
@@ -1297,9 +1334,14 @@ public sealed class PassSuccessModel
             for (int sample = 0; sample <= samples; sample++)
             {
                 float t = flight * sample / samples;
-                if (Vector2.Distance(
-                        opponentXZ + runVelocity * (t + effectiveLaunchDelay), ballPath[sample]) <=
-                    interceptReach + sightDoubt)
+                Vector2 oppAtT = opponentXZ + runVelocity * (t + effectiveLaunchDelay);
+                float projAtT = Vector2.Dot(oppAtT - fromXZ, direction);
+                // ai80: a defender behind the launch plane cannot block a ball struck forward away
+                // from him; checking sample 0 against interceptReach (1.22 m) used to mark 100% of
+                // ground passes lane-blocked whenever a chaser closed within 1.22 m behind.
+                if (projAtT <= 0.15f && (sample == 0 || Vector2.Distance(oppAtT, ballPath[sample]) > 0.60f))
+                    continue;
+                if (Vector2.Distance(oppAtT, ballPath[sample]) <= interceptReach + sightDoubt)
                 {
                     return true;
                 }
@@ -1316,7 +1358,14 @@ public sealed class PassSuccessModel
             //    can actually get a foot to the ball (turn cost, acceleration and closing velocity included).
             //    It is the Case 3 blind spot: the step-in test's `timeToPoint - reaction` is negative for a
             //    1.5–2.0 m point, so a body that close used to be skipped entirely.
-            if (projectionRaw >= -LaneContactReachMeters &&
+            // ai80: require the defender to be ahead of the launch plane (> 0.05 m), or actively
+            // lunging across it during the passer's turn delay, so a defender behind a shielding
+            // carrier's back cannot veto open forward passes in all 360 degrees.
+            bool inFrontLaunchCone = projectionRaw > -0.25f ||
+                                     (projectionRaw >= -LaneContactReachMeters &&
+                                      alongRun > 1.5f &&
+                                      projectionRaw + alongRun * effectiveLaunchDelay > 0.05f);
+            if (inFrontLaunchCone &&
                 projectionRaw <= CloseRangeLaunchConeMaxProjectionMeters)
             {
                 float coneSightBonus = Math.Clamp(
@@ -1391,16 +1440,24 @@ public sealed class PassSuccessModel
                         lanePoints, ref lanePointCount, projectionRaw, alongRun, flight, length);
                 }
             }
-            else if (projectionRaw < -LaneContactReachMeters)
+            else if (projectionRaw <= -0.25f)
             {
-                // Behind the ball: the ball travels away from him, so only the sampled run can see a body
-                // step across the lane (A6.B8 — the chaser behind the passer is not a block).
+                // Behind the launch plane: the ball travels away from him, so only the sampled run and
+                // forward-lunging launch cone can see a body cross into the lane (A6.B8 / ai80). Allowing
+                // projectionRaw down to -0.90 m clamped point 0 onto fromXZ and vetoed all 360 deg of
+                // ground passes whenever a tackler closed within 0.90 m behind a shielding carrier.
                 continue;
             }
             else
             {
                 lanePoints[lanePointCount++] = projectionClamped;
                 float midDownLane = 0.5f * (projectionClamped + length);
+                if (midDownLane - projectionClamped >= 3.0f)
+                {
+                    float quarterDownLane = projectionClamped + 0.25f * (length - projectionClamped);
+                    if (quarterDownLane - projectionClamped >= LaneTestPointDedupMeters)
+                        lanePoints[lanePointCount++] = quarterDownLane;
+                }
                 if (midDownLane - projectionClamped >= LaneTestPointDedupMeters)
                     lanePoints[lanePointCount++] = midDownLane;
 

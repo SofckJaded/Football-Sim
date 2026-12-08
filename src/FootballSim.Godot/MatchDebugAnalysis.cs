@@ -10,15 +10,12 @@ namespace FootballSim.GodotClient;
 
 /// <summary>
 /// One simulated continuation of the live ball under the match's real drag / bounce / rolling model.
-/// The debug overlay uses it to answer the two questions the old text HUD could not: where will this
-/// ball actually stop, and when will it pass a point on the chosen pass line.
 /// </summary>
 internal sealed class BallFlightPreview
 {
     public const float StepSeconds = 1f / 60f;
     private const int MaxSteps = 720; // 12 s: enough for any ground pass to roll out
 
-    /// <summary>Planar/path samples from the build instant, starting with the live position at t=0.</summary>
     public readonly List<Vector3> Positions = new();
     public readonly List<float> Times = new();
 
@@ -29,14 +26,6 @@ internal sealed class BallFlightPreview
     public float StoppedSeconds { get; private set; }
     public float LastSeconds => Times.Count > 0 ? Times[Times.Count - 1] : 0f;
 
-    /// <summary>
-    /// Replays the live ball through the same solver the match uses. Read-only: it clones the state.
-    /// <paramref name="startPosition"/> rewinds the clone to the contact position when the overlay only saw
-    /// the contact a frame or two after it happened, so the drawn resting point starts where the ball was
-    /// actually struck. <paramref name="pitch"/> stops the replay at the first line the ball would fully
-    /// cross: the live ball goes out of play there, so "where it stops 40 m off the pitch" is not an answer
-    /// anybody can use.
-    /// </summary>
     public void Build(BallState ball, BallPhysicsSolver solver, Vector3? startPosition = null,
         PitchDimensions? pitch = null)
     {
@@ -104,7 +93,6 @@ internal sealed class BallFlightPreview
         StoppedSeconds = LastSeconds;
     }
 
-    /// <summary>Closest planar approach to a point within the sampled flight.</summary>
     public bool TryClosestApproach(NVector2 targetXZ, float horizonSeconds, out float distanceMeters,
         out float seconds, out Vector3 point)
     {
@@ -131,10 +119,6 @@ internal sealed class BallFlightPreview
         return found;
     }
 
-    /// <summary>
-    /// First sampled time at which the ball has covered <paramref name="distanceAlong"/> metres along the
-    /// straight pass line. Negative when the ball never gets that far before stopping.
-    /// </summary>
     public float TimeAtProjection(Vector3 start, Vector3 target, float distanceAlong)
     {
         Vector3 delta = target - start;
@@ -180,6 +164,8 @@ internal sealed class DeliverySnapshot
     public int KickerId;
     public TeamId Team;
     public KickIntentType Intent;
+    public string VariantTag = string.Empty;
+    public float KickPower01;
     public int KickTick;
     public int? ReceiverId;
 
@@ -207,10 +193,11 @@ internal sealed class DeliverySnapshot
     public int AgeTicks(int currentTick) => currentTick - KickTick;
 }
 
-/// <summary>One option line in a frozen carrier decision.</summary>
+/// <summary>One candidate option in an AI player's decision table.</summary>
 internal sealed class DecisionOption
 {
     public string ActionLabel = string.Empty;
+    public string VariantTag = string.Empty;
     public string Reason = string.Empty;
     public float Score;
     public bool Chosen;
@@ -221,24 +208,70 @@ internal sealed class DecisionOption
     public CandidateKind Kind;
 }
 
-/// <summary>The carrier's decision as it looked when it was made, frozen for reading.</summary>
+/// <summary>Deduplicated refusal summary per target player so one teammate never spawns 4 stacked labels.</summary>
+internal sealed class GroupedRejection
+{
+    public int TargetPlayerId;
+    public string TargetLabel = string.Empty;
+    public string PrimaryReason = string.Empty;
+    public string SummaryReason = string.Empty;
+    public int VariantCount;
+    public Vector3 Target;
+}
+
+/// <summary>
+/// Full AI decision & perception snapshot for the currently inspected player (either auto-following the
+/// ball carrier or manually locked onto any player on the pitch).
+/// </summary>
 internal sealed class DecisionSnapshot
 {
     public int PlayerId;
+    public int ShirtNumber;
+    public string PositionCode = string.Empty;
+    public TeamId Team;
+    public string ArchetypeLabel = string.Empty;
+    public bool IsLockedSelection;
+    public bool IsBallCarrier;
+
     public int CreatedTick;
     public int ExpiresTick;
     public string Title = string.Empty;
     public string SelectedIdentity = string.Empty;
     public Vector3 Origin;
 
-    /// <summary>Seconds left in the three-second reading window, refreshed every frame.</summary>
-    public float SecondsLeft;
+    public string PhaseLabel = string.Empty;
+    public string ZoneLabel = string.Empty;
+    public string TransitionLabel = string.Empty;
+    public string StabilityLabel = string.Empty;
 
-    /// <summary>Every option the carrier considered: chosen first, then alternatives by score, then refusals.</summary>
+    public string JobLabel = string.Empty;
+    public string JobReason = string.Empty;
+    public bool IsTemporaryDuty;
+    public string ResponsibilitySourceLabel = string.Empty;
+
+    public string CommittedAction = string.Empty;
+    public float CommitmentSecondsLeft;
+    public string ReceptionPlanLabel = string.Empty;
+
+    public float HeadYawDegrees;
+    public string ScanAttentionLabel = string.Empty;
+    public bool IsScanning;
+    public int KnownOpponents;
+    public int TotalOpponents;
+    public int OldestBeliefTicks;
+
+    /// <summary>Seconds left in the reading window (or 0 when live-inspecting an off-ball player).</summary>
+    public float SecondsLeft;
+    public bool IsFrozenWindow;
+
+    /// <summary>Deduplicated spatial options for clean on-pitch rendering (at most 1 per target player).</summary>
     public readonly List<DecisionOption> Options = new();
 
-    /// <summary>The rows the corner readout shows: winner, best alternative and the most useful refusal.</summary>
+    /// <summary>Top ranked candidates (up to 5) shown in the inspector panel with full value terms.</summary>
     public readonly List<DecisionOption> PanelRows = new();
+
+    /// <summary>Deduplicated refusal summaries per target teammate (up to 4) shown in the inspector panel.</summary>
+    public readonly List<GroupedRejection> RefusalRows = new();
 }
 
 /// <summary>Temporary floating reasons for "the ball is inside the trap radius but was not controlled".</summary>

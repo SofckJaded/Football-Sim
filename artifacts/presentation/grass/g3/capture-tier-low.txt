@@ -1,0 +1,7 @@
+Godot Engine v4.7.2.stable.mono.official.ed1daf0bf - https://godotengine.org
+Vulkan 1.4.359 - Forward+ - Using Device #0: AMD - AMD Radeon RX 7800 XT
+
+BENCH set tier=0
+BENCH running mode=capture out=C:\Games\geminiball\artifacts\presentation\grass\g3 prefix=tier-low presets=1 aa=smaa tier=0 shadows=2-split ball_height_m=n/a
+BENCH capture file=C:\Games\geminiball\artifacts\presentation\grass\g3\tier-low-34m.png size=2526x1421 settle_frames=20 err=Ok
+BENCH done

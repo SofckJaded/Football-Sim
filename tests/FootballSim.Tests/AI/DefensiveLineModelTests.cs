@@ -289,17 +289,19 @@ public sealed class DefensiveLineModelTests
     {
         DefensiveLineBand band = Band(-20f, min: -47f, max: -5f);
 
-        Assert.Equal(-17f, DefensiveLineModel.ProjFor(band, playerZ: 0f, ballZ: 0f), precision: 3);
+        Assert.Equal(-20f + DefensiveLineModel.BallSideAdvanceMeters,
+            DefensiveLineModel.ProjFor(band, playerZ: 0f, ballZ: 0f), precision: 3);
         Assert.Equal(-20f, DefensiveLineModel.ProjFor(band, playerZ: 18f, ballZ: 0f), precision: 3);
-        Assert.Equal(-22f, DefensiveLineModel.ProjFor(band, playerZ: 30f, ballZ: 0f), precision: 3);
+        Assert.Equal(-20f - DefensiveLineModel.FarSideTuckMeters,
+            DefensiveLineModel.ProjFor(band, playerZ: 30f, ballZ: 0f), precision: 3);
 
         // A band whose own ceiling was set by a runner: the ball-side step may not go through it.
-        DefensiveLineBand capped = band with { MaxProjX = -20.5f };
-        Assert.Equal(-20.5f, DefensiveLineModel.ProjFor(capped, playerZ: 0f, ballZ: 0f), precision: 3);
+        DefensiveLineBand capped = band with { MaxProjX = -20.1f };
+        Assert.Equal(-20.1f, DefensiveLineModel.ProjFor(capped, playerZ: 0f, ballZ: 0f), precision: 3);
 
         // And the far-side tuck may not go below the floor.
-        DefensiveLineBand floored = band with { MinProjX = -21f };
-        Assert.Equal(-21f, DefensiveLineModel.ProjFor(floored, playerZ: 30f, ballZ: 0f), precision: 3);
+        DefensiveLineBand floored = band with { MinProjX = -20.05f };
+        Assert.Equal(-20.05f, DefensiveLineModel.ProjFor(floored, playerZ: 30f, ballZ: 0f), precision: 3);
     }
 
     /// <summary>
@@ -314,11 +316,13 @@ public sealed class DefensiveLineModelTests
         FootballerState player = Player(HomeCbA, TeamId.Home, TacticalRole.CenterBack, -25f, 6f);
 
         // Body 4 m from its slot: the slot still decides, and the slot is on the ball's side.
-        Assert.Equal(-17f, DefensiveLineModel.ProjForPlayer(band, player, new Vector2(0f, 0f)), precision: 3);
+        Assert.Equal(-20f + DefensiveLineModel.BallSideAdvanceMeters,
+            DefensiveLineModel.ProjForPlayer(band, player, new Vector2(0f, 0f)), precision: 3);
 
         // Body 20 m from its slot: he is playing somewhere else, so his body decides.
         player.Position = new Vector3(-25f, 0f, 30f);
-        Assert.Equal(-22f, DefensiveLineModel.ProjForPlayer(band, player, new Vector2(0f, 0f)), precision: 3);
+        Assert.Equal(-20f - DefensiveLineModel.FarSideTuckMeters,
+            DefensiveLineModel.ProjForPlayer(band, player, new Vector2(0f, 0f)), precision: 3);
     }
 
     /// <summary>
@@ -578,8 +582,37 @@ public sealed class DefensiveLineModelTests
         TeamBelief belief,
         BallPossessionSnapshot possession,
         float attackDirX = 1f,
-        TeamTacticalProfile? profile = null) =>
+        TeamTacticalProfile? profile = null,
+        int? effectivePresserId = null) =>
         DefensiveLineModel.Evaluate(
             TeamId.Home, players, new BallState { Position = new Vector3(ballX, 0.11f, 0f) },
-            possession, belief, profile ?? new TeamTacticalProfile(), attackDirX, Pitch);
+            possession, belief, profile ?? new TeamTacticalProfile(), attackDirX, Pitch,
+            effectivePresserId: effectivePresserId);
+
+    [Fact]
+    public void BypassDrop_DoesNotTriggerWhenBeatenWingerIsNearestButMidfielderCoversGoalSide()
+    {
+        List<FootballerState> covered = new()
+        {
+            Player(HomeCbA, TeamId.Home, TacticalRole.CenterBack, -25f, -8f),
+            Player(HomeCbB, TeamId.Home, TacticalRole.CenterBack, -25f, 8f),
+            // Beaten winger sits 1.5 m behind the midfield carrier (physically nearest).
+            Player(HomeFbA, TeamId.Home, TacticalRole.Winger, -3.5f, 0f),
+            // DM is cleanly goal-side 3 m in front of the carrier.
+            Player(HomeDm, TeamId.Home, TacticalRole.DefensiveMidfielder, -8f, 0f)
+        };
+        FootballerState carrier = Player(AwayCarrierId, TeamId.Away, TacticalRole.CentralMidfielder, -5f, 0f);
+        var possession = new BallPossessionSnapshot(BallControlState.Controlled, TeamId.Away, AwayCarrierId, null);
+
+        DefensiveLineBand withElectedDm = Evaluate(covered, -5f, Belief(carrier), possession, effectivePresserId: HomeDm);
+        Assert.Equal(0f, withElectedDm.BypassDropShiftMeters);
+
+        DefensiveLineBand withNullPresser = Evaluate(covered, -5f, Belief(carrier), possession, effectivePresserId: null);
+        Assert.Equal(0f, withNullPresser.BypassDropShiftMeters);
+
+        // Removing the goal-side DM makes the beaten winger genuinely bypassed -> triggers the -2.5 m drop.
+        covered.RemoveAll(p => p.Id == HomeDm);
+        DefensiveLineBand uncovered = Evaluate(covered, -5f, Belief(carrier), possession, effectivePresserId: null);
+        Assert.Equal(-DefensiveLineModel.BypassDropMeters, uncovered.BypassDropShiftMeters);
+    }
 }

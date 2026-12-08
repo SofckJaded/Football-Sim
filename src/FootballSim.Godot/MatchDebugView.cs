@@ -4,9 +4,11 @@ using Godot;
 using FootballSim;
 using FootballSim.AI;
 using FootballSim.Core;
+using FootballSim.GodotClient.Visuals;
 using FootballSim.Input;
 using FootballSim.Locomotion;
 using FootballSim.Physics;
+using FootballSim.Scenarios;
 using FootballSim.Tactics;
 using NVector2 = System.Numerics.Vector2;
 using NVector3 = System.Numerics.Vector3;
@@ -14,33 +16,23 @@ using NVector3 = System.Numerics.Vector3;
 namespace FootballSim.GodotClient;
 
 /// <summary>
-/// The on-pitch AI debug overlay (debug mode only).
+/// Overhauled on-pitch AI decision &amp; tactical visual inspector (debug mode only).
 ///
-/// The view is information-first and deliberately not a second HUD: it shows what each body is doing on
-/// the pitch, and freezes the one decision and the one pass that are worth reading.
-///
+/// Key design principles:
 /// <list type="bullet">
-/// <item><b>State labels</b>: one small floating state above every player (<c>PRESSING</c>, <c>MARKING</c>,
-/// <c>SUPPORT_RUN</c>, <c>RECOVERY</c> ...), tinted by the team's phase (green attacking, blue defending).</item>
-/// <item><b>Tethers</b>: a thin line from a marker to the exact opponent he marks, and from a runner to the
-/// target coordinate he is sprinting toward.</item>
-/// <item><b>Pass forensics</b>: the intended target (cyan X), the passer-to-target line, the actual post-error
-/// initial velocity arrow, the predicted receiver vector, the ball's resting point from a real solver replay,
-/// the ETA labels, and the actual arrival delta once the pass resolves.</item>
-/// <item><b>Trap radius and touch rejection</b>: the receiver's exact contact radius as a wireframe circle, and
-/// a 2 s floating reason (<c>TOO_FAST</c>, <c>TOO_HIGH</c>, <c>ON_COOLDOWN</c>, <c>WRONG_STATE</c>) when the ball
-/// is inside it without being controlled.</item>
-/// <item><b>Pass corridor</b>: the corridor at the defender's reach width, plus every nearby defender's
-/// time-scaled sprint circle during the ball's ETA; a circle that overlaps the corridor marks the pass unsafe.</item>
-/// <item><b>Frozen decision</b>: straight option lines (green chosen, yellow alternatives, red rejected) with
-/// the score on each line, held until the next kick or 3 seconds, plus the four-line decision readout in the
-/// top-right corner.</item>
+/// <item><b>Model position identity</b>: every player rig displays <c>#Shirt Position</c> (<c>GK</c>, <c>RCB</c>,
+/// <c>LCB</c>, <c>RB</c>, <c>LB</c>, <c>CDM</c>, <c>RCM</c>, <c>LCM</c>, <c>CAM</c>, <c>RW</c>, <c>LW</c>,
+/// <c>ST</c>) directly on the model.</item>
+/// <item><b>Click-to-inspect any player</b>: left-clicking any player on the pitch locks the AI Decision
+/// Inspector onto that player (on-ball or off-ball), showing their head gaze cone, formation slot anchor,
+/// target vector, believed opponents, and top 5 utility candidates. Clicking empty grass returns to
+/// auto-following the ball carrier.</item>
+/// <item><b>Zero-clutter carrier decision tree</b>: options are deduplicated per target teammate; the chosen
+/// action and top 3 viable alternatives render as clean rays with compact <c>P/G/L</c> pills, while refused
+/// targets render as short 2.2 m directional stubs plus a compact tag beside the refused teammate instead of
+/// a midfield spiderweb.</item>
+/// <item><b>Layer toggles</b>: <c>F6</c> Decision Rays, <c>F7</c> Off-Ball Jobs, <c>F8</c> Territory Grid.</item>
 /// </list>
-///
-/// Every layer is derived from state the simulation already publishes; nothing here is written back and no
-/// simulation RNG is drawn. Ball flight and resting points are replayed on a cloned <see cref="BallState"/> by
-/// a second <see cref="BallPhysicsSolver"/> with the match's own pitch, so they use the same drag, rolling
-/// resistance and bounce rules as the live ball.
 /// </summary>
 public partial class MatchDebugView : Node3D
 {
@@ -51,19 +43,21 @@ public partial class MatchDebugView : Node3D
     private const int DecisionLifetimeTicks = 180;
     private const float FallbackCorridorHalfWidthMeters = 1.20f;
     private const float MaxDefenderCircleMeters = 14f;
+    private const float RefusalStubLengthMeters = 2.35f;
 
     private static readonly Color SupportColour = new(0.32f, 0.92f, 0.52f);
-    private static readonly Color DefendColour = new(0.34f, 0.68f, 1.00f);
+    private static readonly Color DefendColour = new(0.38f, 0.72f, 1.00f);
     private static readonly Color WatchedColour = new(0.13f, 0.83f, 0.93f);
     private static readonly Color OpponentColour = new(0.97f, 0.44f, 0.44f);
+    private static readonly Color HomeBadgeColour = new(0.56f, 0.84f, 1.00f);
+    private static readonly Color AwayBadgeColour = new(1.00f, 0.62f, 0.58f);
+    private static readonly Color GoldColour = new(1.00f, 0.85f, 0.24f);
     private static readonly Color Cyan = new(0.20f, 0.95f, 1.00f);
     private static readonly Color Yellow = new(1.00f, 0.86f, 0.16f);
     private static readonly Color Magenta = new(0.98f, 0.42f, 0.98f);
-    private static readonly Color RejectColour = new(1.00f, 0.20f, 0.20f);
+    private static readonly Color RejectColour = new(1.00f, 0.30f, 0.30f);
     private static readonly Color UnsafeCorridorColour = new(1.00f, 0.55f, 0.10f);
-    private static readonly Color ChosenColour = new(0.15f, 1.00f, 0.42f);
-    private static readonly Color White = new(1f, 1f, 1f);
-    private static readonly Color WarmWhite = new(0.93f, 0.95f, 1.00f);
+    private static readonly Color ChosenColour = new(0.18f, 1.00f, 0.46f);
 
     private readonly Dictionary<int, FootballerState> _byId = new();
     private readonly List<FootballerState> _activePlayers = new();
@@ -83,11 +77,20 @@ public partial class MatchDebugView : Node3D
     private DecisionSnapshot? _decision;
     private int _lastContactTick = -1;
     private TeamId _watchedTeam = TeamId.Home;
+    private int? _lockedPlayerId;
     private bool _enabled;
 
     public bool Enabled => _enabled;
 
     public TeamId WatchedTeam => _watchedTeam;
+
+    public bool ShowDecisionRays { get; private set; } = true;
+
+    public bool ShowOffBallJobs { get; private set; } = true;
+
+    public bool ShowSpatialGrid { get; private set; } = false;
+
+    public int? InspectedPlayerLockId => _lockedPlayerId;
 
     public override void _Ready()
     {
@@ -116,6 +119,7 @@ public partial class MatchDebugView : Node3D
         {
             _delivery = null;
             _decision = null;
+            _lockedPlayerId = null;
             _touchRejections.Clear();
             _lastContactTick = -1;
             return;
@@ -125,23 +129,83 @@ public partial class MatchDebugView : Node3D
         _lastContactTick = -1;
     }
 
-    /// <summary>F4: switch which team the background control map shows.</summary>
+    /// <summary>Clears cached pass/decision/contact state when resetting a debug scenario.</summary>
+    public void Reset()
+    {
+        _delivery = null;
+        _decision = null;
+        _lockedPlayerId = null;
+        _touchRejections.Clear();
+        _lastContactTick = -1;
+        _heatBuiltTick = -1;
+        if (_panel is not null) _panel.SetSnapshot(null);
+    }
+
+    /// <summary>F4: switch which team the territory grid shows.</summary>
     public void ToggleWatchedTeam()
     {
         _watchedTeam = _watchedTeam == TeamId.Home ? TeamId.Away : TeamId.Home;
         _heatBuiltTick = -1;
     }
 
-    /// <summary>
-    /// Debug-only time-control status (pause/speed), drawn small at the top centre. Empty hides it; the
-    /// overlay never shows permanent key hints on the pitch.
-    /// </summary>
+    /// <summary>F6: toggle carrier decision rays and pass forensics.</summary>
+    public void ToggleDecisionRays() => ShowDecisionRays = !ShowDecisionRays;
+
+    /// <summary>F7: toggle off-ball job labels and tethers.</summary>
+    public void ToggleOffBallJobs() => ShowOffBallJobs = !ShowOffBallJobs;
+
+    /// <summary>F8: toggle territory control grid and defensive line band.</summary>
+    public void ToggleSpatialGrid()
+    {
+        ShowSpatialGrid = !ShowSpatialGrid;
+        _heatBuiltTick = -1;
+    }
+
+    /// <summary>Left-click in debug mode: lock the AI Inspector onto the clicked player, or clear on empty grass.</summary>
+    public bool TrySelectPlayerAtScreenPoint(Vector2 screenPos, Camera3D? camera)
+    {
+        if (!_enabled || camera is null || _activePlayers.Count == 0) return false;
+
+        FootballerState? best = null;
+        float bestPixelDist = 36f;
+        for (int index = 0; index < _activePlayers.Count; index++)
+        {
+            FootballerState player = _activePlayers[index];
+            Vector3 chestWorld = Ground(player.Position, 0.90f);
+            if (camera.IsPositionBehind(chestWorld)) continue;
+            Vector2 projected = camera.UnprojectPosition(chestWorld);
+            float dist = projected.DistanceTo(screenPos);
+            if (dist < bestPixelDist)
+            {
+                bestPixelDist = dist;
+                best = player;
+            }
+        }
+
+        if (best is not null)
+        {
+            _lockedPlayerId = best.Id;
+            _decision = null;
+            return true;
+        }
+
+        if (_lockedPlayerId is not null)
+        {
+            _lockedPlayerId = null;
+            _decision = null;
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>Top-center status bar text (speed, pause, watched team, active debug layers).</summary>
     public void SetStatus(string status)
     {
         if (_labels is not null) _labels.SetStatus(status);
     }
 
-    public void Refresh(MatchSimulationEngine engine, FootballerState activePlayer)
+    public void Refresh(MatchSimulationEngine engine, FootballerState activePlayer, PlayerVisualManager? visuals = null)
     {
         if (!_enabled || _painter is null) return;
 
@@ -150,19 +214,33 @@ public partial class MatchDebugView : Node3D
 
         if (_lastContactTick < 0) _lastContactTick = engine.CurrentTick - 1;
         ProcessContacts(engine);
-        UpdateDecision(engine);
+        UpdateDecision(engine, activePlayer);
         UpdateTouchRejections(engine);
         ExpireState(engine);
+        SyncModelPositionBadges(engine, visuals);
 
         _painter.Begin();
         _labels.Begin();
         try
         {
-            DrawControlMap(engine);
-            DrawLineBands(engine);
-            DrawPlayerStates(engine);
-            DrawDelivery(engine);
-            DrawDecision();
+            if (ShowSpatialGrid)
+            {
+                DrawControlMap(engine);
+                DrawLineBands(engine);
+            }
+
+            DrawInspectedPlayerBrain(engine);
+
+            if (ShowOffBallJobs)
+                DrawPlayerStates(engine);
+
+            if (ShowDecisionRays)
+            {
+                DrawLiveCombinations(engine);
+                DrawDelivery(engine);
+                DrawDecision();
+            }
+
             DrawTouchRejections(engine);
         }
         finally
@@ -171,9 +249,36 @@ public partial class MatchDebugView : Node3D
             _painter.End();
         }
 
-        if (_decision is { } frozenDecision)
+        if (_decision is { IsFrozenWindow: true } frozenDecision)
             frozenDecision.SecondsLeft = Mathf.Max(0f, (frozenDecision.ExpiresTick - engine.CurrentTick) / 60f);
         _panel.SetSnapshot(_decision);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Model position badges (#Shirt + Position code on every player rig)
+    // ---------------------------------------------------------------------------------------------
+
+    private void SyncModelPositionBadges(MatchSimulationEngine engine, PlayerVisualManager? visuals)
+    {
+        if (visuals is null) return;
+
+        int? inspectedId = _decision?.PlayerId ?? _lockedPlayerId;
+        int teamSize = engine.Config.PlayersPerTeam;
+
+        for (int index = 0; index < _activePlayers.Count; index++)
+        {
+            FootballerState player = _activePlayers[index];
+            TeamFormation formation = engine.Tactics.FormationFor(player.Team);
+            string code = PlayerPositionCodes.ForPlayer(player, formation, teamSize);
+            bool isInspected = inspectedId == player.Id;
+            string badgeText = isInspected
+                ? $"★ #{player.ShirtNumber} {code}"
+                : $"#{player.ShirtNumber} {code}";
+            Color colour = isInspected
+                ? GoldColour
+                : player.Team == TeamId.Home ? HomeBadgeColour : AwayBadgeColour;
+            visuals.UpdatePositionBadge(player.Id, badgeText, colour);
+        }
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -184,7 +289,6 @@ public partial class MatchDebugView : Node3D
     {
         if (_ballSolver is not null && ReferenceEquals(_solverPitch, engine.Pitch)) return;
 
-        // Parameters are the match's defaults; the pitch instance is what matters for boundary bounces.
         _ballSolver = new BallPhysicsSolver(null, engine.Pitch);
         _solverPitch = engine.Pitch;
         _passPlanner = new PassPlanner(engine.Pitch);
@@ -240,10 +344,6 @@ public partial class MatchDebugView : Node3D
         }
 
         if (contact.Kind != BallContactKind.Kick) return;
-
-        // A restart kick can carry no KickIntentType yet still name the man it is played to (the rules engine
-        // owns that play). Treat it as a pass for the overlay: the owner's "see the decision when they pass"
-        // question applies to the kick-off as much as to open play.
         if (!KickIntents.IsPass(contact.Intent) && contact.IntendedReceiverId is null) return;
         CreateDelivery(engine, contact);
     }
@@ -257,17 +357,21 @@ public partial class MatchDebugView : Node3D
             ? recv
             : null;
 
-        // The intended target: the AI's selected pass candidate carries the exact meeting point the planner
-        // aimed at; a human or a fallback uses the receiver / cursor / command aim.
         NVector2 targetXZ = default;
         bool hasTarget = false;
-        if (engine.GetController(kicker.Id) is TacticalUtilityAiController { LastSelected: var selected } &&
+        string variantTag = string.Empty;
+        float kickPower01 = kicker.LastCommand.KickPower01;
+        if (TryGetDiagnosticAi(engine, kicker.Id, out _, out UtilityCandidate selected) &&
             selected.Key.Kind == CandidateKind.Pass &&
-            selected.Key.TargetPlayerId == (receiverId ?? 0) &&
-            selected.TargetXZ is NVector3 candidateTarget)
+            selected.Key.TargetPlayerId == (receiverId ?? 0))
         {
-            targetXZ = new NVector2(candidateTarget.X, candidateTarget.Z);
-            hasTarget = true;
+            variantTag = FormatVariantTag(selected.Key.TargetTag);
+            if (selected.Command.KickPower01 > 0f) kickPower01 = selected.Command.KickPower01;
+            if (selected.TargetXZ is NVector3 candidateTarget)
+            {
+                targetXZ = new NVector2(candidateTarget.X, candidateTarget.Z);
+                hasTarget = true;
+            }
         }
 
         if (!hasTarget && receiver is not null)
@@ -300,6 +404,8 @@ public partial class MatchDebugView : Node3D
             KickerId = kicker.Id,
             Team = kicker.Team,
             Intent = contact.Intent,
+            VariantTag = variantTag,
+            KickPower01 = kickPower01,
             KickTick = contact.Tick,
             ReceiverId = receiverId,
             PasserPosition = Ground(kicker.Position, 0.08f),
@@ -310,8 +416,6 @@ public partial class MatchDebugView : Node3D
             CorridorHalfWidth = DefenderTackleReach(engine, kicker.Team)
         };
 
-        // Start the replay where the ball was actually struck, not where it has drifted to while the contact
-        // was being noticed: the resting point and the ETAs are read as the pass's, at kick time.
         _flight.Build(engine.Ball, _ballSolver!, delivery.ContactBallPosition, engine.Pitch);
         if (_flight.TryClosestApproach(new NVector2(targetXZ.X, targetXZ.Y), 6f,
                 out float closestDistance, out float ballEta, out Vector3 closestPoint))
@@ -335,11 +439,6 @@ public partial class MatchDebugView : Node3D
         _delivery = delivery;
     }
 
-    /// <summary>
-    /// Half the corridor's width: the widest tackle/interception reach among the opponents. A defender whose
-    /// body is closer to the pass line than this can play the ball, so the corridor is drawn at exactly the
-    /// distance that makes the pass contestable — the same question A4.8's lane radius answers for the planner.
-    /// </summary>
     private static float DefenderTackleReach(MatchSimulationEngine engine, TeamId passerTeam)
     {
         float widest = 0f;
@@ -413,42 +512,94 @@ public partial class MatchDebugView : Node3D
     }
 
     // ---------------------------------------------------------------------------------------------
-    // Decision snapshot
+    // AI Decision & Perception Snapshot (supports both auto-carrier and click-locked player)
     // ---------------------------------------------------------------------------------------------
 
-    private void UpdateDecision(MatchSimulationEngine engine)
+    private void UpdateDecision(MatchSimulationEngine engine, FootballerState activePlayer)
     {
-        // A frozen decision owns its full three-second read window: a newer decision (usually the next
-        // carrier, a second after the pass) does not overwrite it mid-window. That is what makes "keep it
-        // frozen so you have time to read it" true when play does not pause for the debugger.
-        if (_decision is { } frozen && engine.CurrentTick <= frozen.ExpiresTick) return;
+        bool isLocked = _lockedPlayerId is int lockedId &&
+                        _byId.TryGetValue(lockedId, out FootballerState? lockedPlayer) &&
+                        lockedPlayer.IsActiveOnPitch;
 
-        int? carrierId = engine.Possession.ControllingPlayerId;
-        if (carrierId is not int playerId ||
-            engine.GetController(playerId) is not TacticalUtilityAiController controller)
+        if (!isLocked)
         {
-            return;
+            _lockedPlayerId = null;
+            // Hold a carrier's decision for 3 s so a quick pass can still be read in real time.
+            if (_decision is { IsLockedSelection: false, IsFrozenWindow: true } frozen &&
+                engine.CurrentTick <= frozen.ExpiresTick)
+            {
+                return;
+            }
         }
 
-        UtilityCandidate selected = controller.LastSelected;
-        if (!IsOnBallKind(selected.Key.Kind)) return;
+        int targetPlayerId = isLocked
+            ? _lockedPlayerId!.Value
+            : engine.Possession.ControllingPlayerId ?? activePlayer.Id;
+
+        if (!_byId.TryGetValue(targetPlayerId, out FootballerState? player) || !player.IsActiveOnPitch)
+            return;
+
+        FootballerObservation? obs = engine.GetLastObservation(player.Id);
+        TeamContext context = obs?.TacticalContext ?? engine.Tactics.ContextFor(player.Team);
+        TeamFormation formation = engine.Tactics.FormationFor(player.Team);
+        string posCode = PlayerPositionCodes.ForPlayer(player, formation, engine.Config.PlayersPerTeam);
+        bool isBallCarrier = engine.Possession.ControllingPlayerId == player.Id;
+
+        int totalOpponents = 0;
+        for (int i = 0; i < _activePlayers.Count; i++)
+        {
+            FootballerState other = _activePlayers[i];
+            if (other.Team != player.Team && other.Role != TacticalRole.Goalkeeper) totalOpponents++;
+        }
+
+        TacticalJob job = obs?.TacticalJob ?? engine.TeamJobs.Get(player.Id)?.Job ?? TacticalJob.Shape;
+        string jobReason = obs?.JobReason ?? engine.TeamJobs.Get(player.Id)?.Reason ?? string.Empty;
+        string respSource = obs?.ResponsibilitySourcePlayerId is int srcId ? PlayerLabel(srcId) : string.Empty;
 
         var snapshot = new DecisionSnapshot
         {
-            PlayerId = playerId,
+            PlayerId = player.Id,
+            ShirtNumber = player.ShirtNumber,
+            PositionCode = posCode,
+            Team = player.Team,
+            ArchetypeLabel = FormatArchetype(obs?.SelfArchetype ?? PlayerArchetype.None),
+            IsLockedSelection = isLocked,
+            IsBallCarrier = isBallCarrier,
             CreatedTick = engine.CurrentTick,
             ExpiresTick = engine.CurrentTick + DecisionLifetimeTicks,
-            Origin = Ground(_byId.TryGetValue(playerId, out FootballerState? carrier)
-                    ? carrier.Position
-                    : NVector3.Zero, 0.08f),
-            SelectedIdentity = selected.Identity,
+            Origin = Ground(player.Position, 0.08f),
             SecondsLeft = DecisionLifetimeTicks / 60f,
-            Title = $"{PlayerLabel(playerId)} → {ActionLabel(selected)}"
+            IsFrozenWindow = !isLocked && isBallCarrier,
+            PhaseLabel = context.Phase == TeamPhase.Attacking ? "ATTACKING" : "DEFENDING",
+            ZoneLabel = FormatZone(context.Zone),
+            TransitionLabel = FormatTransition(context.Transition),
+            StabilityLabel = context.Stability.ToString().ToUpperInvariant(),
+            JobLabel = FormatJobShort(job),
+            JobReason = jobReason,
+            IsTemporaryDuty = obs?.IsTemporaryResponsibility ?? false,
+            ResponsibilitySourceLabel = respSource,
+            HeadYawDegrees = obs?.Scan.HeadYawDegrees ?? 0f,
+            ScanAttentionLabel = obs?.Scan.Attention.ToString() ?? "None",
+            IsScanning = obs?.Scan.IsScanning ?? false,
+            KnownOpponents = obs?.VisiblePlayers.Count ?? 0,
+            TotalOpponents = totalOpponents,
+            OldestBeliefTicks = obs?.KnowledgeAgeTicks ?? 0
         };
 
-        // The winner's row is read from this tick's candidate table when the key is still there, so its score
-        // and terms are the same snapshot as the alternatives. Taking the controller's LastSelected score (a
-        // decision from an earlier tick) could print a winner below its runner-up when the table had moved on.
+        if (!TryGetDiagnosticAi(engine, player.Id, out TacticalUtilityAiController? controller, out UtilityCandidate selected) ||
+            controller is null)
+        {
+            snapshot.Title = player.Role == TacticalRole.Goalkeeper ? "GOALKEEPER" : "HUMAN / SCRIPT";
+            _decision = snapshot;
+            return;
+        }
+
+        snapshot.CommittedAction = controller.CommittedActionName;
+        snapshot.CommitmentSecondsLeft = controller.CommitmentRemainingSeconds;
+        snapshot.ReceptionPlanLabel = controller.LastReceptionPlan.IsPlanned
+            ? $"{controller.LastReceptionPlan.TouchKind}→{controller.LastReceptionPlan.NextAction}"
+            : "None";
+
         IReadOnlyList<UtilityCandidate> candidates = controller.LastCandidates;
         UtilityCandidate chosen = selected;
         for (int index = 0; index < candidates.Count; index++)
@@ -458,69 +609,119 @@ public partial class MatchDebugView : Node3D
             break;
         }
 
-        DecisionOption chosenRow = ToOption(chosen, chosen: true, rejected: false, reason: string.Empty);
-        snapshot.Options.Add(chosenRow);
+        snapshot.SelectedIdentity = chosen.Identity;
+        snapshot.Title = ActionLabel(chosen);
 
-        // Every other option the carrier actually generated this decision: passes, carries, the take-on, the
-        // shot. They are all drawn (the request is to see what was considered, not only the top three), with
-        // the corner readout left to summarise the winner and the two nearest callers.
-        var alternatives = new List<UtilityCandidate>();
+        // Build ranked list of all candidates (for the panel's top-5 utility breakdown).
+        var allCandidates = new List<UtilityCandidate>(candidates.Count);
         for (int index = 0; index < candidates.Count; index++)
         {
-            UtilityCandidate candidate = candidates[index];
-            if (!IsOnBallKind(candidate.Key.Kind)) continue;
-            if (candidate.Key == chosen.Key) continue;
-            alternatives.Add(candidate);
+            UtilityCandidate c = candidates[index];
+            if (c.Key == chosen.Key) continue;
+            allCandidates.Add(c);
         }
 
-        alternatives.Sort((left, right) => right.UtilityScore.CompareTo(left.UtilityScore));
-        var alternativeRows = new List<DecisionOption>();
-        for (int index = 0; index < alternatives.Count; index++)
+        allCandidates.Sort((left, right) => right.UtilityScore.CompareTo(left.UtilityScore));
+
+        DecisionOption chosenRow = ToOption(chosen, chosen: true, rejected: false, reason: string.Empty);
+        snapshot.PanelRows.Add(chosenRow);
+        for (int index = 0; index < allCandidates.Count && snapshot.PanelRows.Count < 5; index++)
         {
-            DecisionOption row = ToOption(alternatives[index], chosen: false, rejected: false, reason: string.Empty);
-            snapshot.Options.Add(row);
-            alternativeRows.Add(row);
+            snapshot.PanelRows.Add(ToOption(allCandidates[index], chosen: false, rejected: false, reason: string.Empty));
         }
 
-        // The refusals are options too: a blocked lane or a man out of range is what makes the chosen line
-        // the chosen one, so each gets a dashed red line of its own.
-        var rejectionRows = new List<DecisionOption>();
+        // Deduplicate spatial pitch options per target player so one teammate never gets 4 overlapping lines!
+        var seenTargets = new HashSet<int>();
+        snapshot.Options.Add(chosenRow);
+        if (chosenRow.TargetPlayerId > 0) seenTargets.Add(chosenRow.TargetPlayerId);
+
+        int viableAlternativesAdded = 0;
+        for (int index = 0; index < allCandidates.Count && viableAlternativesAdded < 3; index++)
+        {
+            UtilityCandidate alt = allCandidates[index];
+            if (alt.Key.TargetPlayerId > 0 && !seenTargets.Add(alt.Key.TargetPlayerId)) continue;
+            snapshot.Options.Add(ToOption(alt, chosen: false, rejected: false, reason: string.Empty));
+            viableAlternativesAdded++;
+        }
+
+        // Group refusals per target teammate (eliminates the midfield red text pile-up).
+        var groupedRefusals = new Dictionary<int, GroupedRejection>();
+        var refusalOrder = new List<GroupedRejection>();
         for (int index = 0; index < controller.RejectionCount; index++)
         {
             CandidateRejection rejection = controller.GetRejection(index);
             if (!_byId.TryGetValue(rejection.TargetPlayerId, out FootballerState? target)) continue;
 
-            var row = new DecisionOption
+            string shortReason = RejectionLabel(rejection.Reason);
+            if (!groupedRefusals.TryGetValue(rejection.TargetPlayerId, out GroupedRejection? group))
             {
-                ActionLabel = $"PASS {PlayerLabel(rejection.TargetPlayerId)}",
-                Reason = RejectionLabel(rejection.Reason),
-                Rejected = true,
-                Kind = CandidateKind.Pass,
-                TargetPlayerId = rejection.TargetPlayerId,
-                Target = Ground(target.Position, 0.08f)
-            };
-            snapshot.Options.Add(row);
-            rejectionRows.Add(row);
+                group = new GroupedRejection
+                {
+                    TargetPlayerId = rejection.TargetPlayerId,
+                    TargetLabel = PlayerLabel(rejection.TargetPlayerId),
+                    PrimaryReason = shortReason,
+                    SummaryReason = shortReason,
+                    VariantCount = 1,
+                    Target = Ground(target.Position, 0.08f)
+                };
+                groupedRefusals[rejection.TargetPlayerId] = group;
+                refusalOrder.Add(group);
+            }
+            else
+            {
+                group.VariantCount++;
+                if (!group.SummaryReason.Contains(shortReason, StringComparison.Ordinal))
+                    group.SummaryReason = $"{group.SummaryReason}, {shortReason}";
+            }
         }
 
-        // The readout is three rows: winner, best alternative, most useful refusal. A blocked option stays
-        // visible even when a second alternative scored above it.
-        snapshot.PanelRows.Add(chosenRow);
-        int alternativeIndex = 0;
-        int rejectionIndex = 0;
-        if (alternativeIndex < alternativeRows.Count)
-            snapshot.PanelRows.Add(alternativeRows[alternativeIndex++]);
-        if (rejectionIndex < rejectionRows.Count)
-            snapshot.PanelRows.Add(rejectionRows[rejectionIndex++]);
-        if (snapshot.PanelRows.Count < 3 && alternativeIndex < alternativeRows.Count)
-            snapshot.PanelRows.Add(alternativeRows[alternativeIndex++]);
-        if (snapshot.PanelRows.Count < 3 && rejectionIndex < rejectionRows.Count)
-            snapshot.PanelRows.Add(rejectionRows[rejectionIndex]);
+        for (int index = 0; index < refusalOrder.Count; index++)
+        {
+            GroupedRejection group = refusalOrder[index];
+            if (index < 4) snapshot.RefusalRows.Add(group);
+
+            // Only draw a spatial refusal stub if this teammate wasn't already viable via another pass variant.
+            if (seenTargets.Add(group.TargetPlayerId))
+            {
+                snapshot.Options.Add(new DecisionOption
+                {
+                    ActionLabel = $"PASS {group.TargetLabel}",
+                    Reason = group.PrimaryReason,
+                    Rejected = true,
+                    Kind = CandidateKind.Pass,
+                    TargetPlayerId = group.TargetPlayerId,
+                    Target = group.Target
+                });
+            }
+        }
 
         _decision = snapshot;
     }
 
-    /// <summary>Shirt number for a debug label; the entity id is only a fallback when the player is unknown.</summary>
+    private static bool TryGetDiagnosticAi(
+        MatchSimulationEngine engine,
+        int playerId,
+        out TacticalUtilityAiController? controller,
+        out UtilityCandidate selected)
+    {
+        IFootballerController raw = engine.GetController(playerId);
+        if (raw is TacticalUtilityAiController direct)
+        {
+            controller = direct;
+            selected = direct.LastSelected;
+            return true;
+        }
+        if (raw is IDiagnosticAiController wrapped)
+        {
+            controller = wrapped.InnerAi;
+            selected = wrapped.EffectiveSelected;
+            return true;
+        }
+        controller = null;
+        selected = default;
+        return false;
+    }
+
     private string PlayerLabel(int playerId) =>
         _byId.TryGetValue(playerId, out FootballerState? player) ? $"#{player.ShirtNumber}" : $"#{playerId}";
 
@@ -528,6 +729,7 @@ public partial class MatchDebugView : Node3D
         new()
         {
             ActionLabel = ActionLabel(candidate),
+            VariantTag = FormatVariantTag(candidate.Key.TargetTag),
             Score = candidate.UtilityScore,
             Chosen = chosen,
             Rejected = rejected,
@@ -540,10 +742,6 @@ public partial class MatchDebugView : Node3D
                 : Vector3.Zero
         };
 
-    private static bool IsOnBallKind(CandidateKind kind) => kind is
-        CandidateKind.Pass or CandidateKind.Carry or CandidateKind.Dribble or
-        CandidateKind.Shot or CandidateKind.Shield or CandidateKind.Clearance;
-
     private string ActionLabel(UtilityCandidate candidate)
     {
         string label = candidate.Key.Kind switch
@@ -554,6 +752,12 @@ public partial class MatchDebugView : Node3D
             CandidateKind.Shot => "SHOT",
             CandidateKind.Shield => "SHIELD",
             CandidateKind.Clearance => "CLEAR",
+            CandidateKind.Press => "PRESS",
+            CandidateKind.Intercept => "INTERCEPT",
+            CandidateKind.Challenge => "CHALLENGE",
+            CandidateKind.Run => "RUN",
+            CandidateKind.Job => "JOB",
+            CandidateKind.Shape => "SHAPE",
             _ => candidate.ActionName.ToUpperInvariant()
         };
 
@@ -561,6 +765,19 @@ public partial class MatchDebugView : Node3D
             ? $"{label} {PlayerLabel(candidate.Key.TargetPlayerId)}"
             : label;
     }
+
+    private static string FormatVariantTag(string tag) => tag switch
+    {
+        "" => string.Empty,
+        "GroundPass" => "Ground",
+        "ThroughPass" => "Through",
+        "LoftedPass" => "Lofted",
+        "LobbedThroughPass" => "LobThrough",
+        "DrivenPass" => "Driven",
+        "ToSpace" => "Space",
+        "ToRun" => "Run",
+        _ => tag
+    };
 
     private static string RejectionLabel(string reason) => reason switch
     {
@@ -570,6 +787,8 @@ public partial class MatchDebugView : Node3D
         "out-of-range" => "RANGE",
         "unplannable" => "NO_PLAN",
         "own-goal-margin" => "OWN_GOAL",
+        "space-race-lost" => "RACE_LOST",
+        "space-contested" => "CONTESTED",
         _ => reason.ToUpperInvariant()
     };
 
@@ -585,11 +804,6 @@ public partial class MatchDebugView : Node3D
         TagReceiverTrapFailure(engine, tick);
     }
 
-    /// <summary>
-    /// The authoritative half: a player asked to play the ball and the execution layer refused him. The attempt
-    /// log is the execution's own verdict (audit F17), so the floating tag repeats the real reason instead of
-    /// re-deriving one. Refusals of a ball that was not physically at the player are not trap failures.
-    /// </summary>
     private void TagRefusedAttempts(MatchSimulationEngine engine, int tick)
     {
         IReadOnlyList<BallContactAttempt> attempts = engine.LastContactAttempts;
@@ -612,11 +826,6 @@ public partial class MatchDebugView : Node3D
         }
     }
 
-    /// <summary>
-    /// The receiver half: the ball entered the intended receiver's trap radius and he did not control it. The
-    /// gates below are the execution layer's own rules and predicates; the tag only reports which one refused
-    /// the contact. It never decides anything and never moves a body.
-    /// </summary>
     private void TagReceiverTrapFailure(MatchSimulationEngine engine, int tick)
     {
         if (_delivery is not { Resolved: false } delivery || delivery.ReceiverId is not int receiverId) return;
@@ -657,11 +866,8 @@ public partial class MatchDebugView : Node3D
             TagTouch(receiver.Id, "WRONG_STATE", tick);
     }
 
-    /// <summary>Records a touch-rejection tag for the 2 s floating reason above the player.</summary>
-    private void TagTouch(int playerId, string reason, int tick)
-    {
+    private void TagTouch(int playerId, string reason, int tick) =>
         _touchRejections.Tag(playerId, reason, tick);
-    }
 
     // ---------------------------------------------------------------------------------------------
     // Expiry / settling
@@ -671,7 +877,7 @@ public partial class MatchDebugView : Node3D
     {
         int tick = engine.CurrentTick;
 
-        if (_decision is not null && tick > _decision.ExpiresTick)
+        if (_decision is { IsLockedSelection: false } && tick > _decision.ExpiresTick)
             _decision = null;
 
         if (_delivery is null) return;
@@ -686,8 +892,6 @@ public partial class MatchDebugView : Node3D
 
         if (_delivery.Resolved || age < 30) return;
 
-        // A ball that came back under somebody's control before the contact log closed the pass means the
-        // pass has effectively ended; resolve it now so the delta is this pass's, not the next passage's.
         if (engine.Possession.ControllingPlayerId is int controllerId && controllerId != _delivery.KickerId)
         {
             ResolveDelivery(_delivery, tick, controllerId);
@@ -710,7 +914,82 @@ public partial class MatchDebugView : Node3D
     }
 
     // ---------------------------------------------------------------------------------------------
-    // Background: control map and defensive-line bands
+    // Inspected Player Brain: selection ring, head gaze cone, formation slot, intent vector, memory
+    // ---------------------------------------------------------------------------------------------
+
+    private void DrawInspectedPlayerBrain(MatchSimulationEngine engine)
+    {
+        DecisionSnapshot? snapshot = _decision;
+        if (snapshot is null) return;
+        if (!_byId.TryGetValue(snapshot.PlayerId, out FootballerState? player) || !player.IsActiveOnPitch) return;
+
+        Vector3 feet = Ground(player.Position, 0.055f);
+        Color ringColour = snapshot.IsLockedSelection ? GoldColour : Cyan;
+
+        // Crisp double ring around the inspected player's feet.
+        _painter.Ring(feet, 1.05f, 0.12f, WithAlpha(ringColour, 0.92f), 28);
+        _painter.Ring(feet, 1.32f, 0.06f, WithAlpha(ringColour, 0.45f), 28);
+
+        FootballerObservation? obs = engine.GetLastObservation(player.Id);
+        if (obs is null) return;
+
+        // 1. Head Gaze Cone (shows where the AI is actually looking vs body facing).
+        NVector2 gaze = obs.EffectiveGazeXZ;
+        if (gaze.LengthSquared() > 1e-4f)
+        {
+            _painter.Wedge(
+                Ground(player.Position, 0.042f),
+                new Vector2(gaze.X, gaze.Y),
+                radius: 7.5f,
+                halfAngleRadians: Mathf.DegToRad(38f),
+                color: WithAlpha(Cyan, 0.075f),
+                segments: 20);
+        }
+
+        // 2. Formation Slot Anchor (ghost diamond + faint tether showing positional drift).
+        Vector3 slotWorld = Ground(player.TacticalAnchor, 0.050f);
+        if (feet.DistanceTo(slotWorld) > 1.2f)
+        {
+            _painter.DashedLine(feet, slotWorld, 0.065f, WithAlpha(ringColour, 0.35f), 0.40f, 0.45f);
+            _painter.Cross(slotWorld, 0.55f, 0.08f, WithAlpha(ringColour, 0.55f));
+            _labels.Add(slotWorld + Vector3.Up * 0.25f, "SLOT", WithAlpha(ringColour, 0.85f), 9, priority: 20);
+        }
+
+        // 3. Off-ball player's chosen movement / job target arrow (when inspecting a non-carrier).
+        if (!snapshot.IsBallCarrier && snapshot.Options.Count > 0)
+        {
+            DecisionOption chosen = snapshot.Options[0];
+            Vector3 target = chosen.Target != Vector3.Zero
+                ? chosen.Target
+                : obs.TacticalJobAnchor is NVector3 jobAnchor
+                    ? Ground(jobAnchor, 0.07f)
+                    : Vector3.Zero;
+
+            if (target != Vector3.Zero && feet.DistanceTo(target) > 1.0f)
+            {
+                _painter.Arrow(feet, target, 0.13f, WithAlpha(ChosenColour, 0.92f), headLength: 0.95f, headWidth: 0.48f);
+                string intentPill = $"{chosen.ActionLabel} · {chosen.Score:F2}";
+                _labels.Add(target + Vector3.Up * 0.45f, intentPill, ChosenColour, 11, priority: 75, withPill: true);
+            }
+        }
+
+        // 4. When manually locked onto a player, show which opponents are currently in their mental belief!
+        if (snapshot.IsLockedSelection)
+        {
+            IReadOnlyList<PerceivedEntity> perceived = obs.VisiblePlayers;
+            for (int index = 0; index < perceived.Count; index++)
+            {
+                PerceivedEntity entity = perceived[index];
+                if (entity.Team == player.Team) continue;
+                Vector3 estPos = Ground(entity.EstimatedPosition, 0.055f);
+                float freshness = Mathf.Clamp(1f - entity.ObservedAgeTicks / 60f, 0.25f, 1f);
+                _painter.Ring(estPos, 0.78f, 0.08f, WithAlpha(OpponentColour, 0.72f * freshness), 20);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Optional Layer: Territory Control Map & Defensive Line Band (F8)
     // ---------------------------------------------------------------------------------------------
 
     private void DrawControlMap(MatchSimulationEngine engine)
@@ -744,7 +1023,7 @@ public partial class MatchDebugView : Node3D
                     Mathf.Lerp(OpponentColour.R, WatchedColour.R, watched),
                     Mathf.Lerp(OpponentColour.G, WatchedColour.G, watched),
                     Mathf.Lerp(OpponentColour.B, WatchedColour.B, watched));
-                _heatColours[index] = new Color(tint.R, tint.G, tint.B, 0.012f + 0.09f * total);
+                _heatColours[index] = new Color(tint.R, tint.G, tint.B, 0.008f + 0.048f * total);
             }
         }
 
@@ -791,13 +1070,13 @@ public partial class MatchDebugView : Node3D
         _painter.Quad(
             new Vector3(minX, y, -halfWidth), new Vector3(maxX, y, -halfWidth),
             new Vector3(maxX, y, halfWidth), new Vector3(minX, y, halfWidth),
-            WithAlpha(colour, 0.020f));
+            WithAlpha(colour, 0.016f));
         _painter.Line(new Vector3(lineX, 0.060f, -halfWidth), new Vector3(lineX, 0.060f, halfWidth),
-            0.090f, WithAlpha(colour, 0.42f));
+            0.080f, WithAlpha(colour, 0.42f));
     }
 
     // ---------------------------------------------------------------------------------------------
-    // State labels and tethers
+    // Off-ball state tags (compact, under-foot so they never collide with model position badges)
     // ---------------------------------------------------------------------------------------------
 
     private void DrawPlayerStates(MatchSimulationEngine engine)
@@ -810,8 +1089,11 @@ public partial class MatchDebugView : Node3D
             Color phaseColour = context.Phase == TeamPhase.Attacking ? SupportColour : DefendColour;
 
             string state = DescribePlayerState(engine, player, observation, context);
-            float labelLift = 1.95f + player.Id % 3 * 0.20f;
-            _labels.Add(Ground(player.Position, labelLift), state, phaseColour, 13);
+            if (!string.IsNullOrEmpty(state))
+            {
+                _labels.Add(Ground(player.Position, 0.05f), state, phaseColour, 10, priority: 10,
+                    withPill: false, anchorBelow: true);
+            }
 
             DrawMarkingTether(player, observation);
             DrawTargetTether(engine, player, observation, context);
@@ -821,29 +1103,39 @@ public partial class MatchDebugView : Node3D
     private string DescribePlayerState(MatchSimulationEngine engine, FootballerState player,
         FootballerObservation? observation, TeamContext context)
     {
-        if (engine.Ball.HeldByPlayerId == player.Id) return "KEEPER_HOLD";
-        if (engine.Possession.ControllingPlayerId == player.Id) return "ON_BALL";
+        if (engine.Ball.HeldByPlayerId == player.Id) return "HOLD";
+        if (engine.Possession.ControllingPlayerId == player.Id) return "BALL";
         if (engine.Possession.IntendedReceiverId == player.Id &&
-            engine.Possession.State == BallControlState.InFlightPass) return "RECEIVING";
-        if (player.Role == TacticalRole.Goalkeeper) return "KEEPER";
+            engine.Possession.State == BallControlState.InFlightPass) return "RECV";
+        if (player.Role == TacticalRole.Goalkeeper) return string.Empty;
 
         TacticalJob job = observation?.TacticalJob ?? engine.TeamJobs.Get(player.Id)?.Job ?? TacticalJob.Shape;
         bool attacking = context.Phase == TeamPhase.Attacking;
 
+        if (!attacking &&
+            engine.GetController(player.Id) is TacticalUtilityAiController ai &&
+            DescribePressOverride(ai.LastSelected.ActionName) is string pressOverride)
+        {
+            return pressOverride;
+        }
+
+        if (job == TacticalJob.Marker && observation?.JobTargetPlayerId is int markId)
+            return $"MARK {PlayerLabel(markId)}";
+
         return job switch
         {
-            TacticalJob.BallResponder => attacking ? "SUPPORT" : "CHASING",
-            TacticalJob.Presser => "PRESSING",
-            TacticalJob.Marker => "MARKING",
-            TacticalJob.CoverDefender => "COVERING",
-            TacticalJob.DefensiveCover => "REST_DEFENCE",
+            TacticalJob.BallResponder => attacking ? "SUP" : "CHASE",
+            TacticalJob.Presser => "PRESS",
+            TacticalJob.Marker => "MARK",
+            TacticalJob.CoverDefender => "COVER",
+            TacticalJob.DefensiveCover => "REST",
             TacticalJob.DefensiveLine => "LINE",
-            TacticalJob.ProtectGap => "COVER_GAP",
+            TacticalJob.ProtectGap => "GAP",
             TacticalJob.NearOutlet => "OUTLET",
-            TacticalJob.ThirdPlayerOption => "THIRD_OPTION",
-            TacticalJob.DepthRun => "SUPPORT_RUN",
-            TacticalJob.Overlap => "OVERLAP",
-            TacticalJob.FarSideWidth => "HOLD_WIDTH",
+            TacticalJob.ThirdPlayerOption => "3RD",
+            TacticalJob.DepthRun => "RUN",
+            TacticalJob.Overlap => "OVLP",
+            TacticalJob.FarSideWidth => "WIDTH",
             _ => DescribeShapeState(engine, player, context, attacking)
         };
     }
@@ -852,26 +1144,35 @@ public partial class MatchDebugView : Node3D
         TeamContext context, bool attacking)
     {
         if (attacking)
-            return context.Transition == TransitionMode.CounterAttack ? "COUNTER_RUN" : "SUPPORT";
+            return context.Transition == TransitionMode.CounterAttack ? "COUNTER" : string.Empty;
 
         TurnoverSituation turnover = engine.TeamJobs.TurnoverOf(player.Team);
-        if (turnover.Response == TurnoverResponse.Retreat) return "RECOVERY";
-        if (turnover.Response == TurnoverResponse.CounterPress) return "COUNTER_PRESS";
-        return "DEFENDING";
+        if (turnover.Response == TurnoverResponse.Retreat) return "RECOVER";
+        if (turnover.Response == TurnoverResponse.CounterPress) return "C-PRESS";
+        return string.Empty;
     }
+
+    private static string? DescribePressOverride(string actionName) => actionName switch
+    {
+        "ChallengeCarrier" or "ChallengeCarrierTackle" => "2ND_PRESS",
+        "DelayCarrier" => "DELAY",
+        "InterceptPass" => "INTERCEPT",
+        "BlockShot" => "BLOCK",
+        "DropAndHold" => "DROP",
+        "ScreenThePass" => "SCREEN",
+        "CoverTheLane" => "LANE",
+        _ => null
+    };
 
     private void DrawMarkingTether(FootballerState player, FootballerObservation? observation)
     {
         if (observation is not { TacticalJob: TacticalJob.Marker, JobTargetPlayerId: int targetId }) return;
         if (!_byId.TryGetValue(targetId, out FootballerState? target) || !target.IsActiveOnPitch) return;
 
-        // Dark underlay + a dot on the marked man: a 1 px blue line alone was unassignable when several
-        // tethers crossed, and it read as just another pitch marking.
-        Vector3 from = Ground(player.Position, 0.070f);
-        Vector3 to = Ground(target.Position, 0.070f);
-        _painter.Line(from, to, 0.200f, new Color(0f, 0f, 0f, 0.30f));
-        _painter.Line(from, to, 0.120f, WithAlpha(DefendColour, 0.90f));
-        _painter.Disc(to + Vector3.Up * 0.005f, 0.35f, WithAlpha(DefendColour, 0.85f), 12);
+        Vector3 from = Ground(player.Position, 0.065f);
+        Vector3 to = Ground(target.Position, 0.065f);
+        _painter.DashedLine(from, to, 0.085f, WithAlpha(DefendColour, 0.65f), 0.45f, 0.40f);
+        _painter.Disc(to + Vector3.Up * 0.005f, 0.28f, WithAlpha(DefendColour, 0.70f), 12);
     }
 
     private void DrawTargetTether(MatchSimulationEngine engine, FootballerState player,
@@ -883,28 +1184,68 @@ public partial class MatchDebugView : Node3D
         if (job is not (TacticalJob.DepthRun or TacticalJob.Overlap or TacticalJob.FarSideWidth or
             TacticalJob.NearOutlet or TacticalJob.ThirdPlayerOption)) return;
 
-        Vector3 from = Ground(player.Position, 0.070f);
+        Vector3 from = Ground(player.Position, 0.065f);
         Vector3 target;
         if (engine.Communication.Runs.TryGetAdvertisement(player.Team, player.Id, engine.CurrentTick,
                 out RunAdvertisement advertisement) && advertisement.IsUsableAt(engine.CurrentTick))
         {
-            target = Ground(advertisement.MeetXZ, 0.070f);
-            _painter.DashedLine(from, target, 0.180f, new Color(0f, 0f, 0f, 0.28f), 0.55f, 0.45f);
-            _painter.DashedLine(from, target, 0.090f, WithAlpha(SupportColour, 0.88f), 0.55f, 0.45f);
+            target = Ground(advertisement.MeetXZ, 0.065f);
+            _painter.DashedLine(from, target, 0.080f, WithAlpha(SupportColour, 0.75f), 0.50f, 0.42f);
         }
         else
         {
             if (observation?.TacticalJobAnchor is not NVector3 anchor) return;
-            target = Ground(anchor, 0.070f);
-            _painter.Line(from, target, 0.180f, new Color(0f, 0f, 0f, 0.28f));
-            _painter.Line(from, target, 0.090f, WithAlpha(SupportColour, 0.80f));
+            target = Ground(anchor, 0.065f);
+            _painter.DashedLine(from, target, 0.065f, WithAlpha(SupportColour, 0.45f), 0.35f, 0.55f);
         }
 
-        _painter.Cross(target, 0.90f, 0.100f, WithAlpha(SupportColour, 0.90f));
+        _painter.Cross(target, 0.60f, 0.075f, WithAlpha(SupportColour, 0.75f));
     }
 
     // ---------------------------------------------------------------------------------------------
-    // Pass forensics
+    // Live combination contracts (One-Two return region & run/return vectors)
+    // ---------------------------------------------------------------------------------------------
+
+    private void DrawLiveCombinations(MatchSimulationEngine engine)
+    {
+        CombinationCoordinator board = engine.Communication.Combinations;
+        int tick = engine.CurrentTick;
+
+        for (int teamIndex = 0; teamIndex < 2; teamIndex++)
+        {
+            TeamId team = teamIndex == 0 ? TeamId.Home : TeamId.Away;
+            int count = board.LiveCount(team, tick);
+            for (int i = 0; i < count; i++)
+            {
+                if (!board.TryGetLiveAt(team, i, tick, out CombinationContract contract)) continue;
+
+                Vector3 region = Ground(contract.ReturnXZ, 0.068f);
+                _painter.Ring(region, contract.ReturnRadiusMeters, 0.085f, WithAlpha(GoldColour, 0.65f), 28);
+                _painter.Cross(region, 0.70f, 0.100f, WithAlpha(GoldColour, 0.92f));
+
+                if (_byId.TryGetValue(contract.InitiatorId, out FootballerState? init) && init.IsActiveOnPitch)
+                {
+                    _painter.DashedLine(Ground(init.Position, 0.065f), region, 0.095f,
+                        WithAlpha(GoldColour, 0.85f), 0.45f, 0.30f);
+                }
+
+                if (_byId.TryGetValue(contract.ReceiverId, out FootballerState? recv) && recv.IsActiveOnPitch)
+                {
+                    _painter.DashedLine(Ground(recv.Position, 0.065f), region, 0.075f,
+                        WithAlpha(Cyan, 0.55f), 0.30f, 0.40f);
+                }
+
+                float secsToMeet = (contract.ExpectedArrivalTick - tick) / 60f;
+                string heardTag = tick >= contract.VisibleTick ? "HEARD" : "DELAY";
+                string kindTag = contract.Kind == CombinationKind.OneTwo ? "1-2 RETURN" : "3RD MAN";
+                string label = $"{kindTag} ({heardTag}) · {secsToMeet:+0.00;-0.00}s · {contract.Confidence01 * 100f:F0}%";
+                _labels.Add(region + Vector3.Up * 0.65f, label, GoldColour, 10, priority: 88, withPill: true);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Pass forensics (active delivery)
     // ---------------------------------------------------------------------------------------------
 
     private void DrawDelivery(MatchSimulationEngine engine)
@@ -914,7 +1255,6 @@ public partial class MatchDebugView : Node3D
 
         if (!delivery.Resolved)
         {
-            // In flight: the full forensic picture while the ball is travelling.
             DrawCorridor(delivery);
             DrawTargetMarker(delivery, withEtas: true);
             DrawInitialVelocity(delivery);
@@ -924,8 +1264,6 @@ public partial class MatchDebugView : Node3D
             return;
         }
 
-        // Resolved: keep only the marker and the outcome (the arrival delta), so the next passage is not
-        // read through the previous pass's clutter while its short result window is open.
         DrawTargetMarker(delivery, withEtas: false);
         DrawArrivalDelta(delivery);
     }
@@ -946,41 +1284,37 @@ public partial class MatchDebugView : Node3D
         Vector3 d = target - side;
 
         Color fill = delivery.CorridorUnsafe
-            ? new Color(1f, 0.55f, 0.10f, 0.14f)
-            : new Color(0.75f, 0.90f, 1f, 0.075f);
+            ? new Color(1f, 0.55f, 0.10f, 0.08f)
+            : new Color(0.75f, 0.90f, 1f, 0.045f);
         _painter.Quad(a, b, c, d, fill);
-        _painter.QuadOutline(a, b, c, d, 0.160f,
+        _painter.QuadOutline(a, b, c, d, 0.100f,
             delivery.CorridorUnsafe
-                ? WithAlpha(UnsafeCorridorColour, 0.92f)
-                : new Color(0.75f, 0.92f, 1f, 0.85f));
+                ? WithAlpha(UnsafeCorridorColour, 0.80f)
+                : new Color(0.75f, 0.92f, 1f, 0.65f));
 
+        // Only draw circles for defenders whose sprint reach actually overlaps the pass corridor.
         foreach (DefenderReach reach in delivery.DefenderReaches)
         {
-            // Spoked rings rather than plain circles: a plain 14 m ring reads as a pitch marking, while the
-            // radial ticks make it obviously debug geometry. Orange is "this pass is unsafe", blue is a
-            // reachable sprint that misses the corridor; red stays reserved for the delta and the touch tag.
-            Color colour = reach.OverlapsCorridor
-                ? WithAlpha(UnsafeCorridorColour, 0.95f)
-                : new Color(0.35f, 0.60f, 1.00f, 0.70f);
-            _painter.WireCircle(reach.Position, reach.Radius, reach.OverlapsCorridor ? 0.180f : 0.110f,
-                colour, spokes: reach.OverlapsCorridor ? 10 : 6);
+            if (!reach.OverlapsCorridor) continue;
+            _painter.WireCircle(reach.Position, reach.Radius, 0.120f,
+                WithAlpha(UnsafeCorridorColour, 0.85f), spokes: 8);
         }
     }
 
     private void DrawTargetMarker(DeliverySnapshot delivery, bool withEtas)
     {
-        // White line over white pitch markings disappears; a dark underlay keeps the pass line readable.
-        _painter.Line(delivery.PasserPosition, delivery.Target, 0.300f, new Color(0f, 0f, 0f, 0.30f));
-        _painter.Line(delivery.PasserPosition, delivery.Target, 0.150f, new Color(1f, 1f, 1f, 0.82f));
-        _painter.Cross(delivery.Target, 1.10f, 0.180f, Cyan);
-        // A second X floating at head height: the ground marker disappears under the receiver's body when the
-        // meeting point is at his feet, and the aim point is the one thing the pass view must never hide.
-        _painter.Cross(delivery.Target + Vector3.Up * 1.75f, 0.45f, 0.110f, Cyan);
+        _painter.Line(delivery.PasserPosition, delivery.Target, 0.120f, new Color(1f, 1f, 1f, 0.78f));
+        _painter.Cross(delivery.Target, 0.90f, 0.140f, Cyan);
 
         if (!withEtas) return;
 
-        string eta = $"Ball: {FormatSeconds(delivery.BallEtaSeconds)}\nRecv: {FormatSeconds(delivery.ReceiverEtaSeconds)}";
-        _labels.Add(delivery.Target + Vector3.Up * 2.0f, eta, Cyan, 15, priority: 100);
+        bool hasBoth = delivery.BallEtaSeconds >= 0f && delivery.ReceiverEtaSeconds >= 0f;
+        float delta = hasBoth ? delivery.BallEtaSeconds - delivery.ReceiverEtaSeconds : 0f;
+        bool ballEarly = hasBoth && delta < -0.15f;
+        string tagPrefix = string.IsNullOrEmpty(delivery.VariantTag) ? string.Empty : $"{delivery.VariantTag} · ";
+        string deltaSuffix = hasBoth ? $" (Δ {delta:+0.00;-0.00}s)" : string.Empty;
+        string eta = $"{tagPrefix}Ball {FormatSeconds(delivery.BallEtaSeconds)} · Recv {FormatSeconds(delivery.ReceiverEtaSeconds)}{deltaSuffix}";
+        _labels.Add(delivery.Target + Vector3.Up * 1.45f, eta, ballEarly ? UnsafeCorridorColour : Cyan, 11, priority: 100, withPill: true);
     }
 
     private void DrawInitialVelocity(DeliverySnapshot delivery)
@@ -990,63 +1324,46 @@ public partial class MatchDebugView : Node3D
         if (speed < 0.25f) return;
 
         Vector3 direction = new(velocity.X / speed, 0f, velocity.Z / speed);
-        float length = Mathf.Clamp(speed * 0.55f, 2f, 10f);
+        float length = Mathf.Clamp(speed * 0.45f, 1.8f, 8.5f);
         Vector3 from = delivery.ContactBallPosition;
         Vector3 to = from + direction * length;
 
-        _painter.DashedLine(from, to, 0.140f, WithAlpha(Yellow, 0.92f), 0.40f, 0.30f);
-        Vector3 side = direction.Cross(Vector3.Up).Normalized() * 0.45f;
-        _painter.Line(to, to - direction * 0.80f + side, 0.120f, WithAlpha(Yellow, 0.92f));
-        _painter.Line(to, to - direction * 0.80f - side, 0.120f, WithAlpha(Yellow, 0.92f));
-        // Sit the speed beside the arrow rather than on it: the white pass line and the corridor fill run
-        // through the midpoint, and a label on top of them is unreadable at game resolution.
-        Vector3 perpendicular = direction.Cross(Vector3.Up).Normalized() * 1.6f;
-        _labels.Add(from.Lerp(to, 0.55f) + perpendicular + Vector3.Up * 0.8f, $"{speed:F1} m/s", Yellow,
-            14, priority: 80);
+        _painter.Arrow(from, to, 0.100f, WithAlpha(Yellow, 0.88f), headLength: 0.70f, headWidth: 0.36f);
+        Vector3 perpendicular = direction.Cross(Vector3.Up).Normalized() * 1.3f;
+        _labels.Add(from.Lerp(to, 0.55f) + perpendicular + Vector3.Up * 0.4f, $"{speed:F1} m/s", Yellow,
+            10, priority: 80, withPill: true);
     }
 
     private void DrawRestingPoint(DeliverySnapshot delivery)
     {
-        _painter.Ring(delivery.RestingPoint + Vector3.Up * 0.02f, 0.75f, 0.180f, WithAlpha(Magenta, 0.95f), 30);
-        _painter.Disc(delivery.RestingPoint + Vector3.Up * 0.015f, 0.22f, WithAlpha(Magenta, 0.90f), 10);
+        _painter.Ring(delivery.RestingPoint + Vector3.Up * 0.02f, 0.60f, 0.130f, WithAlpha(Magenta, 0.90f), 24);
+        _painter.Disc(delivery.RestingPoint + Vector3.Up * 0.015f, 0.18f, WithAlpha(Magenta, 0.85f), 10);
 
-        // The requested diagnostic stated as one number: how far the replayed ball stops from the aim point,
-        // and on which side. A big "short" or "past" is a power/turf mismatch, which is exactly the question
-        // the resting ring exists to answer. The number sits at the cyan X (always in view) and a magenta
-        // dashed line joins it to the ring, so the two can be compared even when the ring is far away.
         var delta = new NVector2(delivery.RestingPoint.X - delivery.Target.X,
             delivery.RestingPoint.Z - delivery.Target.Z);
         float distance = delta.Length();
-        if (distance < 0.05f) return;
+        if (distance < 0.35f) return;
 
         var passDirection = new NVector2(delivery.Target.X - delivery.ContactBallPosition.X,
             delivery.Target.Z - delivery.ContactBallPosition.Z);
         float along = passDirection.LengthSquared() > 1e-4f
             ? NVector2.Dot(delta, NVector2.Normalize(passDirection))
             : distance;
-        // "past" can mean past the touchline: the live ball goes out of play there, so say that instead of
-        // pretending the ball would keep rolling through the advertising boards.
         string text = delivery.WouldLeavePitch
-            ? along < 0f
-                ? $"would leave pitch, {distance:F1} m short"
-                : $"would leave pitch, {distance:F1} m past"
-            : along < 0f
-                ? $"stopped {distance:F1} m short"
-                : $"stopped {distance:F1} m past";
+            ? along < 0f ? $"out ({distance:F1}m short)" : $"out ({distance:F1}m past)"
+            : along < 0f ? $"stop -{distance:F1}m" : $"stop +{distance:F1}m";
 
-        if (distance > 1f)
-            _painter.DashedLine(delivery.Target, delivery.RestingPoint, 0.100f,
-                WithAlpha(Magenta, 0.65f), 0.55f, 0.45f);
-        _labels.Add(delivery.Target + Vector3.Up * 0.6f, text, Magenta, 14, priority: 95);
+        if (distance > 1.2f)
+            _painter.DashedLine(delivery.Target, delivery.RestingPoint, 0.080f,
+                WithAlpha(Magenta, 0.55f), 0.45f, 0.40f);
+        _labels.Add(delivery.RestingPoint + Vector3.Up * 0.45f, text, Magenta, 10, priority: 95, withPill: true);
     }
 
     private void DrawReceiverVector(DeliverySnapshot delivery)
     {
         if (delivery.ReceiverId is null) return;
-
-        // Dotted rather than long-dashed: the request distinguishes this from the velocity arrow by texture.
-        _painter.DashedLine(delivery.ReceiverStart, delivery.Target, 0.160f,
-            new Color(0.92f, 0.98f, 1f, 0.95f), 0.32f, 0.28f);
+        _painter.DashedLine(delivery.ReceiverStart, delivery.Target, 0.110f,
+            new Color(0.92f, 0.98f, 1f, 0.85f), 0.30f, 0.25f);
     }
 
     private void DrawTrapRadius(MatchSimulationEngine engine, DeliverySnapshot delivery)
@@ -1060,74 +1377,103 @@ public partial class MatchDebugView : Node3D
             receiver.Attributes.ReachRadius, keeperHandling: false, receiver.IsDiving,
             receiver.LastCommand.RequestTackle, receiving);
 
-        _painter.WireCircle(Ground(receiver.Position, 0.060f), radius, 0.120f,
-            WithAlpha(Cyan, 0.88f), spokes: 12);
+        _painter.WireCircle(Ground(receiver.Position, 0.060f), radius, 0.100f,
+            WithAlpha(Cyan, 0.80f), spokes: 10);
     }
 
     private void DrawArrivalDelta(DeliverySnapshot delivery)
     {
         if (!delivery.Resolved) return;
 
-        _painter.Line(delivery.Target, delivery.ReceiverEnd, 0.160f, WithAlpha(RejectColour, 0.95f));
-        _painter.Disc(delivery.ReceiverEnd + Vector3.Up * 0.02f, 0.30f, WithAlpha(RejectColour, 0.92f), 12);
-        Vector3 midpoint = (delivery.Target + delivery.ReceiverEnd) * 0.5f + Vector3.Up * 0.60f;
-        _labels.Add(midpoint, $"Δ {delivery.ArrivalDeltaMeters:F1} m", RejectColour, 15, priority: 70);
+        _painter.Line(delivery.Target, delivery.ReceiverEnd, 0.130f, WithAlpha(RejectColour, 0.90f));
+        _painter.Disc(delivery.ReceiverEnd + Vector3.Up * 0.02f, 0.25f, WithAlpha(RejectColour, 0.88f), 12);
+        Vector3 midpoint = (delivery.Target + delivery.ReceiverEnd) * 0.5f + Vector3.Up * 0.45f;
+        _labels.Add(midpoint, $"Δ {delivery.ArrivalDeltaMeters:F1}m", RejectColour, 11, priority: 70, withPill: true);
     }
 
     // ---------------------------------------------------------------------------------------------
-    // Frozen decision lines and touch-rejection labels
+    // Zero-Clutter Carrier Decision Tree (chosen + top 3 viable + stub/tag for refused teammates)
     // ---------------------------------------------------------------------------------------------
 
     private void DrawDecision()
     {
         DecisionSnapshot? decision = _decision;
-        if (decision is null) return;
+        if (decision is null || !decision.IsBallCarrier) return;
 
-        // While a pass is live the pass forensics own the pitch: the frozen option lines stay (they are the
-        // context the ball was played from) but fade back, and their score labels step aside for the X/ETA
-        // cluster. The panel still carries every decision number.
         bool passLive = _delivery is { Resolved: false };
-        float lineAlpha = passLive ? 0.40f : 1f;
+        float lineAlpha = passLive ? 0.35f : 1f;
 
         for (int index = 0; index < decision.Options.Count; index++)
         {
             DecisionOption option = decision.Options[index];
             if (option.Target == Vector3.Zero) continue;
 
-            Vector3 target = option.Target;
-            if ((target - decision.Origin).LengthSquared() < 0.8f) continue;
+            Vector3 delta = option.Target - decision.Origin;
+            float dist = delta.Length();
+            if (dist < 0.8f) continue;
 
-            Color colour = option.Rejected ? RejectColour : option.Chosen ? ChosenColour : Yellow;
-            float width = option.Chosen ? 0.180f : option.Rejected ? 0.130f : 0.110f;
-
-            // Every option line carries a dark underlay: green/yellow/red over green grass washes out to
-            // pale mint/cream/salmon at this camera distance, and a 2 px dark edge keeps the semantics.
             if (option.Rejected)
             {
-                _painter.DashedLine(decision.Origin, target, width * 1.7f, new Color(0f, 0f, 0f, 0.50f),
-                    0.45f, 0.35f);
-                _painter.DashedLine(decision.Origin, target, width,
-                    WithAlpha(colour, (option.Rejected ? 0.95f : 0.92f) * lineAlpha), 0.45f, 0.35f);
+                if (passLive) continue;
+
+                // Short directional stub from the carrier + compact badge beside the refused teammate:
+                // keeps midfield completely open while showing exact refusal reasons per target.
+                Vector3 dir = delta / dist;
+                float stubLen = MathF.Min(RefusalStubLengthMeters, dist * 0.45f);
+                _painter.DashedLine(
+                    decision.Origin,
+                    decision.Origin + dir * stubLen,
+                    0.095f,
+                    WithAlpha(RejectColour, 0.78f),
+                    0.35f,
+                    0.25f);
+
+                _labels.Add(
+                    option.Target + Vector3.Up * 0.95f,
+                    option.Reason,
+                    RejectColour,
+                    10,
+                    priority: 45,
+                    withPill: true);
+                continue;
+            }
+
+            Color colour = option.Chosen ? ChosenColour : Yellow;
+            float width = option.Chosen ? 0.150f : 0.090f;
+
+            if (option.Chosen)
+            {
+                _painter.Arrow(
+                    decision.Origin,
+                    option.Target,
+                    width,
+                    WithAlpha(colour, lineAlpha),
+                    headLength: 0.95f,
+                    headWidth: 0.45f);
             }
             else
             {
-                _painter.Line(decision.Origin, target, width * 1.7f, new Color(0f, 0f, 0f, 0.45f));
-                _painter.Line(decision.Origin, target, width,
-                    WithAlpha(colour, (option.Chosen ? 1f : 0.92f) * lineAlpha));
+                _painter.Line(
+                    decision.Origin,
+                    option.Target,
+                    width,
+                    WithAlpha(colour, 0.82f * lineAlpha));
             }
 
             if (passLive) continue;
 
-            // The score sits on its own line, like the request's hand-written example; a refusal prints the
-            // reason and the man it refused so the line can be matched to the box's [X] row.
-            string text = option.Rejected
-                ? option.TargetPlayerId > 0
-                    ? $"{option.Reason} {PlayerLabel(option.TargetPlayerId)}"
-                    : option.Reason
-                : option.Score.ToString("F2");
-            Vector3 labelPosition = decision.Origin.Lerp(target, 0.45f) + Vector3.Up * 0.45f;
-            _labels.Add(labelPosition, text, colour, option.Chosen ? 15 : 14,
-                priority: option.Chosen ? 65 : 55);
+            string text = option.Chosen && option.Terms.IsPresent
+                ? $"{option.ActionLabel} · {option.Score:F2} (P{option.Terms.Probability01 * 100f:F0}% G{option.Terms.Gain:F2})"
+                : $"{option.ActionLabel} · {option.Score:F2}";
+
+            Vector3 labelPosition = decision.Origin.Lerp(option.Target, option.Chosen ? 0.48f : 0.56f) + Vector3.Up * 0.35f;
+            _labels.Add(
+                labelPosition,
+                text,
+                colour,
+                option.Chosen ? 11 : 10,
+                priority: option.Chosen ? 75 : 55,
+                withPill: true);
         }
     }
 
@@ -1137,23 +1483,65 @@ public partial class MatchDebugView : Node3D
         foreach (FootballerState player in _activePlayers)
         {
             if (!_touchRejections.TryGet(player.Id, tick, out string reason)) continue;
-            float lift = 2.85f + player.Id % 2 * 0.25f;
-            _labels.Add(Ground(player.Position, lift), reason, RejectColour, 15, priority: 90);
+            _labels.Add(Ground(player.Position, 2.35f), reason, RejectColour, 11, priority: 90, withPill: true);
         }
     }
 
     // ---------------------------------------------------------------------------------------------
-    // Helpers
+    // Formatting helpers
     // ---------------------------------------------------------------------------------------------
 
     private static string FormatSeconds(float seconds) =>
         float.IsFinite(seconds) && seconds >= 0f ? $"{seconds:F2}s" : "—";
+
+    private static string FormatZone(TeamZone zone) => zone switch
+    {
+        TeamZone.OwnThird => "OWN 3RD",
+        TeamZone.MiddleThird => "MID 3RD",
+        TeamZone.FinalThird => "FINAL 3RD",
+        _ => zone.ToString().ToUpperInvariant()
+    };
+
+    private static string FormatTransition(TransitionMode transition) => transition switch
+    {
+        TransitionMode.CounterAttack => "COUNTER",
+        TransitionMode.CounterPress => "C-PRESS",
+        _ => "SETTLED"
+    };
+
+    private static string FormatJobShort(TacticalJob job) => job switch
+    {
+        TacticalJob.BallResponder => "RESPONDER",
+        TacticalJob.Presser => "PRESSER",
+        TacticalJob.Marker => "MARKER",
+        TacticalJob.CoverDefender => "COVER",
+        TacticalJob.DefensiveCover => "REST_DEF",
+        TacticalJob.DefensiveLine => "DEF_LINE",
+        TacticalJob.ProtectGap => "PROTECT_GAP",
+        TacticalJob.NearOutlet => "OUTLET",
+        TacticalJob.ThirdPlayerOption => "3RD_OPTION",
+        TacticalJob.DepthRun => "DEPTH_RUN",
+        TacticalJob.Overlap => "OVERLAP",
+        TacticalJob.FarSideWidth => "WIDTH",
+        _ => "SHAPE"
+    };
+
+    private static string FormatArchetype(PlayerArchetype archetype) => archetype switch
+    {
+        PlayerArchetype.None => string.Empty,
+        PlayerArchetype.Playmaker => "Playmaker",
+        PlayerArchetype.BallWinner => "BallWinner",
+        PlayerArchetype.InvertedFullBack => "InvFB",
+        PlayerArchetype.TouchlineWinger => "Winger",
+        PlayerArchetype.InsideForward => "InsideFwd",
+        PlayerArchetype.TargetForward => "TargetFwd",
+        PlayerArchetype.SweeperKeeper => "SweeperGK",
+        _ => archetype.ToString()
+    };
 
     private static Color WithAlpha(Color colour, float alpha) => new(colour.R, colour.G, colour.B, alpha);
 
     private static Vector3 Ground(NVector3 position, float y) => new(position.X, y, position.Z);
 
     private static Vector3 Ground(NVector2 position, float y) => new(position.X, y, position.Y);
-
-    private static Vector3 Ground(Vector2 position, float y) => new(position.X, y, position.Y);
 }

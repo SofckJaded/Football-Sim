@@ -844,12 +844,56 @@ public enum TeamId
 /// flank <c>CoverDefender</c> engagement override in <c>PressPolicy</c>/<c>CandidateGenerator</c>, finer
 /// decelerating ball-intercept sampling with defensive anti-run-away guard in <c>TimeToReachModel</c>, and
 /// back-line centre-back/full-back positional leash in <c>BallResponderElection</c>.</item>
+/// <item><b>76</b> (2026-11-29): Defense Line Discipline &amp; Zonal Responsibility — shared back-line zone
+/// contract in <c>DefensiveLineModel</c>, CB/FB zonal gating and release across <c>ElectSupportPresser</c>,
+/// <c>CoverDefender</c>, <c>AssignMarkers</c>/<c>PressAction.Track</c>, <c>TryFindIntercept</c>,
+/// <c>TryFindShotBlock</c>, and hardened <c>BallResponderElection</c> CB/FB leash.</item>
+/// <item><b>77</b> (2026-12-01): AI Defense Compactness, Midfield Pressing &amp; Stamina — ball-relative
+/// block depth &amp; attacking rest-defence step-up (<c>TacticsAndTeamAI</c>, <c>DefensiveLineModel</c>),
+/// <c>Shape</c> incumbency release &amp; weak-side/flank-vacancy balance (<c>TeamJobs</c>), midfield outlet
+/// marking &amp; multi-lane <c>Screen</c> splitting (<c>TeamJobs</c>, <c>PressPolicy</c>), goal-side leash
+/// filter, active flank closing, opp-half urgency &amp; human-active-press coordination (<c>BallPossession</c>,
+/// <c>PressPolicy</c>, <c>MatchEngine</c>), and distance-scaled sprint gating &amp; stamina calibration
+/// (<c>CandidateGenerator</c>, <c>FootballerLocomotion</c>).</item>
+/// <item><b>78</b> (2026-12-02): AI Positioning, Defensive Line &amp; Offside Discipline — replaced
+/// <c>band.MaxProjX</c> with <c>band.ProjX</c>/<c>LineCeilingProjX</c> across back-line leashes and clamps,
+/// forced immediate anchor &amp; line-band refresh on turnovers before responder election (<c>MatchEngine</c>),
+/// flattened offside line (<c>BallSideAdvanceMeters = 0.75 m</c>, <c>FarSideTuckMeters = 0.25 m</c>), moved
+/// bypass drop into shared <c>DefensiveLineModel.Evaluate</c> and tightened line recovery sprint/ramp,
+/// restricted CB <c>ProtectGap</c>/<c>NearOutlet</c>/<c>DefensiveCover</c> excursions, anchored job selection
+/// &amp; refinement to <c>NominalSlot</c> with hard role exclusions, clamped defending lateral shifts, removed
+/// residual <c>phaseWave</c> oscillation, and disabled 11v11 <c>ReviewMismatch</c> slot mutation.</item>
+/// <item><b>79</b> (2026-12-02): AI Passing Accuracy, Reception Stability &amp; Carrier Awareness —
+/// direct touchline-safe <c>LocalPressureField.EstimateNearestOpponentArrival</c>, near-path carry corridor
+/// clearance &amp; lateral evasion cuts, recalibrated contact risk with front-cone static floor &amp; imminent
+/// tackle commitment break, pressured flank/overlap outlet ranking, paced <c>ToSpace</c> &amp; overrun
+/// defender guard with near/far probe comparison, mid-lane quarter-point step-in &amp; distance-scaled
+/// clearance horizon, pre-kick reception glide guard, downstream <c>TryMeet</c> check, and decelerating
+/// upstream <c>ComputeBallInterceptTarget</c>.</item>
+/// <item><b>81</b> (2026-12-04): AI Aerial Passing &amp; Through-Ball / Space Delivery —
+/// extended lofted launch range above 0.85 power and 56 m calibration table, ball-origin
+/// <c>EstimateRaised</c> with pressure-sensitive uncontested airborne control (0.74 vs 0.68 contested)
+/// and reduced unblocked ground-corridor tax (<c>AirborneGroundLaneWeight = 0.18</c>), aerial scoring
+/// parity (<c>SwitchRecognition</c> + <c>TeamCallKind.Switch</c> on lofted/driven), 32–46 m aerial-only
+/// switch eligibility, proactive lofted/cross/driven triggers with post-bounce pitch-bounds guards,
+/// <c>KickIntentType.LobbedThroughPass</c> (<c>LobToSpace</c>) over blocked ground lanes, non-<c>OneTwo</c>
+/// <c>ToRun</c> paced overrun rescue, multi-geometry <c>ToSpace</c> probing (pocket, diagonal channel,
+/// momentum/counter), and bounded <c>SpacePenetrationPreference</c>.</item>
+/// <item><b>82</b> (2026-12-08): AI Skill Differentiation &amp; Match Opening Variety —
+/// live quick-match seed generation with optional <c>MatchSetupOptions.Seed</c>, seeded
+/// <c>PlayerCognitiveState.EvaluationBias</c> (<c>RandomStream.Decision</c>) and fresh-player
+/// <c>DecisionVarietySpan</c>, non-linear kick angular and pass-weight scatter plus skill-scaled
+/// reception assist and first-touch bobble, wired <c>TacticalIQ01</c>, <c>Tackling01</c>, and
+/// <c>Dribbling01</c> attributes, <c>TacticalIQ01</c>-scaled cognitive error, scan cadence, and
+/// individual tactical gating (shallow search, switch recognition, pass-target vision budget, and
+/// low-IQ lane-read tolerance), plus per-team <c>TeamTacticalProfile.TacticalCohesion01</c> gating
+/// traps, restart routines, and team-call delay.</item>
 /// </list>
 /// </summary>
 public static class SimulationVersion
 {
     /// <summary>Incremented when an AI/physics change makes trajectories differ from the previous version.</summary>
-    public const int AiBehaviour = 75;
+    public const int AiBehaviour = 82;
 
     /// <summary>Version of the <see cref="RandomStreams"/> derivation.</summary>
     public const int RandomStreamsDerivation = 1;
@@ -1614,6 +1658,9 @@ public sealed class PlayerAttributes
     public float ReactionDelaySeconds { get; init; } = 0.08f;
     public float Composure01 { get; init; } = 0.80f;
     public float GoalkeepingReflex01 { get; init; } = 0.82f;
+    public float TacticalIQ01 { get; init; } = 0.80f;
+    public float Tackling01 { get; init; } = 0.80f;
+    public float Dribbling01 { get; init; } = 0.80f;
 }
 
 /// <summary>
@@ -1819,6 +1866,31 @@ public sealed class TeamTacticalProfile
     /// to the share and leaves the 1.9 m standoff untouched, so every pre-A9.1 profile keeps its behaviour.
     /// </summary>
     public float ManOrientation01 { get; init; } = 0.50f;
+
+    /// <summary>
+    /// Collective tactical coaching &amp; discipline in 0–1. Gates team-level coordination (pressing traps,
+    /// restart routines, and team-call communication delay) per team so amateur sides play looser than
+    /// top-flight clubs without affecting mixed-tier cup ties. Default 0.85 leaves standard matches at full cohesion.
+    /// </summary>
+    public float TacticalCohesion01 { get; init; } = 0.85f;
+
+    /// <summary>Returns a copy of this profile with an updated <see cref="TacticalCohesion01"/>.</summary>
+    public TeamTacticalProfile WithTacticalCohesion(float cohesion01) => new()
+    {
+        Name = Name,
+        Directness01 = Directness01,
+        Tempo01 = Tempo01,
+        AttackingWidth01 = AttackingWidth01,
+        DefensiveLineHeight01 = DefensiveLineHeight01,
+        Compactness01 = Compactness01,
+        PressingIntensity01 = PressingIntensity01,
+        RiskTolerance01 = RiskTolerance01,
+        CounterPressDurationSeconds = CounterPressDurationSeconds,
+        PositionalFreedom01 = PositionalFreedom01,
+        ShortGoalkeeperDistribution = ShortGoalkeeperDistribution,
+        ManOrientation01 = ManOrientation01,
+        TacticalCohesion01 = Math.Clamp(cohesion01, 0f, 1f)
+    };
 
     /// <summary>
     /// Positional possession: stretch the pitch, keep the ball, squeeze up behind it. The pre-A9.1 default.

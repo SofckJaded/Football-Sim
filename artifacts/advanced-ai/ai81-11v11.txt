@@ -1,0 +1,20 @@
+=== 11v11 Headless Match in 116567 ms ===
+Simulation version: ai81-rs1 (seed 20260818)
+AI build          : shipped default (A9 release build)
+AI configuration  : commit(bonus 0.10, job 0.45s, react 0.18s) switch(abs 0.02, rel 0.04) cadence(p4 c6 o10 l6) reserved(s6 b12 t20 r60) sched(off) caps(off 12, carrier 20, passTargets 8, runs 4) scan(on turn 100deg rate 600deg/s hold 0.20s range 18m) calls(on delay 18t) reception(on) cognitive(on) archetypes(on) combinations(on) search(on) switchrec(on) traps(on) routines(on) cover(on) restdef(on) percept(on) orient(on) commit(on) runs(on) sweep(on)
+Status            : FULL TIME | phase FullTime | period SecondHalf
+Tick / Clock      : tick 325984 | clock 5400.0s of 5400s
+Final Score       : Home (Possession / Positional Play) 11 - 4 Away (Direct Counterattack)
+Possession Share  : Home 57.4% | Away 42.6%
+Controlled Ball   : Home 55.8% | Away 44.2%
+Passes Attempted  : Home 1688 | Away 1238
+Passes Completed  : Home 1534 (91%) | Away 1095 (88%)
+Shots Attempted   : Home 54 | Away 28
+Mean Team Width   : Home 41.3m | Away 34.8m
+Kicks (execution) : 3020 executed / 3124 requested | refused [OutOfReach, 98], [LostArbitration, 6]
+Run adverts (A5.3): 17139 published | 9723 withdrawn | 535 claims by a carrier
+Team calls (A7.2) : 44019 published | 975403 suppressed | 43862 expired | ManOn 15688, Turn 18341, Switch 3837, Run 2405, Cover 1541, Step 1090, Drop 1117
+Airborne (A5.5)   : 24 crosses | 234 lofted (203 loft + 31 lob-through) | 123 driven executed
+Pass intents      : Ground 1656 | Through 891 | Lofted 203 | LobThrough 31 | Driven 123 | Cross 24
+Restart routines  : 68 raised | taken 68 | stolen 0 | replaced 0 | expired 0
+Events Logged     : 75

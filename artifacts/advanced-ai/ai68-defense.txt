@@ -1,0 +1,35 @@
+﻿=== Defense overhaul diagnostic probe: 4 seeds x 600 s ===
+Simulation version : ai68-rs1
+Profiles           : home Possession / Positional Play | away Direct Counterattack
+
+Seed 20260818: FT in 36237 ticks | score 3-1 (4 goals) | shots 14, blocks 5
+  tackles : req 116 exec 38 | refused OOR 51, LostArb 0, FacingAway 0, InRec 23
+  passes  : 223/239 (93.3%) | interceptions 12 | beaten-presser 500/18807
+  shape   : unmarked-in-box 0.04/sample | compactness X 36.4 m, Z 39.5 m
+
+Seed 20268737: FT in 36209 ticks | score 0-2 (2 goals) | shots 11, blocks 6
+  tackles : req 142 exec 38 | refused OOR 74, LostArb 0, FacingAway 0, InRec 28
+  passes  : 248/270 (91.9%) | interceptions 19 | beaten-presser 417/18870
+  shape   : unmarked-in-box 0.04/sample | compactness X 36.5 m, Z 39.2 m
+
+Seed 20276656: FT in 36389 ticks | score 4-4 (8 goals) | shots 18, blocks 7
+  tackles : req 59 exec 28 | refused OOR 20, LostArb 1, FacingAway 0, InRec 8
+  passes  : 231/259 (89.2%) | interceptions 21 | beaten-presser 301/19145
+  shape   : unmarked-in-box 0.05/sample | compactness X 34.9 m, Z 40.1 m
+
+Seed 20284575: FT in 36239 ticks | score 2-1 (3 goals) | shots 19, blocks 7
+  tackles : req 191 exec 40 | refused OOR 92, LostArb 0, FacingAway 0, InRec 59
+  passes  : 228/253 (90.1%) | interceptions 21 | beaten-presser 593/19352
+  shape   : unmarked-in-box 0.06/sample | compactness X 36.6 m, Z 40.1 m
+
+=== Totals over 4 seeds (4 completed) ===
+Tackles requested  : 508 | executed 144 (28.3%)
+Tackles refused    : OutOfReach 237, LostArbitration 1, FacingAway 0, InRecovery 118, Other 8
+Pass completion    : 930/1021 (91.1%) | interceptions 73
+Shots & blocks     : 62 shots | 25 outfield blocks | 17 goals
+Goals by range     : <8m 17 | 8-16m 0 | >16m 0
+Goals by type      : 1v1 17 | cutback/box 0 | rebound 0 | set-piece 0
+Beaten-presser     : 1811/76174 ticks (2.38%)
+Unmarked box atk   : 0.05 mean/sample (over 24001 samples)
+Defending span     : X 36.1 m | Z 39.7 m
+RESULT: PASS -- defense diagnostic complete

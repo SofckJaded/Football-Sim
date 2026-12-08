@@ -82,8 +82,11 @@ public static class KickLaunchModel
             case KickIntentType.LoftedPass:
             case KickIntentType.LobbedThroughPass:
             {
-                float horizSpeed = Math.Clamp(9.5f + power * 11.5f, 9.0f, 21.0f);
-                float vertSpeed = Math.Clamp(5.2f + power * 4.5f, 5.0f, 9.8f);
+                // ai81: keep power <= 0.85 identical (10–30.3 m lofted trajectories) and smoothly extend
+                // the top power band (0.85..1.00) so full-power lofted switches reach 44–48 m crossfield.
+                float longSwitchBoost = MathF.Max(0f, (power - 0.85f) / 0.15f);
+                float horizSpeed = Math.Clamp(9.5f + power * 11.5f + longSwitchBoost * 4.5f, 9.0f, 25.5f);
+                float vertSpeed = Math.Clamp(5.2f + power * 4.5f + longSwitchBoost * 1.1f, 5.0f, 10.9f);
                 return new KickLaunch(
                     new Vector3(dir.X * horizSpeed, vertSpeed, dir.Y * horizSpeed),
                     new Vector3(-dir.Y * 16.0f, spin * 22.0f, dir.X * 16.0f));

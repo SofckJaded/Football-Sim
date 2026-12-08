@@ -89,6 +89,7 @@ public sealed class MatchSimulationEngine
     private readonly int _anchorRefreshTicks;
     private readonly SeededRandom _executionRng;
     private readonly SeededRandom _perceptionRng;
+    private readonly ulong _decisionSeed;
     private readonly BallPhysicsSolver _ballSolver;
     private readonly FootballerExecutionSystem _executionSystem;
     private readonly PerceptionSystem _perceptionSystem;
@@ -188,6 +189,7 @@ public sealed class MatchSimulationEngine
         // exchange — and a command-only replay sees the same execution stream whether or not the AI ran.
         _executionRng = RandomStreams.Create(_config.Seed, RandomStream.Execution);
         _perceptionRng = RandomStreams.Create(_config.Seed, RandomStream.Perception);
+        _decisionSeed = RandomStreams.Derive(_config.Seed, RandomStream.Decision);
         _ballSolver = new BallPhysicsSolver(null, _pitch);
         _executionSystem = new FootballerExecutionSystem(_pitch, _config.Ai.EnableCognitiveError);
         // A3.1: the coordinator resolves each team's context from the profiles (the transition windows
@@ -435,7 +437,7 @@ public sealed class MatchSimulationEngine
                 }
                 else
                 {
-                    _controllers[playerId] = new TacticalUtilityAiController(_pitch, _communication, _config.Ai);
+                    _controllers[playerId] = new TacticalUtilityAiController(_pitch, _communication, _config.Ai, _decisionSeed);
                 }
             }
         }
@@ -457,7 +459,10 @@ public sealed class MatchSimulationEngine
         ReachRadius = source.ReachRadius,
         ReactionDelaySeconds = source.ReactionDelaySeconds,
         Composure01 = source.Composure01,
-        GoalkeepingReflex01 = source.GoalkeepingReflex01
+        GoalkeepingReflex01 = source.GoalkeepingReflex01,
+        TacticalIQ01 = source.TacticalIQ01,
+        Tackling01 = source.Tackling01,
+        Dribbling01 = source.Dribbling01
     };
 
     /// <summary>
@@ -526,7 +531,7 @@ public sealed class MatchSimulationEngine
             }
             else
             {
-                controller = new TacticalUtilityAiController(_pitch, _communication, _config.Ai);
+                controller = new TacticalUtilityAiController(_pitch, _communication, _config.Ai, _decisionSeed);
             }
 
             _controllers[spec.Id] = controller;
@@ -684,6 +689,8 @@ public sealed class MatchSimulationEngine
 
         float homeDirX = _rulesEngine.GetHomeAttackDirectionX();
 
+        int claimsBefore = _tacticalCoordinator.ClaimChanges;
+
         // A3.1: the rules engine owns the restart; the tactical context mirrors what it has armed. Read
         // before any decision so what a player sees this tick is the restart in force this tick — an
         // armed restart is an exclusive claim on the ball, even though ownership is reset by the stoppage.
@@ -701,26 +708,12 @@ public sealed class MatchSimulationEngine
             // A3.1/A3.2: the same read splits the claim from the ball's stability, and a turnover
             // re-resolves the phase and both zones on this tick instead of waiting out a dwell.
             _tacticalCoordinator.ObservePossession(_possessionTracker.Current, Ball, homeDirX, dt);
+            bool turnover = _tacticalCoordinator.ClaimChanges != claimsBefore;
 
-            // One centrally elected ball responder per team, using real time-to-reach. The human is
-            // never elected as an AI responder, so an idle human cannot switch the AI off the ball.
-            int? humanPlayerId = LockedHumanController?.LockedPlayerId;
-            int? homeTrapPresser = _communication.Traps.TryGetLive(TeamId.Home, CurrentTick, out TrapContract homeTrap)
-                ? homeTrap.PresserId
-                : null;
-            int? awayTrapPresser = _communication.Traps.TryGetLive(TeamId.Away, CurrentTick, out TrapContract awayTrap)
-                ? awayTrap.PresserId
-                : null;
-            _ballResponderElection.Update(
-                _players, Ball, _possessionTracker.Current, humanPlayerId,
-                homeDirX, homeTrapPresser, awayTrapPresser);
-            BallPossessionSnapshot possession = _possessionTracker.Current;
-
-            // AUD-12: the anchor refresh cadence is the configured perception refresh cadence. The
-            // `== 1` phase offset is kept, so the default configuration still refreshes on ticks
-            // 1, 5, 9, ... exactly as the old literal `CurrentTick % 4 == 1` did. `1 % period` is the
-            // offset expressed for any legal cadence (period 1 refreshes every tick).
-            if (CurrentTick % _anchorRefreshTicks == 1 % _anchorRefreshTicks)
+            // AUD-12 + turnover ordering: refresh anchors on configured perception cadence AND immediately
+            // on any turnover before evaluating line bands or electing the ball responder so defending
+            // CBs never inherit stale attacking anchors on tick 1 of an opponent counter-attack.
+            if (turnover || CurrentTick % _anchorRefreshTicks == 1 % _anchorRefreshTicks)
             {
                 _tacticalCoordinator.UpdateTeamAnchors(_players, Ball, homeDirX);
                 AnchorRefreshCount++;
@@ -741,6 +734,60 @@ public sealed class MatchSimulationEngine
             float homeLineCallShift = LineCallShiftFor(TeamId.Home);
             float awayLineCallShift = LineCallShiftFor(TeamId.Away);
 
+            BallPossessionSnapshot possession = _possessionTracker.Current;
+            int? humanPlayerId = LockedHumanController?.LockedPlayerId;
+            Vector2 ballXZ = new(Ball.Position.X, Ball.Position.Z);
+            bool homeHumanPressing = PressPolicy.IsHumanActivelyPressing(
+                _players, TeamId.Home, humanPlayerId, possession, ballXZ);
+            bool awayHumanPressing = PressPolicy.IsHumanActivelyPressing(
+                _players, TeamId.Away, humanPlayerId, possession, ballXZ);
+
+            DefensiveLineBand homeBand = _teamJobs.LineBandOf(TeamId.Home);
+            DefensiveLineBand awayBand = _teamJobs.LineBandOf(TeamId.Away);
+            if (turnover || (!homeBand.IsValid && possessingTeam != TeamId.Home))
+            {
+                float homeTurnoverShift = turnover ? 0f : _teamJobs.TurnoverOf(TeamId.Home).LineShiftMeters;
+                homeBand = possessingTeam == TeamId.Home
+                    ? DefensiveLineBand.None
+                    : DefensiveLineModel.Evaluate(
+                        TeamId.Home, _players, Ball, possession, _homeBelief,
+                        _config.HomeProfile, homeDirX, _pitch,
+                        homeTurnoverShift, homeLineCallShift,
+                        homeHumanPressing ? humanPlayerId : null);
+            }
+            if (turnover || (!awayBand.IsValid && possessingTeam != TeamId.Away))
+            {
+                float awayTurnoverShift = turnover ? 0f : _teamJobs.TurnoverOf(TeamId.Away).LineShiftMeters;
+                awayBand = possessingTeam == TeamId.Away
+                    ? DefensiveLineBand.None
+                    : DefensiveLineModel.Evaluate(
+                        TeamId.Away, _players, Ball, possession, _awayBelief,
+                        _config.AwayProfile, -homeDirX, _pitch,
+                        awayTurnoverShift, awayLineCallShift,
+                        awayHumanPressing ? humanPlayerId : null);
+            }
+
+            // One centrally elected ball responder per team, using real time-to-reach. The human is
+            // never elected as an AI responder, so an idle human cannot switch the AI off the ball.
+            int? homeTrapPresser = _communication.Traps.TryGetLive(TeamId.Home, CurrentTick, out TrapContract homeTrap)
+                ? homeTrap.PresserId
+                : null;
+            int? awayTrapPresser = _communication.Traps.TryGetLive(TeamId.Away, CurrentTick, out TrapContract awayTrap)
+                ? awayTrap.PresserId
+                : null;
+            _ballResponderElection.Update(
+                _players, Ball, possession, humanPlayerId,
+                homeDirX, homeTrapPresser, awayTrapPresser,
+                homeBand, awayBand,
+                _tacticalCoordinator.HomeFormation, _tacticalCoordinator.AwayFormation);
+
+            int? homeTrapScreenId = _communication.Traps.TryGetLive(TeamId.Home, CurrentTick, out TrapContract liveHomeTrap)
+                ? liveHomeTrap.ScreenId
+                : null;
+            int? awayTrapScreenId = _communication.Traps.TryGetLive(TeamId.Away, CurrentTick, out TrapContract liveAwayTrap)
+                ? liveAwayTrap.ScreenId
+                : null;
+
             _teamJobs.Update(
                 _players, Ball, possession, possessingTeam,
                 _ballResponderElection.GetResponder(TeamId.Home),
@@ -749,13 +796,17 @@ public sealed class MatchSimulationEngine
                 _homeBelief, _awayBelief,
                 _tacticalCoordinator.HomeFormation, _tacticalCoordinator.AwayFormation,
                 _tacticalCoordinator.HomeContext, _tacticalCoordinator.AwayContext,
-                homeLineCallShift, awayLineCallShift);
+                homeLineCallShift, awayLineCallShift, humanPlayerId,
+                homeTrapScreenId, awayTrapScreenId);
+
+            int? homeEffectivePresser = homeHumanPressing ? humanPlayerId : _ballResponderElection.GetResponder(TeamId.Home);
+            int? awayEffectivePresser = awayHumanPressing ? humanPlayerId : _ballResponderElection.GetResponder(TeamId.Away);
 
             // A6.1: one second man per team, elected once from the team's shared inputs. Resolving it
             // independently in each defender's noisy observation let two equidistant centre-backs both
             // decide they were the nearest eligible player and step in together.
-            int? homeSupportPresser = ElectSupportPresser(TeamId.Home, possession, humanPlayerId);
-            int? awaySupportPresser = ElectSupportPresser(TeamId.Away, possession, humanPlayerId);
+            int? homeSupportPresser = ElectSupportPresser(TeamId.Home, possession, humanPlayerId, homeEffectivePresser);
+            int? awaySupportPresser = ElectSupportPresser(TeamId.Away, possession, humanPlayerId, awayEffectivePresser);
 
             // A8.4: one short trap contract per team, elected once from the same shared inputs (own exact
             // positions, the team belief, the presser, the second man and the allocator's assignments). The trap
@@ -764,12 +815,12 @@ public sealed class MatchSimulationEngine
                 TeamId.Home, _players, _homeBelief, possession,
                 _ballResponderElection.GetResponder(TeamId.Home), homeSupportPresser, _teamJobs,
                 humanPlayerId, homeDirX, _config.HomeProfile.Compactness01, _pitch, CurrentTick,
-                _config.Ai.EnableTrapContracts);
+                _config.Ai.EnableTrapContracts && _config.HomeProfile.TacticalCohesion01 >= 0.55f);
             _communication.Traps.Update(
                 TeamId.Away, _players, _awayBelief, possession,
                 _ballResponderElection.GetResponder(TeamId.Away), awaySupportPresser, _teamJobs,
                 humanPlayerId, -homeDirX, _config.AwayProfile.Compactness01, _pitch, CurrentTick,
-                _config.Ai.EnableTrapContracts);
+                _config.Ai.EnableTrapContracts && _config.AwayProfile.TacticalCohesion01 >= 0.55f);
 
             // A8.5: one restart routine, elected once while the rules engine has a restart armed. Read after the
             // rules engine has armed (or consumed) this tick's restart and before any observation is built, so
@@ -785,7 +836,7 @@ public sealed class MatchSimulationEngine
                 restartTeam == TeamId.Home ? _config.HomeProfile : _config.AwayProfile,
                 humanPlayerId, restartTeam == TeamId.Home ? homeDirX : -homeDirX, _pitch,
                 Ball.LastTouchedByPlayerId, Ball.LastTouchedByTeam, CurrentTick,
-                _config.Ai.EnableRestartRoutines);
+                _config.Ai.EnableRestartRoutines && (restartTeam == TeamId.Home ? _config.HomeProfile : _config.AwayProfile).TacticalCohesion01 >= 0.48f);
 
             foreach (var p in _players)
             {
@@ -803,13 +854,15 @@ public sealed class MatchSimulationEngine
                     _observationVisibleBuffers[p.Id] = visibleBuffer;
                 }
 
+                bool isHumanPressing = p.Team == TeamId.Home ? homeHumanPressing : awayHumanPressing;
+                int? effectiveTeamPresser = p.Team == TeamId.Home ? homeEffectivePresser : awayEffectivePresser;
                 var obs = _perceptionSystem.BuildObservation(
                     p, _players, Ball, _tacticalCoordinator.ConfirmedPossessingTeam,
                     _rulesEngine.Phase, _rulesEngine.MatchClockSeconds,
                     attackDirX, isTaker, profile, _perceptionRng,
-                    possession, _ballResponderElection.IsResponder(p.Team, p.Id), _teamJobs.Get(p.Id), CurrentTick,
+                    possession, isHumanPressing ? false : _ballResponderElection.IsResponder(p.Team, p.Id), _teamJobs.Get(p.Id), CurrentTick,
                     _tacticalCoordinator.ContextFor(p.Team), _teamJobs.SecurityOf(p.Team),
-                    _ballResponderElection.GetResponder(p.Team), _teamJobs.LineBandOf(p.Team),
+                    effectiveTeamPresser, _teamJobs.LineBandOf(p.Team),
                     p.Team == TeamId.Home ? homeSupportPresser : awaySupportPresser,
                     _teamJobs.TurnoverOf(p.Team),
                     // A7.2: what this player's own team has already said, through the communication delay.
@@ -966,7 +1019,8 @@ public sealed class MatchSimulationEngine
     private int? ElectSupportPresser(
         TeamId team,
         BallPossessionSnapshot possession,
-        int? humanPlayerId)
+        int? humanPlayerId,
+        int? effectivePresserId)
     {
         if (possession.State != BallControlState.Controlled ||
             possession.PossessionTeam == team ||
@@ -975,10 +1029,14 @@ public sealed class MatchSimulationEngine
             return null;
         }
 
+        float homeDirX = _rulesEngine.GetHomeAttackDirectionX();
+        float attackDirX = team == TeamId.Home ? homeDirX : -homeDirX;
         TeamBelief belief = team == TeamId.Home ? _homeBelief : _awayBelief;
         int elected = PressPolicy.ElectSupportPresser(
             team, _players, belief,
-            _ballResponderElection.GetResponder(team), carrierId, humanPlayerId, _pitch);
+            effectivePresserId, carrierId, humanPlayerId, _pitch,
+            _teamJobs.LineBandOf(team), attackDirX,
+            _tacticalCoordinator.FormationFor(team));
 
         // Zero is a real answer ("nobody may step in"): publish it so the observation does not fall back
         // to each defender's noisy independent resolution.

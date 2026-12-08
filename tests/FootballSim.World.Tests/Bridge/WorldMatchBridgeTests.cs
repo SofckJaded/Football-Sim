@@ -237,7 +237,7 @@ public sealed class WorldMatchBridgeTests
         PlayerId humanId = home.StartingXI[8];
 
         WorldMatchSetup setup = WorldMatchBridge.PrepareMatch(
-            world, fixture, home, away, humanId, halfDurationSeconds: 270f);
+            world, fixture, home, away, humanId, halfDurationSeconds: ShortHalfSeconds);
         LiveMatchReport report = WorldMatchBridge.SimulateHeadless(world, setup);
 
         Assert.Equal(90, setup.ReportedMatchMinutes);
@@ -284,7 +284,7 @@ public sealed class WorldMatchBridgeTests
             baseHome,
             away,
             reserveGk.Id,
-            halfDurationSeconds: 270f,
+            halfDurationSeconds: ShortHalfSeconds,
             forceHumanStarter: true);
 
         Assert.Equal(25, setup.HumanCameoMinutes);

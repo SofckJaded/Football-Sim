@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using FootballSim.Core;
+using FootballSim.World.Bridge;
 using FootballSim.World.Career;
 using FootballSim.World.Core;
 using FootballSim.World.Data;
@@ -328,6 +329,127 @@ public static class WorldCommands
             : "An amateur lifer who kept playing because he loved it.");
 
         return career.History.SeasonsPlayed > 0 ? 0 : 1;
+    }
+
+    /// <summary>
+    /// Runs <c>--tier-diff [seeds=5] [halfSeconds=240]</c>: benchmarks Tier 1 vs Tier 1, Tier 6 vs Tier 6,
+    /// and Tier 1 vs Tier 6 cup ties across multiple seeds to quantify execution, cognitive, and tactical
+    /// differentiation across pyramid tiers.
+    /// </summary>
+    public static int RunTierDiff(string[] args)
+    {
+        Console.OutputEncoding = System.Text.Encoding.UTF8;
+
+        int seedCount = args.Length > 1 && int.TryParse(args[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedSeeds) && parsedSeeds > 0
+            ? Math.Clamp(parsedSeeds, 1, 20)
+            : 5;
+        float halfSeconds = args.Length > 2 && float.TryParse(args[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float parsedHalf) && parsedHalf > 0f
+            ? parsedHalf
+            : 240f;
+
+        WorldPack pack = WorldPackLoader.Load(WorldPackPaths.ResolveDefaultPack());
+        WorldState world = WorldGenerator.Generate(pack, new WorldGenerationOptions { Seed = DefaultSeed });
+        new WorldEcosystem(world).EnsureInitialized();
+
+        List<WorldClub> t1Clubs = world.Clubs.All.Where(c => c.Tier == 1).Take(2).ToList();
+        List<WorldClub> t6Clubs = world.Clubs.All.Where(c => c.Tier == 6).Take(2).ToList();
+        if (t1Clubs.Count < 2 || t6Clubs.Count < 2)
+        {
+            Console.WriteLine("World did not contain at least two Tier 1 and two Tier 6 clubs.");
+            return 1;
+        }
+
+        Console.WriteLine($"=== Tier Differentiation Benchmark: {seedCount} seeds x {halfSeconds * 2f:F0} s ===");
+        Console.WriteLine($"SimulationVersion: {SimulationVersion.Tag}");
+        Console.WriteLine($"Tier 1 clubs     : {t1Clubs[0].Name}, {t1Clubs[1].Name}");
+        Console.WriteLine($"Tier 6 clubs     : {t6Clubs[0].Name}, {t6Clubs[1].Name}");
+        Console.WriteLine();
+
+        bool ok1 = RunTierDiffBlock(world, "Tier 1 vs Tier 1", t1Clubs[0], t1Clubs[1], seedCount, halfSeconds, 810_000UL);
+        bool ok2 = RunTierDiffBlock(world, "Tier 6 vs Tier 6", t6Clubs[0], t6Clubs[1], seedCount, halfSeconds, 820_000UL);
+        bool ok3 = RunTierDiffBlock(world, "Tier 1 vs Tier 6 (Cup Tie)", t1Clubs[0], t6Clubs[0], seedCount, halfSeconds, 830_000UL);
+
+        bool allOk = ok1 && ok2 && ok3;
+        Console.WriteLine(allOk ? "TIER-DIFF RESULT: PASS" : "TIER-DIFF RESULT: INCOMPLETE");
+        return allOk ? 0 : 1;
+    }
+
+    private static bool RunTierDiffBlock(
+        WorldState world,
+        string label,
+        WorldClub home,
+        WorldClub away,
+        int seedCount,
+        float halfSeconds,
+        ulong baseSeed)
+    {
+        SelectedLineup homeXi = SquadSelector.Select(world, home);
+        SelectedLineup awayXi = SquadSelector.Select(world, away);
+        var fixture = new WorldFixture(
+            new MatchId((int)(980_000UL + (baseSeed % 1000UL))), world.Season, 12, CompetitionKind.Cup,
+            LeagueId.None, 0, (CupRound)1, home.Id, away.Id);
+
+        long homePassAtt = 0, homePassComp = 0, awayPassAtt = 0, awayPassComp = 0;
+        long homeShots = 0, awayShots = 0, homeGoals = 0, awayGoals = 0;
+        long fouls = 0, tackles = 0, scans = 0, traps = 0, routines = 0, combos = 0;
+        double homePossSum = 0d;
+        int completed = 0;
+
+        Console.WriteLine($"--- {label} ({home.Name} [T{home.Tier}] vs {away.Name} [T{away.Tier}]) ---");
+        WorldMatchSetup preview = WorldMatchBridge.PrepareMatch(
+            world, fixture, homeXi, awayXi, humanPlayerId: null, halfDurationSeconds: halfSeconds, matchSeed: baseSeed);
+        Console.WriteLine($"  Profiles: H={preview.HomeProfile.Name} (coh {preview.HomeProfile.TacticalCohesion01:F2}) | " +
+                          $"A={preview.AwayProfile.Name} (coh {preview.AwayProfile.TacticalCohesion01:F2})");
+        for (int i = 0; i < seedCount; i++)
+        {
+            ulong seed = baseSeed + (ulong)i * 7919UL;
+            WorldMatchSetup setup = WorldMatchBridge.PrepareMatch(
+                world, fixture, homeXi, awayXi, humanPlayerId: null,
+                halfDurationSeconds: halfSeconds, matchSeed: seed);
+            MatchSimulationEngine engine = WorldMatchBridge.CreateEngine(setup);
+            WorldMatchBridge.RunToFullTime(engine);
+
+            if (engine.Rules.Phase == MatchPhase.FullTime) completed++;
+            var a = engine.Analytics;
+            homePassAtt += a.HomePassesAttempted;
+            homePassComp += a.HomePassesCompleted;
+            awayPassAtt += a.AwayPassesAttempted;
+            awayPassComp += a.AwayPassesCompleted;
+            homeShots += a.HomeShots;
+            awayShots += a.AwayShots;
+            homeGoals += a.HomeGoals;
+            awayGoals += a.AwayGoals;
+            homePossSum += a.HomePossessionShare;
+
+            int seedFouls = engine.Rules.Events.Count(e => e.EventType == "Foul");
+            int seedTackles = engine.PlayerStats.Players.Sum(p => p.Tackles);
+            fouls += seedFouls;
+            tackles += seedTackles;
+            scans += engine.ScanStats.ScanStarts;
+            traps += engine.Communication.Traps.RaisedCount;
+            routines += engine.Communication.Restarts.RaisedCount;
+            combos += engine.Communication.Combinations.ContinuedCount;
+
+            Console.WriteLine(
+                $"  Seed {seed}: {a.HomeGoals}-{a.AwayGoals} | poss {a.HomePossessionShare * 100f:F1}% | " +
+                $"pass H {a.HomePassCompletionShare * 100f:F1}% ({a.HomePassesCompleted}/{a.HomePassesAttempted}) " +
+                $"A {a.AwayPassCompletionShare * 100f:F1}% ({a.AwayPassesCompleted}/{a.AwayPassesAttempted}) | " +
+                $"shots {a.HomeShots}-{a.AwayShots} | fouls {seedFouls} | tackles {seedTackles}");
+        }
+
+        double hPct = homePassAtt > 0 ? 100.0 * homePassComp / homePassAtt : 0d;
+        double aPct = awayPassAtt > 0 ? 100.0 * awayPassComp / awayPassAtt : 0d;
+        double totPct = (homePassAtt + awayPassAtt) > 0
+            ? 100.0 * (homePassComp + awayPassComp) / (homePassAtt + awayPassAtt)
+            : 0d;
+        Console.WriteLine(
+            $"  TOTAL ({completed}/{seedCount} FT): goals {homeGoals}-{awayGoals} | " +
+            $"poss H {100.0 * homePossSum / seedCount:F1}% | " +
+            $"pass H {hPct:F1}% A {aPct:F1}% (combined {totPct:F1}%) | " +
+            $"shots {homeShots}-{awayShots} | fouls {fouls} | tackles {tackles} | " +
+            $"scans {scans} | traps {traps} | routines {routines} | combos {combos}");
+        Console.WriteLine();
+        return completed == seedCount;
     }
 
     // ---------------------------------------------------------------------------------------------

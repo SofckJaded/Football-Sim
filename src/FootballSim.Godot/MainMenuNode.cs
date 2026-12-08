@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Godot;
 using FootballSim;
+using FootballSim.Scenarios;
 using FootballSim.Training;
 
 namespace FootballSim.GodotClient;
@@ -235,8 +236,9 @@ public partial class MainMenuNode : Control
         AddMenuButton("1.  Match", ShowMatchSetup);
         AddMenuButton("2.  Career", OpenCareer);
         AddMenuButton("3.  Practice", ShowPractice);
-        AddMenuButton("4.  Settings", ShowSettings);
-        AddMenuButton("5.  Exit", () => GetTree().Quit());
+        AddMenuButton("4.  Debug: One-Two (2v1)", StartOneTwoDebugScenario);
+        AddMenuButton("5.  Settings", ShowSettings);
+        AddMenuButton("6.  Exit", () => GetTree().Quit());
 
         if (GameSession.HasActiveCareer)
         {
@@ -251,7 +253,20 @@ public partial class MainMenuNode : Control
     }
 
     /// <summary>Opens the career entry flow (continue / load / new career).</summary>
-    private void OpenCareer() => GetTree().ChangeSceneToFile(GameSession.CareerEntryScene);
+    private void OpenCareer()
+    {
+        GameSession.PendingScenarioKey = null;
+        GetTree().ChangeSceneToFile(GameSession.CareerEntryScene);
+    }
+
+    /// <summary>Launches the 3-player tight-space one-two / into-space AI debug scenario.</summary>
+    private void StartOneTwoDebugScenario()
+    {
+        GameSession.PendingCareerMatch = null;
+        GameSession.PendingScenarioKey = DebugScenarios.OneTwoTightSpaceKey;
+        GameSession.PendingScenarioVariant = 0;
+        GetTree().ChangeSceneToFile(GameSession.MatchScene);
+    }
 
     // ---------------------------------------------------------------------
     // Match setup
@@ -322,6 +337,8 @@ public partial class MainMenuNode : Control
             GameSettings.SetDebugMode(debugMode);
             GameSettings.Save();
 
+            GameSession.PendingScenarioKey = null;
+            GameSession.PendingCareerMatch = null;
             GameSession.PendingMatch = GameSettings.BuildMatchSetup();
 
             GetTree().ChangeSceneToFile(GameSession.MatchScene);

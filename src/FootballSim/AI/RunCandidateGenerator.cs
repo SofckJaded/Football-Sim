@@ -463,7 +463,7 @@ public sealed class RunCandidateGenerator
 
         float laneZ = MathF.Abs(dutyAnchor.Y) > 1f ? dutyAnchor.Y : selfXZ.Y;
         float width01 = obs.TeamProfile.AttackingWidth01;
-        float wideZ = (halfWidth - 3f) * (0.55f + 0.55f * width01);
+        float wideZ = (halfWidth - 3f) * (0.55f + 0.45f * Math.Clamp(width01, 0f, 1f));
 
         Vector2 meet;
         float meetRadius;
@@ -489,6 +489,8 @@ public sealed class RunCandidateGenerator
 
                 Vector2 awayFromBall = SimMath.SafeNormalize(selfXZ - ballXZ, new Vector2(-attackDirX, 0f));
                 meet = ballXZ + awayFromBall * CheckShortDistanceMeters;
+                if (MathF.Abs(laneZ) > 1f)
+                    meet.Y = Math.Clamp(meet.Y, laneZ - 8f, laneZ + 8f);
                 meetRadius = 5f;
                 break;
             }
@@ -546,9 +548,12 @@ public sealed class RunCandidateGenerator
                 if (maxAttackingProj - PinBehindLineMeters <= selfProj + MinRunGainMeters) return false;
                 if (!TryNearestOpponent(obs, selfXZ, PinRadiusMeters, out Vector2 pinned)) return false;
 
+                float pinZ = Math.Clamp(pinned.Y, -halfWidth + 5f, halfWidth - 5f);
+                if (MathF.Abs(laneZ) > 1f)
+                    pinZ = Math.Clamp(pinZ, laneZ - 8f, laneZ + 8f);
                 meet = new Vector2(
                     attackDirX * (maxAttackingProj - PinBehindLineMeters),
-                    Math.Clamp(pinned.Y, -halfWidth + 5f, halfWidth - 5f));
+                    pinZ);
                 meetRadius = 4f;
                 break;
             }
@@ -566,8 +571,17 @@ public sealed class RunCandidateGenerator
 
                 Vector2 draw = SimMath.SafeNormalize(markerXZ - mateXZ, new Vector2(attackDirX, 0f));
                 meet = markerXZ + draw * DecoyDrawMeters;
+                float decoyZ = meet.Y;
+                if (MathF.Abs(laneZ) > 1f)
+                    decoyZ = Math.Clamp(decoyZ, laneZ - 8f, laneZ + 8f);
+                if (obs.SelfRole is TacticalRole.Winger or TacticalRole.FullBack &&
+                    MathF.Abs(laneZ) > 2f &&
+                    laneZ * decoyZ < 0f)
+                {
+                    decoyZ = MathF.Sign(laneZ) * 2f;
+                }
                 meet = new Vector2(
-                    attackDirX * MathF.Min(meet.X * attackDirX, maxAttackingProj), meet.Y);
+                    attackDirX * MathF.Min(meet.X * attackDirX, maxAttackingProj), decoyZ);
                 meetRadius = 5f;
                 if (Vector2.Distance(meet, selfXZ) < DecoyMinRunMeters) return false;
                 break;

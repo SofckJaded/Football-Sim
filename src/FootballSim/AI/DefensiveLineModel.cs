@@ -38,10 +38,18 @@ public readonly record struct DefensiveLineBand(
     int KeeperId,
     float KeeperReachMeters,
     float TurnoverShiftMeters = 0f,
-    float CallShiftMeters = 0f)
+    float CallShiftMeters = 0f,
+    float BypassDropShiftMeters = 0f)
 {
     /// <summary>No usable band: the team is not defending, or it has no line to place.</summary>
     public static DefensiveLineBand None => default;
+
+    /// <summary>
+    /// True line-relative depth ceiling used by back-line leashes and defensive-duty clamps.
+    /// <see cref="MaxProjX"/> is the pitch/law upper cap (often just ahead of the ball), whereas
+    /// <see cref="ProjX"/> is the actual defensive line depth; this keeps the leash within 2 m of the line.
+    /// </summary>
+    public float LineCeilingProjX => MathF.Min(MaxProjX, ProjX + 2.0f);
 
     /// <summary>
     /// True when the picture contains a credible run in behind, i.e. the runner cap — not a shift term —
@@ -103,10 +111,10 @@ public static class DefensiveLineModel
     /// How far the line follows the ball, as a fraction of the ball's own projection. The formation anchor
     /// already follows it at about 0.22; this is the rest of the way to a ball-relative line.
     /// </summary>
-    public const float FieldSlope = 0.18f;
+    public const float FieldSlope = 0.24f;
 
     /// <summary>Largest depth the field-position term may move the line, in metres.</summary>
-    public const float FieldShiftMaxMeters = 6f;
+    public const float FieldShiftMaxMeters = 9f;
 
     /// <summary>
     /// How far ahead of the ball the line may ever stand, in metres. Level with the ball is a compact block;
@@ -222,19 +230,73 @@ public static class DefensiveLineModel
     public const float OwnGoalSafetyMeters = 5f;
 
     /// <summary>How far a line player on the ball's side of the pitch may step ahead of the band, in metres.</summary>
-    public const float BallSideAdvanceMeters = 3f;
+    public const float BallSideAdvanceMeters = 0.75f;
 
     /// <summary>Lateral distance from the ball inside which a line player counts as ball-side, in metres.</summary>
     public const float BallSideLaneMeters = 12f;
 
     /// <summary>How far a line player on the far side of the pitch tucks behind the band, in metres.</summary>
-    public const float FarSideTuckMeters = 2f;
+    public const float FarSideTuckMeters = 0.25f;
 
     /// <summary>Lateral distance from the ball beyond which a line player counts as far-side, in metres.</summary>
     public const float FarSideLaneMeters = 26f;
 
+    /// <summary>Shared bypass-risk drop applied to the whole line when the press is beaten, in metres.</summary>
+    public const float BypassDropMeters = 2.5f;
+
+    /// <summary>Bypass risk at which the shared defensive line drops toward its own goal.</summary>
+    public const float DropBypassRisk = 0.45f;
+
     /// <summary>How far a line player's own lateral lane may drift from his slot, in metres.</summary>
     private const float MaxLateralDriftMeters = 6f;
+
+    /// <summary>How far ahead of band.ProjX a CenterBack may step while still inside his defensive zone.</summary>
+    public const float CbZoneAheadOfBandMeters = 3.0f;
+
+    /// <summary>Maximum lateral drift from his slot Z a CenterBack may make to mark/challenge outside emergency box play.</summary>
+    public const float CbZoneMaxLateralFromSlotMeters = 9.0f;
+
+    /// <summary>How far ahead of band.ProjX a FullBack may step to engage in his own wide channel.</summary>
+    public const float FbZoneAheadOfBandMeters = 4.5f;
+
+    /// <summary>Maximum lateral drift from his slot Z a FullBack may make to mark/challenge.</summary>
+    public const float FbZoneMaxLateralFromSlotMeters = 11.0f;
+
+    /// <summary>How far ahead of band.ProjX a held CB/FB marker may stay before releasing his man to midfield.</summary>
+    public const float BackLineMarkerReleaseAheadMeters = 5.0f;
+
+    /// <summary>
+    /// Shared AI76 back-line zone contract: returns whether <paramref name="targetXZ"/> lies inside a
+    /// back-line defender's own depth and lateral channel (with own-box emergency override). Non-back-line
+    /// roles are unbound and always return <c>true</c>.
+    /// </summary>
+    public static bool IsInsideBackLineZone(
+        TacticalRole role,
+        Vector2 targetXZ,
+        float slotZ,
+        in DefensiveLineBand band,
+        float attackDirX,
+        float pitchHalfLength)
+    {
+        if (role is not (TacticalRole.CenterBack or TacticalRole.FullBack))
+            return true;
+
+        float targetProj = targetXZ.X * attackDirX;
+        bool inOwnBoxEmergency = targetProj <= -pitchHalfLength + 18.0f;
+        if (inOwnBoxEmergency)
+            return true;
+
+        if (role == TacticalRole.CenterBack)
+        {
+            float depthCeiling = band.IsValid ? band.ProjX + CbZoneAheadOfBandMeters : -14.0f;
+            return targetProj <= depthCeiling &&
+                   MathF.Abs(targetXZ.Y - slotZ) <= CbZoneMaxLateralFromSlotMeters;
+        }
+
+        float fbDepthCeiling = band.IsValid ? band.ProjX + FbZoneAheadOfBandMeters : -10.0f;
+        return targetProj <= fbDepthCeiling &&
+               MathF.Abs(targetXZ.Y - slotZ) <= FbZoneMaxLateralFromSlotMeters;
+    }
 
     // ---------------------------------------------------------------------------------------------
     // Style: the zone/man mix.
@@ -317,7 +379,8 @@ public static class DefensiveLineModel
         float attackDirX,
         PitchDimensions pitch,
         float turnoverShiftMeters = 0f,
-        float callShiftMeters = 0f)
+        float callShiftMeters = 0f,
+        int? effectivePresserId = null)
     {
         float anchorSum = 0f;
         int lineCount = 0;
@@ -347,9 +410,11 @@ public static class DefensiveLineModel
         float ballProj = ball.Position.X * attackDirX;
         float minProj = -pitch.HalfLength + OwnGoalSafetyMeters;
 
-        // Field position: the ball's own depth, bounded so a ball on either byline cannot drag the line a
-        // third of the pitch.
-        float fieldShift = Math.Clamp(FieldSlope * ballProj, -FieldShiftMaxMeters, FieldShiftMaxMeters);
+        // Field position: drops decisively when play enters our half (up to FieldShiftMaxMeters = 9 m)
+        // while keeping opponent-half push bounded (+6 m) so direct counters cannot easily get behind.
+        float fieldShift = ballProj < 0f
+            ? Math.Clamp(FieldSlope * ballProj, -FieldShiftMaxMeters, 0f)
+            : Math.Clamp(0.16f * ballProj, 0f, 6f);
 
         // Passer pressure: the one arrival estimate, asked about the best-placed presser.
         float pressure01 = PasserPressure01(players, team, possession, opponents, attackDirX);
@@ -368,7 +433,13 @@ public static class DefensiveLineModel
             ? Math.Clamp(callShiftMeters, -MaxCallShiftMeters, MaxCallShiftMeters)
             : 0f;
 
-        float target = anchorMean + fieldShift + pressureShift + turnoverShift + callShift;
+        // Shared bypass drop: when the team's press has been bypassed (carrier goal-side of the effective
+        // presser with no goal-side cover near the ball, or an attacker threatening in behind while pressure is low),
+        // the whole line drops together on the same tick instead of individual sight-cone Drop overrides splitting the line.
+        float bypassDropShift = ComputeBypassDropShift(
+            players, team, possession, opponents, attackDirX, pitch, anchorMean, pressure01, effectivePresserId);
+
+        float target = anchorMean + fieldShift + pressureShift + turnoverShift + callShift + bypassDropShift;
 
         // Credible runs cap the line before anything else does.
         float runThreat01 = 0f;
@@ -434,7 +505,8 @@ public static class DefensiveLineModel
             KeeperId: keeper?.Id ?? 0,
             KeeperReachMeters: keeperReach,
             TurnoverShiftMeters: turnoverShift,
-            CallShiftMeters: callShift);
+            CallShiftMeters: callShift,
+            BypassDropShiftMeters: bypassDropShift);
     }
 
     /// <summary>
@@ -534,6 +606,95 @@ public static class DefensiveLineModel
         if (best == float.MaxValue) return 0.25f;
 
         return Clamp01((FreeSeconds - best) / (FreeSeconds - PressedSeconds));
+    }
+
+    private static float ComputeBypassDropShift(
+        IReadOnlyList<FootballerState> players,
+        TeamId team,
+        BallPossessionSnapshot possession,
+        TeamBelief opponents,
+        float attackDirX,
+        PitchDimensions pitch,
+        float anchorMean,
+        float pressure01,
+        int? effectivePresserId)
+    {
+        if (possession.State != BallControlState.Controlled ||
+            possession.PossessionTeam == team ||
+            possession.ControllingPlayerId is not int carrierId)
+        {
+            return 0f;
+        }
+
+        if (!TryBelieved(opponents, carrierId, out TeamBelief.Opponent carrier))
+            return 0f;
+
+        Vector2 ownGoalXZ = new(-attackDirX * pitch.HalfLength, 0f);
+        Vector2 goalSide = SimMath.SafeNormalize(ownGoalXZ - carrier.PositionXZ, new Vector2(-attackDirX, 0f));
+
+        // Prefer the elected effective presser when available; otherwise fall back to the physically nearest
+        // active outfield defender. If any outfield teammate is cleanly goal-side within 6 m of the carrier,
+        // the press is not beaten even when a bypassed attacker/winger happens to stand closer behind the ball.
+        FootballerState? presser = null;
+        FootballerState? nearestOutfield = null;
+        float bestDistSq = float.MaxValue;
+        bool hasGoalSideCoverNearCarrier = false;
+        const float goalSideCoverRadiusSq = 6.0f * 6.0f;
+
+        for (int i = 0; i < players.Count; i++)
+        {
+            FootballerState player = players[i];
+            if (player.Team != team || !player.IsActiveOnPitch || player.Role == TacticalRole.Goalkeeper)
+                continue;
+
+            Vector2 pXZ = new(player.Position.X, player.Position.Z);
+            float distSq = Vector2.DistanceSquared(pXZ, carrier.PositionXZ);
+            if (effectivePresserId.HasValue && player.Id == effectivePresserId.Value)
+                presser = player;
+
+            if (distSq < bestDistSq)
+            {
+                bestDistSq = distSq;
+                nearestOutfield = player;
+            }
+
+            if (distSq <= goalSideCoverRadiusSq &&
+                Vector2.Dot(pXZ - carrier.PositionXZ, goalSide) > 0f)
+            {
+                hasGoalSideCoverNearCarrier = true;
+            }
+        }
+
+        presser ??= nearestOutfield;
+        if (presser is null) return 0f;
+
+        Vector2 presserXZ = new(presser.Position.X, presser.Position.Z);
+        bool carrierBypassed = !hasGoalSideCoverNearCarrier &&
+                               Vector2.Dot(carrier.PositionXZ - presserXZ, goalSide) > 0f;
+        float risk = carrierBypassed ? 0.5f : 0f;
+
+        IReadOnlyList<TeamBelief.Opponent> believed = opponents.Opponents;
+        for (int i = 0; i < believed.Count; i++)
+        {
+            TeamBelief.Opponent opp = believed[i];
+            if (opp.Role == TacticalRole.Goalkeeper || opp.PlayerId == carrierId) continue;
+            if (opp.AgeTicks > CredibleRunnerAgeTicks) continue;
+
+            float beyond = Vector2.Dot(opp.PositionXZ - presserXZ, goalSide);
+            if (beyond <= 0f) continue;
+
+            // Only treat an opponent near/beyond the line as a bypass threat when the carrier himself
+            // already bypassed the presser, or the opponent is actively running toward our goal under low pressure.
+            float oppProj = opp.PositionXZ.X * attackDirX;
+            bool runningGoalward = opp.VelocityXZ.X * -attackDirX >= 1.0f;
+            if (!carrierBypassed && (!runningGoalward || pressure01 >= 0.65f || oppProj > anchorMean + 8f))
+                continue;
+
+            float centrality = 1f - 0.35f * Clamp01(MathF.Abs(opp.PositionXZ.Y) / pitch.HalfWidth);
+            risk = MathF.Max(risk, Clamp01(beyond / 25f) * centrality);
+        }
+
+        return risk >= DropBypassRisk ? -BypassDropMeters : 0f;
     }
 
     /// <summary>

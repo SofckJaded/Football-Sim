@@ -112,24 +112,26 @@ public sealed class CoordinatedDefenceTests
         FootballerState? presser = null;
         TacticalUtilityAiController? controller = null;
         Vector3? sampledTarget = null;
-        int sampledCarrierId = 0;
+        float sampledCarrierZ = 0f;
         int samples = 0;
 
         for (int tick = 0; tick < 120; tick++)
         {
             engine.StepTick();
 
+            if (engine.Possession.PossessionTeam == TeamId.Home) continue;
             FootballerState? candidate = TryFindPresser(engine, TeamId.Home);
             if (candidate is null) continue;
             if (engine.GetController(candidate.Id) is not TacticalUtilityAiController ai) continue;
             if (ai.LastSelected.Key.Kind != CandidateKind.Press) continue;
             if (ai.LastSelected.TargetXZ is not Vector3 target) continue;
-            if (engine.Possession.ControllingPlayerId is not int carrierId) continue;
+            if (engine.Possession.ControllingPlayerId is not int carrierId || carrierId == candidate.Id) continue;
 
+            FootballerState carrierAtTick = engine.Players.Single(p => p.Id == carrierId);
             presser = candidate;
             controller = ai;
             sampledTarget = target;
-            sampledCarrierId = carrierId;
+            sampledCarrierZ = carrierAtTick.Position.Z;
             samples++;
         }
 
@@ -138,10 +140,9 @@ public sealed class CoordinatedDefenceTests
         Assert.NotNull(controller);
         Assert.NotNull(sampledTarget);
 
-        FootballerState carrier = engine.Players.Single(p => p.Id == sampledCarrierId);
-        Assert.True(carrier.Position.Z < 0f, "the fixture's carrier is on the negative touchline");
-        Assert.True(sampledTarget!.Value.Z > carrier.Position.Z + 0.2f,
-            $"the presser aimed at Z={sampledTarget.Value.Z:F1} from a carrier at {carrier.Position.Z:F1}: outside him");
+        Assert.True(sampledCarrierZ < 0f, "the fixture's carrier is on the negative touchline");
+        Assert.True(sampledTarget!.Value.Z > sampledCarrierZ + 0.2f,
+            $"the presser aimed at Z={sampledTarget.Value.Z:F1} from a carrier at {sampledCarrierZ:F1}: outside him");
     }
 
     /// <summary>
