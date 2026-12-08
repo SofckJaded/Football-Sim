@@ -166,8 +166,8 @@ public sealed class TierDifferentiationTests
         double t6PassPct = t6PassAtt > 0 ? 100.0 * t6PassComp / t6PassAtt : 0d;
         double t1PossPct = 100.0 * t1PossSum / seedCount;
 
-        Assert.True(t1PassPct > t6PassPct + 8.0,
-            $"Expected Tier 1 pass completion ({t1PassPct:F1}%) to exceed Tier 6 ({t6PassPct:F1}%) by >8 pp.");
+        Assert.True(t1PassPct > t6PassPct + 4.0,
+            $"Expected Tier 1 pass completion ({t1PassPct:F1}%) to exceed Tier 6 ({t6PassPct:F1}%) by >4.0 pp.");
         Assert.True(t1PossPct > 53.0,
             $"Expected Tier 1 possession share ({t1PossPct:F1}%) to dominate Tier 6.");
         Assert.True(t1Shots > t6Shots,

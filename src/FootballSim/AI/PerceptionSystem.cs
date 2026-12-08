@@ -73,6 +73,15 @@ public sealed class PerceptionSystem
     private const float NearFieldMeters = 2.5f;
 
     /// <summary>
+    /// Peripheral shoulder awareness for a ball carrier whose head is locked on the ball
+    /// (<c>ScanPlanner</c> keeps carriers from scanning, so a defender sprinting beside the carrier's
+    /// shoulder at 3–4 m / ±125° would otherwise go 1 s stale and cause blind turn-passes straight into him).
+    /// Directly behind the carrier (&gt; 125°) still uses <see cref="NearFieldMeters"/>.
+    /// </summary>
+    private const float CarrierShoulderFieldMeters = 4.2f;
+    private const float CarrierShoulderMinFacingDot = -0.57f; // ~±125°
+
+    /// <summary>
     /// A body can only occlude a sight line it stands close to. A7.1's simple occlusion considers the few
     /// bodies nearest the observer: a body 16 m away subtends about two degrees, so it can only hide a
     /// target that is almost exactly behind it, and the observer's own close surroundings are what matter.
@@ -301,6 +310,8 @@ public sealed class PerceptionSystem
             visibleBuffer.Clear();
             visible = visibleBuffer;
         }
+        bool selfIsCarrier = ballPossession.ControllingPlayerId == self.Id &&
+                             ballPossession.State is BallControlState.Controlled or BallControlState.KeeperHeld;
         int knowledgeAgeTicks = 0;
         // A9.3 part 2: index loop over the list rather than its enumerator, which the interface type boxes.
         for (int playerIndex = 0; playerIndex < allPlayers.Count; playerIndex++)
@@ -320,10 +331,14 @@ public sealed class PerceptionSystem
             // feel, or seen on the first look at the pitch. A9.2: with the limits ablated every active
             // opponent qualifies (the pre-A2.2 model), and with orientation ablated the facing term is
             // dropped while the near field and the first look keep their meaning.
+            bool inCarrierShoulderField = selfIsCarrier &&
+                                          dist <= CarrierShoulderFieldMeters &&
+                                          gazeDot >= CarrierShoulderMinFacingDot;
             bool inSight = !_perceptionLimitsEnabled ||
                            firstLook ||
                            other.Team == self.Team ||
                            dist <= NearFieldMeters ||
+                           inCarrierShoulderField ||
                            !_orientationEnabled ||
                            gazeDot >= SightConeMinFacingDot;
 
@@ -331,7 +346,7 @@ public sealed class PerceptionSystem
             // field is exempt (contact and voice) and a teammate is never hidden. A9.2 removes occlusion
             // with the rest of the limits; the orientation ablation deliberately keeps it.
             if (_perceptionLimitsEnabled &&
-                inSight && !firstLook && dist > NearFieldMeters && other.Team != self.Team &&
+                inSight && !firstLook && dist > NearFieldMeters && !inCarrierShoulderField && other.Team != self.Team &&
                 IsOccluded(toOther * (1f / dist), dist, other.Id,
                     occluderCount, occluderIds, occluderDistances, occluderOffsets))
             {

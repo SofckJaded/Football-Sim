@@ -314,7 +314,7 @@ public sealed class AiRuntimeConfig
     /// Small fresh-player decision variety floor applied alongside cognitive evaluation error so near-tie
     /// opening options diverge naturally across different match seeds without causing blunders.
     /// </summary>
-    public float DecisionVarietySpan { get; init; } = 0.025f;
+    public float DecisionVarietySpan { get; init; } = 0.018f;
 
     /// <summary>
     /// Whether per-player <see cref="FootballSim.Core.PlayerAttributes.TacticalIQ01"/> gates individual

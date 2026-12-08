@@ -471,11 +471,11 @@ public sealed class FootballerExecutionSystem
             float interceptDist = toIntercept.Length();
 
             float assistSkill01 = Math.Clamp((p.Attributes.FirstTouch01 - 0.48f) / 0.34f, 0f, 1f);
-            float maxAssistDist = 1.60f + 2.20f * assistSkill01;
+            float maxAssistDist = 2.90f + 0.90f * assistSkill01;
             if (interceptDist > 0.20f && interceptDist < maxAssistDist)
             {
                 Vector2 assistDir = toIntercept / interceptDist;
-                float assistBlend = 0.36f + 0.42f * assistSkill01;
+                float assistBlend = 0.62f + 0.16f * assistSkill01;
 
                 if (receptionAssist is { } context && context.HumanPlayerId == p.Id)
                 {
@@ -1233,40 +1233,44 @@ public sealed class FootballerExecutionSystem
             }
 
             float fatigue01 = 1.0f - Math.Clamp(player.Stamina01, 0f, 1f);
-            float pressurePenalty = 0.32f * pressure01 * (1.0f - player.Attributes.Composure01);
-            float fatiguePenalty = _cognitiveError ? 0.14f * fatigue01 : 0f;
+            float pressurePenalty = 0.25f * pressure01 * (1.0f - player.Attributes.Composure01);
+            float fatiguePenalty = _cognitiveError ? 0.10f * fatigue01 : 0f;
             float effectiveAccuracy = Math.Clamp(
                 player.Attributes.FootAccuracy01 * alignmentQuality * footPenalty * (1.0f - pressurePenalty - fatiguePenalty),
-                0.15f, 1.0f);
+                0.20f, 1.0f);
 
             player.FacingXZ = aimXZ;
 
-            // Non-linear execution scatter: elite/default passers (>= 0.78) stay crisp (~0.8° 1σ), while
-            // lower-tier players (< 0.78) accumulate noticeably wider directional and pass-weight errors.
-            float skillDeficit = MathF.Max(0f, 0.78f - effectiveAccuracy);
-            float maxAngularErrorRad = (1.0f - effectiveAccuracy) * (isShotIntent ? 0.24f : 0.18f)
-                                       + skillDeficit * (isShotIntent ? 0.90f : 1.15f);
+            // Skill-anchored execution scatter: elite/default passers (FootAccuracy01 >= 0.72) stay crisp
+            // (~0.6° 1σ straight, ~1.4° turned, ~1% weight error), while lower-tier amateurs (< 0.72)
+            // keep short passes playable and lose accuracy mainly on longer or pressured deliveries.
+            float basePower01 = Math.Clamp(cmd.KickPower01, 0.15f, 1.0f);
+            float distanceScale = 0.55f + 0.80f * basePower01;
+            float amateurDeficit = MathF.Max(0f, 0.72f - player.Attributes.FootAccuracy01)
+                                   * (1.0f + 0.65f * pressure01) * distanceScale;
+            float maxAngularErrorRad = (1.0f - effectiveAccuracy) * (isShotIntent ? 0.22f : 0.15f)
+                                       + amateurDeficit * (isShotIntent ? 0.65f : 1.05f);
             float angularError = Math.Clamp(
-                rng.NextGaussian(0f, maxAngularErrorRad * 0.50f),
-                -maxAngularErrorRad * 1.45f,
-                maxAngularErrorRad * 1.45f);
+                rng.NextGaussian(0f, maxAngularErrorRad * 0.42f),
+                -maxAngularErrorRad * 1.25f,
+                maxAngularErrorRad * 1.25f);
             float cosE = MathF.Cos(angularError);
             float sinE = MathF.Sin(angularError);
             Vector2 actualDirXZ = new(
                 aimXZ.X * cosE - aimXZ.Y * sinE,
                 aimXZ.X * sinE + aimXZ.Y * cosE);
 
-            float power01 = Math.Clamp(cmd.KickPower01, 0.15f, 1.0f);
+            float power01 = basePower01;
             bool isPassIntent = cmd.KickType is KickIntentType.GroundPass or KickIntentType.ThroughPass
                 or KickIntentType.DrivenPass or KickIntentType.LoftedPass
                 or KickIntentType.LobbedThroughPass or KickIntentType.Cross;
             if (isPassIntent)
             {
-                float maxPowerError = (1.0f - effectiveAccuracy) * 0.18f + skillDeficit * 1.15f;
+                float maxPowerError = (1.0f - effectiveAccuracy) * 0.16f + amateurDeficit * 1.15f;
                 float powerNoise = Math.Clamp(
-                    rng.NextGaussian(0f, maxPowerError * 0.50f),
-                    -maxPowerError * 1.45f,
-                    maxPowerError * 1.45f);
+                    rng.NextGaussian(0f, maxPowerError * 0.42f),
+                    -maxPowerError * 1.25f,
+                    maxPowerError * 1.25f);
                 power01 = Math.Clamp(power01 + powerNoise, 0.15f, 1.0f);
             }
 
@@ -1434,9 +1438,9 @@ public sealed class FootballerExecutionSystem
             Vector2 incomingXZ = new(ball.Velocity.X, ball.Velocity.Z);
             float incomingSpeed = incomingXZ.Length();
 
-            // Incoming pace retained by the touch: near zero for a clean trap, heavier bobble for low-touch
-            // or pressed amateurs (neutral for controlQuality >= 0.72 so elite/default touches stay crisp).
-            float bobbleScale = 0.30f + 0.65f * MathF.Max(0f, 0.72f - controlQuality);
+            // Incoming pace retained by the touch: near zero for a clean trap, slightly heavier bobble for
+            // low-touch or pressed amateurs (neutral for controlQuality >= 0.68 so elite/default touches stay crisp).
+            float bobbleScale = 0.30f + 0.30f * MathF.Max(0f, 0.68f - controlQuality);
             Vector2 retained = incomingSpeed > 1e-4f
                 ? incomingXZ * ((1f - controlQuality) * bobbleScale)
                 : Vector2.Zero;

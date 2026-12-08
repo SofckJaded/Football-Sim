@@ -2992,8 +2992,7 @@ public sealed class CandidateGenerator : IAiStateResettable
 
         // Hard rejection for a clearly blocked ground pass survives (A4.2), and a pass the model prices
         // as hopeless is not offered at all. A caller's request is never dropped by either rule.
-        bool ignoreDynamicStepIn = _ai.EnableIndividualTacticalGating && obs.SelfAttributes.TacticalIQ01 < 0.68f && terms.LaneClearance01 >= 0.42f;
-        if (terms.LaneBlocked && !option.HumanCaller && !ignoreDynamicStepIn)
+        if (terms.LaneBlocked && !option.HumanCaller)
         {
             Reject(mate.PlayerId, RejectionLaneBlocked);
             return false;
@@ -3088,9 +3087,7 @@ public sealed class CandidateGenerator : IAiStateResettable
         float completionFloor = option.Promise.IsPresent || cleanCorridor
             ? MinViableDeliveryCompletion01
             : minCompletion01;
-        if (!option.HumanCaller && terms.CompletionProbability01 < (_ai.EnableIndividualTacticalGating && obs.SelfAttributes.TacticalIQ01 < 0.75f
-            ? MathF.Max(0.24f, completionFloor - (0.75f - Math.Clamp(obs.SelfAttributes.TacticalIQ01, 0f, 0.75f)) * 0.45f)
-            : completionFloor))
+        if (!option.HumanCaller && terms.CompletionProbability01 < completionFloor)
         {
             lowCompletion = true;
             Reject(mate.PlayerId, RejectionLowCompletion);

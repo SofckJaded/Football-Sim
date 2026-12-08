@@ -104,7 +104,7 @@ public static class PlayerCognitiveState
     public const float TacticalIQObservationNoiseGain = 0.75f;
 
     /// <summary>Utility points the evaluation error can move a candidate at error 1 (utility scale ~0..1).</summary>
-    public const float EvaluationUtilitySpan = 0.22f;
+    public const float EvaluationUtilitySpan = 0.14f;
 
     /// <summary>First-touch quality lost at full contact pressure by a player with no composure at all.</summary>
     public const float PressureExecutionGain = 0.90f;
