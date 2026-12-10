@@ -10,6 +10,38 @@ using FootballSim.World.World;
 namespace FootballSim.World.Bridge;
 
 /// <summary>
+/// One world club packaged as a match-engine side (display identity, tier-scaled tactical profile,
+/// shirt-ordered player ids and engine player specs). Shared by exhibition matches and quick-match
+/// club selection so a club plays identically outside Career Mode.
+/// </summary>
+public sealed class WorldClubMatchSide
+{
+    /// <summary>The club's world id.</summary>
+    public ClubId ClubId { get; init; }
+
+    /// <summary>Club display name.</summary>
+    public string ClubName { get; init; } = string.Empty;
+
+    /// <summary>Three-character short code from the world pack.</summary>
+    public string ShortCode { get; init; } = string.Empty;
+
+    /// <summary>Division tier (1 = top flight .. 6 = amateur).</summary>
+    public int Tier { get; init; }
+
+    /// <summary>The manager's engine tactical profile with club-derived tactical cohesion.</summary>
+    public TeamTacticalProfile Profile { get; init; } = null!;
+
+    /// <summary>
+    /// World players assigned to engine shirts, index 0 = shirt 1 (goalkeeper). Length is
+    /// <see cref="WorldMatchBridge.PlayersPerTeam"/>.
+    /// </summary>
+    public IReadOnlyList<PlayerId> ShirtPlayers { get; init; } = Array.Empty<PlayerId>();
+
+    /// <summary>Shirt-ordered engine player specs ready for <see cref="PreMatchConfig"/>.</summary>
+    public IReadOnlyList<MatchPlayerSpec> Lineup { get; init; } = Array.Empty<MatchPlayerSpec>();
+}
+
+/// <summary>
 /// One prepared live match (stage W5): the engine configuration, the two world lineups, the engine-shirt to
 /// world-player mapping and the human lock. It is the handoff object between
 /// <see cref="Career.CareerSession.PrepareHumanLiveMatch"/> (which decides the fixture and lineups) and the
@@ -279,6 +311,138 @@ public static class WorldMatchBridge
         return PrepareMatch(world, fixture, home, away, humanPlayerId, halfDurationSeconds);
     }
 
+    /// <summary>
+    /// Packages one world club as a match-engine side using its manager's strongest XI, role-matched
+    /// shirts, mapped attributes/tendencies and tier-scaled tactical cohesion.
+    /// </summary>
+    /// <param name="world">The world containing the club.</param>
+    /// <param name="clubId">The club to prepare.</param>
+    /// <returns>A complete, engine-ready club side.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="world"/> is null.</exception>
+    /// <exception cref="KeyNotFoundException"><paramref name="clubId"/> does not exist in <paramref name="world"/>.</exception>
+    public static WorldClubMatchSide PrepareClubSide(WorldState world, ClubId clubId)
+    {
+        ArgumentNullException.ThrowIfNull(world);
+
+        WorldClub club = world.Clubs[clubId];
+        SelectedLineup selected = SquadSelector.Select(world, club);
+        if (selected.StartingXI.Count != PlayersPerTeam)
+        {
+            throw new InvalidOperationException(
+                $"Club '{club.Name}' selected {selected.StartingXI.Count} starters; expected {PlayersPerTeam}.");
+        }
+
+        PlayerId[] shirts = AssignShirts(world, selected.StartingXI);
+        var specs = new MatchPlayerSpec[PlayersPerTeam];
+        for (int shirt = 1; shirt <= PlayersPerTeam; shirt++)
+        {
+            specs[shirt - 1] = BuildSpec(world, shirts[shirt - 1], FormationRoleOf(shirt));
+        }
+
+        return new WorldClubMatchSide
+        {
+            ClubId = club.Id,
+            ClubName = club.Name,
+            ShortCode = club.ShortCode,
+            Tier = club.Tier,
+            Profile = ManagerProfileOf(world, club),
+            ShirtPlayers = shirts,
+            Lineup = specs
+        };
+    }
+
+    /// <summary>
+    /// Builds a standalone exhibition match between any two clubs in <paramref name="world"/> (including
+    /// cross-division matchups or mirror matches) without requiring a scheduled <see cref="WorldFixture"/>
+    /// or an active career. Both sides use the exact same squad selection, attribute mapping and
+    /// tier-scaled tactical cohesion as career matches.
+    /// </summary>
+    /// <param name="world">The world containing both clubs.</param>
+    /// <param name="homeClubId">The home club.</param>
+    /// <param name="awayClubId">The away club (may equal <paramref name="homeClubId"/> for a mirror match).</param>
+    /// <param name="humanEnginePlayerId">Optional locked human engine id (1..11 home, 12..22 away), or null for full AI.</param>
+    /// <param name="halfDurationSeconds">Simulated seconds per half.</param>
+    /// <param name="matchSeed">Optional explicit engine seed (default: derived deterministically from the world seed and club ids).</param>
+    /// <returns>The prepared exhibition match.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="world"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="humanEnginePlayerId"/> is outside 1..22 or <paramref name="halfDurationSeconds"/> is non-positive.
+    /// </exception>
+    public static WorldMatchSetup PrepareExhibitionMatch(
+        WorldState world,
+        ClubId homeClubId,
+        ClubId awayClubId,
+        int? humanEnginePlayerId = null,
+        float halfDurationSeconds = 2700f,
+        ulong? matchSeed = null)
+    {
+        ArgumentNullException.ThrowIfNull(world);
+        if (!float.IsFinite(halfDurationSeconds) || halfDurationSeconds <= 0f)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(halfDurationSeconds), halfDurationSeconds, "Half duration must be finite and positive.");
+        }
+
+        int maxEnginePlayerId = PlayersPerTeam * 2;
+        if (humanEnginePlayerId is int lockedId && (lockedId < 1 || lockedId > maxEnginePlayerId))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(humanEnginePlayerId), lockedId,
+                $"Human engine player id must be between 1 and {maxEnginePlayerId}.");
+        }
+
+        WorldClubMatchSide home = PrepareClubSide(world, homeClubId);
+        WorldClubMatchSide away = PrepareClubSide(world, awayClubId);
+
+        ulong seed = matchSeed ?? DeriveExhibitionSeed(world, homeClubId, awayClubId);
+
+        PlayerId? humanWorldPlayerId = null;
+        bool humanIsHome = false;
+        if (humanEnginePlayerId is int engineId)
+        {
+            if (engineId <= PlayersPerTeam)
+            {
+                humanWorldPlayerId = home.ShirtPlayers[engineId - 1];
+                humanIsHome = true;
+            }
+            else
+            {
+                humanWorldPlayerId = away.ShirtPlayers[engineId - PlayersPerTeam - 1];
+            }
+        }
+
+        var config = new PreMatchConfig
+        {
+            Seed = seed,
+            PlayersPerTeam = PlayersPerTeam,
+            HalfDurationSeconds = halfDurationSeconds,
+            DesignatedHumanPlayerId = humanEnginePlayerId,
+            HomeProfile = home.Profile,
+            AwayProfile = away.Profile,
+            HomeLineup = home.Lineup,
+            AwayLineup = away.Lineup
+        };
+
+        return new WorldMatchSetup
+        {
+            FixtureId = MatchId.None,
+            Config = config,
+            HomeClubId = home.ClubId,
+            AwayClubId = away.ClubId,
+            HomeProfile = home.Profile,
+            AwayProfile = away.Profile,
+            HomeClubName = home.ClubName,
+            AwayClubName = away.ClubName,
+            HomeShirtPlayers = home.ShirtPlayers,
+            AwayShirtPlayers = away.ShirtPlayers,
+            HumanPlayerId = humanWorldPlayerId,
+            HumanEnginePlayerId = humanEnginePlayerId,
+            HumanIsHome = humanIsHome,
+            MatchSeed = seed,
+            IsCupTie = false
+        };
+    }
+
     /// <summary>Creates the engine for a prepared match.</summary>
     /// <param name="setup">The prepared match.</param>
     /// <returns>A match engine positioned at kick-off.</returns>
@@ -545,6 +709,13 @@ public static class WorldMatchBridge
     /// <summary>Match seed derived from the world seed and the fixture id (a pure function of both).</summary>
     private static ulong DeriveMatchSeed(WorldState world, WorldFixture fixture) =>
         WorldRng.For(world.Seed, WorldRandomStream.QuickSim).Fork((ulong)fixture.Id.Value).Seed;
+
+    /// <summary>Exhibition seed derived deterministically from the world seed and both club ids.</summary>
+    private static ulong DeriveExhibitionSeed(WorldState world, ClubId homeClubId, ClubId awayClubId)
+    {
+        ulong pairKey = ((ulong)(uint)homeClubId.Value << 32) | (uint)awayClubId.Value;
+        return WorldRng.For(world.Seed, WorldRandomStream.QuickSim).Fork(pairKey ^ 0x517CC1B727220A95UL).Seed;
+    }
 
     // ---------------------------------------------------------------------------------------------
     // Report building.

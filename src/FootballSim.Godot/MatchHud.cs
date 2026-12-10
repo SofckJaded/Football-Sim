@@ -175,13 +175,18 @@ public partial class MatchHud : Control
 
     private void DrawScoreboard(Vector2 topLeft)
     {
-        var board = new Rect2(topLeft, new Vector2(ScoreboardWidth, ScoreboardHeight));
+        float homeTextWidth = _font.GetStringSize(HomeLabel, HorizontalAlignment.Left, -1f, 8).X;
+        float awayTextWidth = _font.GetStringSize(AwayLabel, HorizontalAlignment.Left, -1f, 8).X;
+        float dividerOffset = Mathf.Max(82f, Mathf.Ceil(Mathf.Max(homeTextWidth, awayTextWidth)) + 30f);
+        float centreWidth = ScoreboardWidth - 82f * 2f;
+        float boardWidth = dividerOffset * 2f + centreWidth;
+
+        var board = new Rect2(topLeft, new Vector2(boardWidth, ScoreboardHeight));
         DrawPanel(board);
 
         float left = board.Position.X;
         float top = board.Position.Y;
         float right = board.End.X;
-        const float dividerOffset = 82f;
         float dividerInset = 7f;
 
         DrawAccentBar(new Rect2(left + 11f, top + 6f, 2f, 30f), HomeAccent);
@@ -197,7 +202,6 @@ public partial class MatchHud : Control
         DrawTextRight(AwayLabel, new Vector2(right - 20f, top + 6f), 8, TextMuted);
         DrawTextRight(_awayScore.ToString(), new Vector2(right - 20f, top + 15f), 20, TextPrimary);
 
-        float centreWidth = right - dividerOffset - (left + dividerOffset);
         string clock = FormatClock(_clockSeconds);
         DrawTextCentered(clock, new Vector2(left + dividerOffset, top + 10f), centreWidth, 14,
             _phase == MatchPhase.FullTime ? TextSecondary : TextPrimary);
@@ -295,17 +299,22 @@ public partial class MatchHud : Control
 
     private void DrawMatchBanner(Vector2 viewport)
     {
+        string scoreSubtitle = $"{HomeLabel}  {_homeScore}  –  {_awayScore}  {AwayLabel}";
         if (_phase == MatchPhase.FullTime)
         {
-            DrawBanner(viewport, new Vector2(340f, 102f), "FULL TIME",
-                $"{HomeLabel}  {_homeScore}  –  {_awayScore}  {AwayLabel}", "ESC  ·  MAIN MENU", 24, 11);
+            float subtitleWidth = _font.GetStringSize(scoreSubtitle, HorizontalAlignment.Left, -1f, 11).X;
+            float bannerWidth = Mathf.Max(340f, Mathf.Ceil(subtitleWidth) + 48f);
+            DrawBanner(viewport, new Vector2(bannerWidth, 102f), "FULL TIME",
+                scoreSubtitle, "ESC  ·  MAIN MENU", 24, 11);
             return;
         }
 
         if (_phase == MatchPhase.HalfTime)
         {
-            DrawBanner(viewport, new Vector2(248f, 62f), "HALF TIME",
-                $"{HomeLabel}  {_homeScore}  –  {_awayScore}  {AwayLabel}", string.Empty, 18, 10);
+            float subtitleWidth = _font.GetStringSize(scoreSubtitle, HorizontalAlignment.Left, -1f, 10).X;
+            float bannerWidth = Mathf.Max(248f, Mathf.Ceil(subtitleWidth) + 48f);
+            DrawBanner(viewport, new Vector2(bannerWidth, 62f), "HALF TIME",
+                scoreSubtitle, string.Empty, 18, 10);
         }
     }
 

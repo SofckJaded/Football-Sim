@@ -299,6 +299,73 @@ public sealed class WorldMatchBridgeTests
         Assert.Equal(25, gkLine.Minutes);
     }
 
+    [Fact]
+    public void PrepareExhibitionMatch_Tier1VsTier6_PreservesAttributesCohesionAndRunsToFullTime()
+    {
+        WorldState world = CreateWorld();
+        WorldClub tier1 = world.Clubs.All.First(club => club.Tier == 1);
+        WorldClub tier6 = world.Clubs.All.First(club => club.Tier == 6);
+
+        WorldMatchSetup setup = WorldMatchBridge.PrepareExhibitionMatch(
+            world, tier1.Id, tier6.Id, humanEnginePlayerId: null, halfDurationSeconds: ShortHalfSeconds, matchSeed: 4242UL);
+
+        Assert.Equal(MatchId.None, setup.FixtureId);
+        Assert.False(setup.IsCupTie);
+        Assert.Equal(tier1.Id, setup.HomeClubId);
+        Assert.Equal(tier6.Id, setup.AwayClubId);
+        Assert.Equal(tier1.Name, setup.HomeClubName);
+        Assert.Equal(tier6.Name, setup.AwayClubName);
+        Assert.Null(setup.HumanEnginePlayerId);
+        Assert.Null(setup.HumanPlayerId);
+        Assert.Equal(11, setup.Config.HomeLineup!.Count);
+        Assert.Equal(11, setup.Config.AwayLineup!.Count);
+        Assert.True(
+            setup.HomeProfile.TacticalCohesion01 > setup.AwayProfile.TacticalCohesion01 + 0.40f,
+            $"Expected Tier 1 cohesion ({setup.HomeProfile.TacticalCohesion01:F2}) well above Tier 6 ({setup.AwayProfile.TacticalCohesion01:F2}).");
+
+        float tier1MeanIq = setup.Config.HomeLineup.Average(spec => spec.Attributes!.TacticalIQ01);
+        float tier6MeanIq = setup.Config.AwayLineup.Average(spec => spec.Attributes!.TacticalIQ01);
+        Assert.True(
+            tier1MeanIq > tier6MeanIq + 0.15f,
+            $"Expected Tier 1 mean TacticalIQ ({tier1MeanIq:F2}) well above Tier 6 ({tier6MeanIq:F2}).");
+
+        SimulationConfigValidation.Validate(setup.Config, new PitchDimensions());
+        MatchSimulationEngine engine = WorldMatchBridge.CreateEngine(setup);
+        WorldMatchBridge.RunToFullTime(engine);
+        Assert.Equal(MatchPhase.FullTime, engine.Rules.Phase);
+    }
+
+    [Fact]
+    public void PrepareExhibitionMatch_SupportsHumanLockAndMirrorMatch()
+    {
+        WorldState world = CreateWorld();
+        WorldClub club = world.Clubs.All.First(c => c.Tier == 1);
+
+        WorldMatchSetup setup = WorldMatchBridge.PrepareExhibitionMatch(
+            world, club.Id, club.Id, humanEnginePlayerId: 9, halfDurationSeconds: ShortHalfSeconds);
+
+        Assert.Equal(club.Id, setup.HomeClubId);
+        Assert.Equal(club.Id, setup.AwayClubId);
+        Assert.Equal(9, setup.HumanEnginePlayerId);
+        Assert.Equal(9, setup.Config.DesignatedHumanPlayerId);
+        Assert.True(setup.HumanIsHome);
+        Assert.Equal(setup.HomeShirtPlayers[8], setup.HumanPlayerId);
+        SimulationConfigValidation.Validate(setup.Config, new PitchDimensions());
+    }
+
+    [Fact]
+    public void PrepareExhibitionMatch_RejectsInvalidHumanEnginePlayerId()
+    {
+        WorldState world = CreateWorld();
+        WorldClub home = world.Clubs.All[0];
+        WorldClub away = world.Clubs.All[1];
+
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            WorldMatchBridge.PrepareExhibitionMatch(world, home.Id, away.Id, humanEnginePlayerId: 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            WorldMatchBridge.PrepareExhibitionMatch(world, home.Id, away.Id, humanEnginePlayerId: 23));
+    }
+
     private static WorldState CreateWorld(ulong seed = 20261127UL)
     {
         WorldPack pack = WorldPackLoader.Load(WorldPackPaths.ResolveDefaultPack());

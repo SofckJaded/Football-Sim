@@ -23,6 +23,13 @@ public static class GameSession
     public const string CareerHubScene = "res://Career/CareerHubScene.tscn";
 
     public static MatchSetupOptions PendingMatch { get; set; } = new();
+
+    /// <summary>
+    /// Optional club lineups and tactical profiles chosen on the Match Setup page, or null for the
+    /// generic balanced HOME/AWAY quick match.
+    /// </summary>
+    public static QuickMatchTeamSetup? PendingQuickMatchTeams { get; set; }
+
     public static string PendingDrillId { get; set; } = FreeTrainingDrill.DrillId;
 
     /// <summary>
@@ -108,6 +115,7 @@ public static class GameSession
         if (DevBootQuickMatch && !DevBootCareerMatch)
         {
             PendingCareerMatch = null;
+            PendingQuickMatchTeams = null;
             PendingMatch = new MatchSetupOptions
             {
                 HumanPlayerId = MatchPositions.DefaultPlayerId,
@@ -118,6 +126,8 @@ public static class GameSession
         }
 
         if (!DevBootCareerMatch) return false;
+
+        PendingQuickMatchTeams = null;
 
         try
         {

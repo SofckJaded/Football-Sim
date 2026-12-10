@@ -256,6 +256,7 @@ public partial class MainMenuNode : Control
     private void OpenCareer()
     {
         GameSession.PendingScenarioKey = null;
+        GameSession.PendingQuickMatchTeams = null;
         GetTree().ChangeSceneToFile(GameSession.CareerEntryScene);
     }
 
@@ -263,6 +264,7 @@ public partial class MainMenuNode : Control
     private void StartOneTwoDebugScenario()
     {
         GameSession.PendingCareerMatch = null;
+        GameSession.PendingQuickMatchTeams = null;
         GameSession.PendingScenarioKey = DebugScenarios.OneTwoTightSpaceKey;
         GameSession.PendingScenarioVariant = 0;
         GetTree().ChangeSceneToFile(GameSession.MatchScene);
@@ -278,7 +280,38 @@ public partial class MainMenuNode : Control
         _awaitingGamepadBinding = null;
         BeginPage(Page.MatchSetup, "MATCH SETUP");
 
-        AddParagraph("Choose a position to control. Pick None to watch a full 11 v 11 AI simulation.");
+        AddParagraph("Pick any two clubs across Divisions 1–6 (or Default for generic balanced sides) and choose a position to control.");
+
+        bool worldReady = QuickMatchWorld.TryEnsureLoaded(out string worldError);
+        int selectedHomeClubId = worldReady ? NormalizeQuickMatchClubId(GameSettings.HomeClubId) : QuickMatchWorld.GenericClubId;
+        int selectedAwayClubId = worldReady ? NormalizeQuickMatchClubId(GameSettings.AwayClubId) : QuickMatchWorld.GenericClubId;
+
+        Label? matchupSummary = null;
+        void RefreshMatchupSummary()
+        {
+            if (matchupSummary is null) return;
+            matchupSummary.Text = worldReady
+                ? QuickMatchWorld.DescribeSide("Home", selectedHomeClubId, isHome: true) + "\n" +
+                  QuickMatchWorld.DescribeSide("Away", selectedAwayClubId, isHome: false)
+                : $"World club pack unavailable ({worldError}). Using generic balanced teams.";
+        }
+
+        if (worldReady)
+        {
+            AddClubPickerRow("Home team", selectedHomeClubId, clubId =>
+            {
+                selectedHomeClubId = clubId;
+                RefreshMatchupSummary();
+            });
+            AddClubPickerRow("Away team", selectedAwayClubId, clubId =>
+            {
+                selectedAwayClubId = clubId;
+                RefreshMatchupSummary();
+            });
+        }
+
+        matchupSummary = AddParagraph(string.Empty, 12, _mutedColor);
+        RefreshMatchupSummary();
 
         var positionOption = new OptionButton
         {
@@ -318,13 +351,8 @@ public partial class MainMenuNode : Control
         StyleOptionButton(debugOption);
         AddFieldRow("Debug mode", debugOption);
 
-        AddParagraph("Four minutes per half is the default; the full match then lasts eight minutes.",
-            13, _mutedColor);
-        AddParagraph("Debug mode draws the AI's state on the pitch instead of the old text lines: player states, " +
-                     "marking/target tethers, pass target and ball ETAs, resting point, pass corridor, trap radius " +
-                     "and frozen decision lines with a small readout. F5 toggles it in a match, F4 switches the " +
-                     "team being inspected; while it is on, F1 slows the match, F2 pauses and F3 speeds it up " +
-                     "(0.25 steps).", 13, _mutedColor);
+        AddParagraph("Pick None in Position to watch a full 11 v 11 AI match. F5 toggles debug mode in-match " +
+                     "(F4 switches team; F1/F2/F3 slow, pause, speed up).", 12, _mutedColor);
 
         AddMenuButton("Start Match", () =>
         {
@@ -335,10 +363,17 @@ public partial class MainMenuNode : Control
             GameSettings.SetLastPositionIndex(positionIndex);
             GameSettings.SetHalfLengthMinutes(minutes);
             GameSettings.SetDebugMode(debugMode);
+            if (worldReady)
+            {
+                GameSettings.SetMatchClubs(selectedHomeClubId, selectedAwayClubId);
+            }
             GameSettings.Save();
 
             GameSession.PendingScenarioKey = null;
             GameSession.PendingCareerMatch = null;
+            GameSession.PendingQuickMatchTeams = worldReady
+                ? QuickMatchWorld.BuildTeamSetup(selectedHomeClubId, selectedAwayClubId)
+                : null;
             GameSession.PendingMatch = GameSettings.BuildMatchSetup();
 
             GetTree().ChangeSceneToFile(GameSession.MatchScene);
@@ -347,6 +382,99 @@ public partial class MainMenuNode : Control
         AddMenuButton("Back", ShowMainMenu);
 
         FocusFirstButtonDeferred();
+    }
+
+    private static int NormalizeQuickMatchClubId(int clubId) =>
+        QuickMatchWorld.FindClub(clubId) is not null ? clubId : QuickMatchWorld.GenericClubId;
+
+    private void AddClubPickerRow(string labelText, int initialClubId, Action<int> onClubChanged)
+    {
+        var row = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        row.AddThemeConstantOverride("separation", 8);
+
+        var divisionOption = new OptionButton
+        {
+            CustomMinimumSize = new Vector2(162f, 40f)
+        };
+        divisionOption.AddItem("Default (Generic)", QuickMatchWorld.GenericClubId);
+        foreach (QuickMatchDivisionEntry division in QuickMatchWorld.Divisions)
+        {
+            divisionOption.AddItem($"Div {division.Tier} · {division.ShortName}", division.Tier);
+        }
+        StyleOptionButton(divisionOption);
+
+        var clubOption = new OptionButton
+        {
+            CustomMinimumSize = new Vector2(0f, 40f),
+            SizeFlagsHorizontal = SizeFlags.ExpandFill
+        };
+        StyleOptionButton(clubOption);
+
+        void PopulateClubsForTier(int tier, int? preferredClubId)
+        {
+            clubOption.Clear();
+            if (tier <= 0)
+            {
+                clubOption.AddItem("Standard balanced XI", QuickMatchWorld.GenericClubId);
+                clubOption.Selected = 0;
+                clubOption.Disabled = true;
+                onClubChanged(QuickMatchWorld.GenericClubId);
+                return;
+            }
+
+            IReadOnlyList<QuickMatchClubEntry> clubs = QuickMatchWorld.ClubsInTier(tier);
+            int chosenIndex = 0;
+            for (int index = 0; index < clubs.Count; index++)
+            {
+                QuickMatchClubEntry club = clubs[index];
+                clubOption.AddItem($"{club.Name} ({club.SquadOverall:0})", club.ClubId);
+                if (preferredClubId.HasValue && club.ClubId == preferredClubId.Value)
+                {
+                    chosenIndex = index;
+                }
+            }
+
+            clubOption.Disabled = clubs.Count == 0;
+            if (clubs.Count > 0)
+            {
+                clubOption.Selected = chosenIndex;
+                onClubChanged(clubs[chosenIndex].ClubId);
+            }
+            else
+            {
+                onClubChanged(QuickMatchWorld.GenericClubId);
+            }
+        }
+
+        QuickMatchClubEntry? initialClub = QuickMatchWorld.FindClub(initialClubId);
+        int initialTier = initialClub?.Tier ?? 0;
+        int divisionIndex = 0;
+        for (int index = 0; index < divisionOption.ItemCount; index++)
+        {
+            if (divisionOption.GetItemId(index) == initialTier)
+            {
+                divisionIndex = index;
+                break;
+            }
+        }
+        divisionOption.Selected = divisionIndex;
+        PopulateClubsForTier(initialTier, initialClub?.ClubId);
+
+        divisionOption.ItemSelected += index =>
+        {
+            int tier = divisionOption.GetItemId((int)index);
+            PopulateClubsForTier(tier, preferredClubId: null);
+        };
+
+        clubOption.ItemSelected += index =>
+        {
+            int clubId = clubOption.GetItemId((int)index);
+            onClubChanged(clubId);
+        };
+
+        row.AddChild(divisionOption);
+        row.AddChild(clubOption);
+        AddFieldRow(labelText, row);
     }
 
     // ---------------------------------------------------------------------

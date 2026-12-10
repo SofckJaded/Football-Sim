@@ -87,6 +87,9 @@ public partial class MatchClientNode : Node3D
     /// <summary>The career match being played, or null for a quick match.</summary>
     private WorldMatchSetup? _careerMatch;
 
+    /// <summary>Optional world-club teams for a Quick Match, or null for a generic match or career match.</summary>
+    private QuickMatchTeamSetup? _quickMatchTeams;
+
     /// <summary>The career that owns the match.</summary>
     private CareerSession? _careerSession;
 
@@ -170,6 +173,7 @@ public partial class MatchClientNode : Node3D
         {
             _scenarioKey = null;
             MatchSetupOptions setup = GameSession.PendingMatch;
+            _quickMatchTeams = GameSession.PendingQuickMatchTeams;
             _humanPlayerId = setup.HumanPlayerId;
             _halfDurationSeconds = setup.HalfDurationSeconds;
             _debugMode = setup.DebugMode;
@@ -181,8 +185,10 @@ public partial class MatchClientNode : Node3D
                 PlayersPerTeam = 11,
                 HalfDurationSeconds = setup.HalfDurationSeconds,
                 DesignatedHumanPlayerId = setup.HumanPlayerId,
-                HomeProfile = TeamTacticalProfile.PossessionControl,
-                AwayProfile = TeamTacticalProfile.DirectCounterattack
+                HomeProfile = _quickMatchTeams?.HomeProfile ?? TeamTacticalProfile.PossessionControl,
+                AwayProfile = _quickMatchTeams?.AwayProfile ?? TeamTacticalProfile.DirectCounterattack,
+                HomeLineup = _quickMatchTeams?.HomeLineup,
+                AwayLineup = _quickMatchTeams?.AwayLineup
             };
 
             _engine = new MatchSimulationEngine(config);
@@ -937,6 +943,10 @@ public partial class MatchClientNode : Node3D
         {
             // W7: the career match shows the real club names on the scoreboard and in the phase banners.
             _hud.SetTeamNames(_careerMatch.HomeClubName, _careerMatch.AwayClubName);
+        }
+        else if (_quickMatchTeams is { HasWorldClubs: true })
+        {
+            _hud.SetTeamNames(_quickMatchTeams.HomeName, _quickMatchTeams.AwayName);
         }
 
         canvas.AddChild(_hud);

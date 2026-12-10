@@ -158,6 +158,12 @@ public static class GameSettings
     public static int HalfLengthMinutes { get; private set; } = MatchPresets.DefaultHalfLengthMinutes;
     public static int LastPositionIndex { get; private set; } = MatchPositions.IndexOf(MatchPositions.DefaultPlayerId);
 
+    /// <summary>Selected Quick Match home club id (0 = generic balanced team, 1..108 = world club).</summary>
+    public static int HomeClubId { get; private set; } = QuickMatchWorld.GenericClubId;
+
+    /// <summary>Selected Quick Match away club id (0 = generic balanced team, 1..108 = world club).</summary>
+    public static int AwayClubId { get; private set; } = QuickMatchWorld.GenericClubId;
+
     /// <summary>
     /// Match setting: show the on-pitch AI visual debug overlay. Persisted, but deliberately on its own
     /// switch rather than a developer-only key binding so it is discoverable in Match Setup.
@@ -197,6 +203,8 @@ public static class GameSettings
             0,
             MatchPositions.All.Count - 1);
         DebugMode = (bool)config.GetValue("match", "debug_mode", false);
+        HomeClubId = Math.Max(0, (int)config.GetValue("match", "home_club_id", QuickMatchWorld.GenericClubId));
+        AwayClubId = Math.Max(0, (int)config.GetValue("match", "away_club_id", QuickMatchWorld.GenericClubId));
 
         // Optional since settings version 3; files written before that stay valid and get the
         // desktop discrete-GPU default instead of a migration.
@@ -239,6 +247,8 @@ public static class GameSettings
         config.SetValue("match", "half_minutes", HalfLengthMinutes);
         config.SetValue("match", "position_index", LastPositionIndex);
         config.SetValue("match", "debug_mode", DebugMode);
+        config.SetValue("match", "home_club_id", HomeClubId);
+        config.SetValue("match", "away_club_id", AwayClubId);
 
         foreach (ControlAction action in ControlBindings.AllActions)
             config.SetValue("controls", action.ToString(), Controls.Get(action).ToString());
@@ -274,6 +284,13 @@ public static class GameSettings
     public static void SetDebugMode(bool enabled)
     {
         DebugMode = enabled;
+    }
+
+    /// <summary>Sets the Quick Match home and away club ids (0 = generic balanced team).</summary>
+    public static void SetMatchClubs(int homeClubId, int awayClubId)
+    {
+        HomeClubId = Math.Max(0, homeClubId);
+        AwayClubId = Math.Max(0, awayClubId);
     }
 
     public static void ResetControls()
