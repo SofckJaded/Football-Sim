@@ -118,15 +118,74 @@ public static class BallContactRules
         lastTouchedByPlayerId == playerId;
 
     /// <summary>
-    /// Speed a diving goalkeeper is launched at, in metres per second (before reflex scaling). A dive is a burst
-    /// from standing, not a sprint: it replaces the current velocity immediately and lasts
-    /// <see cref="KeeperDiveSeconds"/>. It is public because the AI's save decision must estimate the same
-    /// capability (A6.5) instead of a running reach the dive does not use.
+    /// Initial horizontal launch speed of a diving goalkeeper at reflex 1.0, in metres per second. A dive is a
+    /// ballistic launch from standing, not a sprint: it replaces velocity immediately and decelerates at
+    /// <see cref="KeeperDiveDeceleration"/> over <see cref="KeeperDiveSeconds"/>. Public because the AI's save
+    /// decision estimates the exact same travel (<see cref="KeeperDiveTravelMeters"/>).
     /// </summary>
-    public const float KeeperDiveLaunchSpeed = 8.6f;
+    public const float KeeperDiveLaunchSpeed = 6.8f;
+
+    /// <summary>Horizontal deceleration during a goalkeeper dive (air/turf drag), in m/s².</summary>
+    public const float KeeperDiveDeceleration = 3.0f;
 
     /// <summary>How long a dive lasts (and its cooldown), in seconds.</summary>
     public const float KeeperDiveSeconds = 0.55f;
+
+    /// <summary>
+    /// Non-linear dive launch speed in m/s for a keeper with <paramref name="reflex01"/>. Anchored at the
+    /// neutral 0.82 default so standard matches keep calibrated reach while lower-tier keepers dive noticeably
+    /// slower than top-flight keepers.
+    /// </summary>
+    public static float KeeperDiveLaunchSpeedFor(float reflex01)
+    {
+        float reflex = Math.Clamp(reflex01, 0.1f, 1f);
+        float effectiveReflex = Math.Clamp(reflex * (0.55f + 0.55f * reflex), 0.15f, 1.05f);
+        return KeeperDiveLaunchSpeed * effectiveReflex;
+    }
+
+    /// <summary>
+    /// Horizontal distance covered by a diving keeper over <paramref name="seconds"/> from launch speed
+    /// <see cref="KeeperDiveLaunchSpeedFor"/> under <see cref="KeeperDiveDeceleration"/>.
+    /// Single source of truth shared by execution physics and <c>GoalkeeperDecisionModel.DiveReachMeters</c>.
+    /// </summary>
+    public static float KeeperDiveTravelMeters(float reflex01, float seconds)
+    {
+        float time = float.IsFinite(seconds) ? Math.Clamp(seconds, 0f, KeeperDiveSeconds) : 0f;
+        float launchSpeed = KeeperDiveLaunchSpeedFor(reflex01);
+        float stopTime = launchSpeed / KeeperDiveDeceleration;
+        float effectiveTime = MathF.Min(time, stopTime);
+        return MathF.Max(0f, launchSpeed * effectiveTime - 0.5f * KeeperDiveDeceleration * effectiveTime * effectiveTime);
+    }
+
+    /// <summary>
+    /// Effective planar save reach against a live opponent shot: the keeper's central torso/legs core (0.36 m)
+    /// stays solid on body-line shots, while the outstretched arm/dive reach beyond it scales with reflexes,
+    /// incoming shot pace (rockets beat fingertips), and height stretch (diving horizontally cannot cover full
+    /// overhead crossbar height at full lateral extension).
+    /// </summary>
+    public static float KeeperShotSaveReach(
+        float baseReachRadius,
+        bool isDiving,
+        float reflex01,
+        float shotSpeedMps,
+        float verticalDeltaMeters)
+    {
+        const float coreBodyRadius = 0.36f;
+        float nominalReach = ReachRadius(
+            baseReachRadius,
+            keeperHandling: true,
+            isDiving: isDiving,
+            requestingTackle: false,
+            receivingOrDribbling: false);
+        float extension = MathF.Max(0f, nominalReach - coreBodyRadius);
+        float reflexFactor = Math.Clamp((reflex01 - 0.35f) / 0.60f, 0.22f, 1.0f);
+        float paceFactor = Math.Clamp(1.0f - MathF.Max(0f, shotSpeedMps - 19.0f) * 0.032f, 0.52f, 1.0f);
+        float heightStretch = verticalDeltaMeters > 1.20f
+            ? Math.Clamp((verticalDeltaMeters - 1.20f) / (KeeperContactHeight - 1.20f), 0f, 1f)
+            : 0f;
+        float heightFactor = 1.0f - (isDiving ? 0.50f : 0.30f) * heightStretch;
+        return coreBodyRadius + extension * reflexFactor * paceFactor * heightFactor;
+    }
 
     /// <summary>
     /// Full-stretch dive/claim clean-catch pace limit in m/s before reflex scaling; central body-line
@@ -169,7 +228,7 @@ public static class BallContactRules
         bool requestingTackle,
         bool receivingOrDribbling) =>
         keeperHandling
-            ? baseReachRadius * (isDiving ? 1.55f : 1.12f)
+            ? baseReachRadius * (isDiving ? 1.42f : 1.12f)
             : requestingTackle
                 ? baseReachRadius * 1.60f
                 : baseReachRadius * (receivingOrDribbling ? 1.65f : 1.10f);
@@ -542,13 +601,20 @@ public sealed class FootballerExecutionSystem
             currentVelXZ = targetVelXZ;
 
         // GK Dive: use DribbleTouchTimer for dive cooldown so KickRecoveryTimer stays 0 and GK can actually save the ball!
-        if (p.Role == TacticalRole.Goalkeeper && cmd.RequestKeeperDive && p.DribbleTouchTimer <= 0f)
+        // While airborne/sliding in a dive, decelerate ballistically instead of accelerating/steering mid-air at sprint speed.
+        if (p.Role == TacticalRole.Goalkeeper && p.IsDiving && p.DribbleTouchTimer > 0f)
+        {
+            Vector2 diveVel = new(p.Velocity.X, p.Velocity.Z);
+            float diveSpeed = diveVel.Length();
+            float nextSpeed = MathF.Max(0f, diveSpeed - BallContactRules.KeeperDiveDeceleration * dt);
+            currentVelXZ = diveSpeed > 1e-4f ? (diveVel / diveSpeed) * nextSpeed : Vector2.Zero;
+        }
+        else if (p.Role == TacticalRole.Goalkeeper && cmd.RequestKeeperDive && p.DribbleTouchTimer <= 0f)
         {
             Vector2 diveXZ = new(cmd.KeeperDiveDirection.X, cmd.KeeperDiveDirection.Z);
             if (diveXZ.LengthSquared() > 1e-4f)
             {
-                currentVelXZ = Vector2.Normalize(diveXZ) * (BallContactRules.KeeperDiveLaunchSpeed
-                                                            * p.Attributes.GoalkeepingReflex01);
+                currentVelXZ = Vector2.Normalize(diveXZ) * BallContactRules.KeeperDiveLaunchSpeedFor(p.Attributes.GoalkeepingReflex01);
                 p.DribbleTouchTimer = BallContactRules.KeeperDiveSeconds;
                 p.IsDiving = true;
             }
@@ -712,7 +778,7 @@ public sealed class FootballerExecutionSystem
 
         Vector2 ballVelXZ = new(ball.Velocity.X, ball.Velocity.Z);
         float ballSpeedXZ = ballVelXZ.Length();
-        bool fastOpponentShot = KickIntents.IsShot(ball.LastPlay.Intent) || ballSpeedXZ > 16.0f;
+        bool fastOpponentShot = KickIntents.IsShot(ball.LastPlay.Intent);
 
         foreach (var p in players)
         {
@@ -733,20 +799,28 @@ public sealed class FootballerExecutionSystem
 
             bool plainTouchOnly = p.LastCommand.KickType == KickIntentType.None && !p.LastCommand.RequestTackle;
 
-            // Phase 3 (D11): reflex body block/deflection when a fast opponent shot enters a square-on
-            // defender's body cylinder (up to PlayerHeight), even during KickRecoveryTimer or control lock.
+            // Phase 3 (D11) / ai83: reflex body block/deflection when an opponent shot enters a square-on
+            // defender's body cylinder (skill-scaled reach ~0.63-0.73 m, rather than a 2.1 m wall).
+            // Live opponent shots (> 12 m/s) cannot be vacuumed up by normal 1.10x/1.60x tackle/trap reach
+            // outside the body cylinder.
+            float reflexBlockReach = p.Attributes.ReachRadius * (0.76f + 0.16f * p.Attributes.Tackling01);
+            bool isLiveOpponentShot = fastOpponentShot &&
+                                      ballSpeedXZ > 12.0f &&
+                                      p.Role != TacticalRole.Goalkeeper &&
+                                      ball.LastTouchedByTeam is TeamId shotTeam &&
+                                      shotTeam != p.Team;
             bool isReflexShotBlock = false;
-            if (plainTouchOnly &&
+            if ((plainTouchOnly || p.LastCommand.RequestTackle) &&
                 p.Role != TacticalRole.Goalkeeper &&
                 p.TackleRecoveryTimer <= 0f &&
                 fastOpponentShot &&
                 ballSpeedXZ > 0.5f &&
                 ball.LastTouchedByTeam is TeamId lastTeam &&
                 lastTeam != p.Team &&
-                planarDist <= p.Attributes.ReachRadius * 1.35f &&
+                planarDist <= reflexBlockReach &&
                 verticalDelta >= BallContactRules.MinContactHeightDelta &&
                 verticalDelta <= FootballerState.PlayerHeight &&
-                facingAlignment >= -0.20f)
+                facingAlignment >= -0.05f)
             {
                 float defDirX = p.Team == TeamId.Home ? homeAttackDirX : -homeAttackDirX;
                 Vector2 ownGoalXZ = new(-defDirX * _pitch.HalfLength, 0f);
@@ -804,14 +878,27 @@ public sealed class FootballerExecutionSystem
             bool isReceivingOrDribbling = BallContactRules.IsReceivingOrDribbling(
                 ball.LastTouchedByTeam, ball.LastTouchedByPlayerId, p.Team, p.Id);
 
-            float effectiveReach = isReflexShotBlock
-                ? p.Attributes.ReachRadius * 1.35f
-                : BallContactRules.ReachRadius(
-                    p.Attributes.ReachRadius,
-                    keeperMayHandle,
-                    p.IsDiving,
-                    p.LastCommand.RequestTackle,
-                    isReceivingOrDribbling);
+            bool isKeeperSavingShot = keeperMayHandle &&
+                                      fastOpponentShot &&
+                                      ballSpeedXZ > 10.0f &&
+                                      ball.LastTouchedByTeam is TeamId keeperShotTeam &&
+                                      keeperShotTeam != p.Team;
+
+            float effectiveReach = isReflexShotBlock || isLiveOpponentShot
+                ? reflexBlockReach
+                : isKeeperSavingShot
+                    ? BallContactRules.KeeperShotSaveReach(
+                        p.Attributes.ReachRadius,
+                        p.IsDiving,
+                        p.Attributes.GoalkeepingReflex01,
+                        ball.Velocity.Length(),
+                        verticalDelta)
+                    : BallContactRules.ReachRadius(
+                        p.Attributes.ReachRadius,
+                        keeperMayHandle,
+                        p.IsDiving,
+                        p.LastCommand.RequestTackle,
+                        isReceivingOrDribbling);
 
             float maxVerticalReach = isReflexShotBlock
                 ? FootballerState.PlayerHeight
@@ -1576,7 +1663,7 @@ public sealed class FootballerExecutionSystem
             KickIntentType.CurledShot => Math.Clamp(19f + 8f * power01, 22f, 28f),
             KickIntentType.TrivelaShot => Math.Clamp(21f + 9f * power01, 24f, 30f),
             KickIntentType.ChipShot => Math.Clamp(13f + 6f * power01, 14f, 20f),
-            _ => Math.Clamp(20f + 10f * power01, 24f, 31f)
+            _ => Math.Clamp(22.5f + 11.5f * power01, 25f, 31.5f)
         };
 
         // Audit F18: ShotPowerMax was another advertised-but-inert attribute (the shot speed was

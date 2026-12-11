@@ -5834,6 +5834,7 @@ public static class Program
         long totalPassInterceptions = 0;
         long totalShots = 0;
         long totalShotBlocks = 0;
+        long totalGkSaves = 0;
 
         int totalGoals = 0;
         int goalsUnder8m = 0, goals8to16m = 0, goalsOver16m = 0;
@@ -5865,7 +5866,7 @@ public static class Program
 
             long seedTacklesReq = 0, seedTacklesExec = 0;
             long seedOutOfReach = 0, seedLostArb = 0, seedFacingAway = 0, seedInRecovery = 0, seedOther = 0;
-            long seedInterceptions = 0, seedShotBlocks = 0;
+            long seedInterceptions = 0, seedShotBlocks = 0, seedGkSaves = 0;
             long seedControlledTicks = 0, seedBeatenTicks = 0;
             long seedDefSamples = 0, seedUnmarkedBox = 0;
             double seedXSpanSum = 0d, seedZSpanSum = 0d;
@@ -5948,8 +5949,9 @@ public static class Program
                                 seedShotBlocks++;
                                 activeShotTeam = null;
                             }
-                            else if (c.Kind == BallContactKind.Save && !c.IsParry)
+                            else if (c.Kind == BallContactKind.Save)
                             {
+                                seedGkSaves++;
                                 activeShotTeam = null;
                             }
                         }
@@ -6176,6 +6178,7 @@ public static class Program
             totalPassInterceptions += seedInterceptions;
             totalShots += seedShots;
             totalShotBlocks += seedShotBlocks;
+            totalGkSaves += seedGkSaves;
 
             totalControlledDefendingTicks += seedControlledTicks;
             totalBeatenPresserTicks += seedBeatenTicks;
@@ -6192,7 +6195,7 @@ public static class Program
             Console.WriteLine();
             Console.WriteLine($"Seed {seed}: {(completed ? "FT" : "INCOMPLETE")} in {engine.CurrentTick} ticks | " +
                               $"score {engine.Analytics.HomeGoals}-{engine.Analytics.AwayGoals} ({seedGoals} goals) | " +
-                              $"shots {seedShots}, blocks {seedShotBlocks}");
+                              $"shots {seedShots}, blocks {seedShotBlocks}, saves {seedGkSaves}");
             Console.WriteLine($"  tackles : req {seedTacklesReq} exec {seedTacklesExec} | " +
                               $"refused OOR {seedOutOfReach}, LostArb {seedLostArb}, FacingAway {seedFacingAway}, InRec {seedInRecovery}");
             Console.WriteLine($"  passes  : {seedPassesComp}/{seedPassesAtt} ({seedPassPct:F1}%) | interceptions {seedInterceptions} | " +
@@ -6223,7 +6226,8 @@ public static class Program
                           $"FacingAway {totalRefusedFacingAway}, InRecovery {totalRefusedInRecovery}, Other {totalRefusedOther}");
         Console.WriteLine($"Pass completion    : {totalPassesCompleted}/{totalPassesAttempted} ({passCompletionPct:F1}%) | " +
                           $"interceptions {totalPassInterceptions}");
-        Console.WriteLine($"Shots & blocks     : {totalShots} shots | {totalShotBlocks} outfield blocks | {totalGoals} goals");
+        long totalMissedOrOther = Math.Max(0, totalShots - totalShotBlocks - totalGkSaves - totalGoals);
+        Console.WriteLine($"Shots & blocks     : {totalShots} shots | {totalShotBlocks} outfield blocks | {totalGkSaves} GK saves | {totalGoals} goals | {totalMissedOrOther} wide/other");
         Console.WriteLine($"Goals by range     : <8m {goalsUnder8m} | 8-16m {goals8to16m} | >16m {goalsOver16m}");
         Console.WriteLine($"Goals by type      : 1v1 {goalsOpenPlay1v1} | cutback/box {goalsCutbackBoxPass} | " +
                           $"rebound {goalsRebound} | set-piece {goalsSetPiece}");

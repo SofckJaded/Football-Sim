@@ -218,4 +218,44 @@ public sealed class DefensePhase3Tests
         Assert.Contains(execution.ContactEvents, c => c.PlayerId == defender.Id && c.Team == TeamId.Home);
         Assert.True(ball.Velocity.X > 0f, $"Expected deflected ball to bounce outward away from goal, got vx={ball.Velocity.X:F2}");
     }
+
+    [Fact]
+    public void LiveOpponentShotOutsideDefenderBodyCylinder_IsNotVacuumedByTackleReach()
+    {
+        var execution = new FootballerExecutionSystem(Pitch);
+        var shooter = new FootballerState
+        {
+            Id = 209, Team = TeamId.Away, ShirtNumber = 9, Role = TacticalRole.Striker,
+            Position = new Vector3(-30f, 0f, 0f), FacingXZ = new Vector2(-1f, 0f),
+            Attributes = new PlayerAttributes(), Tendencies = PlayerTendencyProfile.ForRole(TacticalRole.Striker)
+        };
+        var defender = new FootballerState
+        {
+            Id = 104, Team = TeamId.Home, ShirtNumber = 4, Role = TacticalRole.CenterBack,
+            Position = new Vector3(-38f, 0f, 0f), FacingXZ = new Vector2(1f, 0f),
+            Attributes = new PlayerAttributes { ReachRadius = 0.78f, Tackling01 = 0.80f },
+            Tendencies = PlayerTendencyProfile.ForRole(TacticalRole.CenterBack),
+            LastCommand = new FootballerCommand(
+                Vector2.Zero, new Vector2(1f, 0f), false, false, RequestTackle: true, false, false,
+                Vector3.Zero, KickIntentType.None, Vector3.UnitX, 0f, 0f)
+        };
+
+        // Shot at 26 m/s passing 0.95 m laterally: inside normal 1.60x tackle reach (~1.25 m), but outside
+        // the defender's body-block cylinder (~0.69 m), so it must travel past cleanly.
+        var ball = new BallState
+        {
+            Position = new Vector3(-38.0f, 0.9f, 0.95f),
+            PreviousPosition = new Vector3(-37.5f, 0.9f, 0.95f),
+            Velocity = new Vector3(-26.0f, 0f, 0f),
+            LastTouchedByTeam = TeamId.Away,
+            LastTouchedByPlayerId = shooter.Id,
+            LastPlay = new BallLastPlay(BallContactKind.Kick, KickIntentType.Shot, shooter.Id, TeamId.Away)
+        };
+
+        execution.UpdateLocomotionAndContacts(
+            new[] { shooter, defender }, ball, new SeededRandom(78), Dt, homeAttackDirX: 1f);
+
+        Assert.DoesNotContain(execution.ContactEvents, c => c.PlayerId == defender.Id);
+        Assert.True(ball.Velocity.X < -20f, $"Expected live shot outside body cylinder to stay unblocked, got vx={ball.Velocity.X:F2}");
+    }
 }

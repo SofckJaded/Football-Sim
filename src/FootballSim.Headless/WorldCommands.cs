@@ -390,7 +390,7 @@ public static class WorldCommands
             LeagueId.None, 0, (CupRound)1, home.Id, away.Id);
 
         long homePassAtt = 0, homePassComp = 0, awayPassAtt = 0, awayPassComp = 0;
-        long homeShots = 0, awayShots = 0, homeGoals = 0, awayGoals = 0;
+        long homeShots = 0, awayShots = 0, homeGoals = 0, awayGoals = 0, homeSaves = 0, awaySaves = 0;
         long fouls = 0, tackles = 0, scans = 0, traps = 0, routines = 0, combos = 0;
         double homePossSum = 0d;
         int completed = 0;
@@ -423,6 +423,10 @@ public static class WorldCommands
 
             int seedFouls = engine.Rules.Events.Count(e => e.EventType == "Foul");
             int seedTackles = engine.PlayerStats.Players.Sum(p => p.Tackles);
+            int seedHomeSaves = engine.PlayerStats.Players.Where(p => p.Team == TeamId.Home).Sum(p => p.Saves);
+            int seedAwaySaves = engine.PlayerStats.Players.Where(p => p.Team == TeamId.Away).Sum(p => p.Saves);
+            homeSaves += seedHomeSaves;
+            awaySaves += seedAwaySaves;
             fouls += seedFouls;
             tackles += seedTackles;
             scans += engine.ScanStats.ScanStarts;
@@ -434,7 +438,7 @@ public static class WorldCommands
                 $"  Seed {seed}: {a.HomeGoals}-{a.AwayGoals} | poss {a.HomePossessionShare * 100f:F1}% | " +
                 $"pass H {a.HomePassCompletionShare * 100f:F1}% ({a.HomePassesCompleted}/{a.HomePassesAttempted}) " +
                 $"A {a.AwayPassCompletionShare * 100f:F1}% ({a.AwayPassesCompleted}/{a.AwayPassesAttempted}) | " +
-                $"shots {a.HomeShots}-{a.AwayShots} | fouls {seedFouls} | tackles {seedTackles}");
+                $"shots {a.HomeShots}-{a.AwayShots} | saves {seedHomeSaves}-{seedAwaySaves} | fouls {seedFouls} | tackles {seedTackles}");
         }
 
         double hPct = homePassAtt > 0 ? 100.0 * homePassComp / homePassAtt : 0d;
@@ -446,7 +450,7 @@ public static class WorldCommands
             $"  TOTAL ({completed}/{seedCount} FT): goals {homeGoals}-{awayGoals} | " +
             $"poss H {100.0 * homePossSum / seedCount:F1}% | " +
             $"pass H {hPct:F1}% A {aPct:F1}% (combined {totPct:F1}%) | " +
-            $"shots {homeShots}-{awayShots} | fouls {fouls} | tackles {tackles} | " +
+            $"shots {homeShots}-{awayShots} | saves {homeSaves}-{awaySaves} | fouls {fouls} | tackles {tackles} | " +
             $"scans {scans} | traps {traps} | routines {routines} | combos {combos}");
         Console.WriteLine();
         return completed == seedCount;

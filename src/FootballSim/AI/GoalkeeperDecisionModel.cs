@@ -627,7 +627,7 @@ public static class GoalkeeperDecisionModel
     {
         float time = float.IsFinite(seconds) ? MathF.Max(0f, seconds) : 0f;
         float reflex = Math.Clamp(obs.SelfAttributes.GoalkeepingReflex01, 0.1f, 1f);
-        float launch = BallContactRules.KeeperDiveLaunchSpeed * reflex * time;
+        float launch = BallContactRules.KeeperDiveTravelMeters(reflex, time);
         float reach = BallContactRules.ReachRadius(
             obs.SelfAttributes.ReachRadius,
             keeperHandling: true,

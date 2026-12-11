@@ -189,4 +189,90 @@ public sealed class DefensePhase6Tests
         Assert.Equal(1.6f, screenedDef, precision: 2);
         Assert.Equal(5.2f, unscreened1v1, precision: 2);
     }
+
+    [Fact]
+    public void DivingKeeper_DeceleratesBallisticallyWithoutMidAirSprint_AndScalesWithReflex()
+    {
+        var execution = new FootballerExecutionSystem(Pitch);
+        const float dt = SimConstants.FixedDeltaTime;
+
+        FootballerState CreateDiver(float reflex01) => new()
+        {
+            Id = 1,
+            Team = TeamId.Home,
+            ShirtNumber = 1,
+            Role = TacticalRole.Goalkeeper,
+            Position = new Vector3(-51f, 0f, 0f),
+            FacingXZ = new Vector2(1f, 0f),
+            Attributes = new PlayerAttributes { GoalkeepingReflex01 = reflex01, MaxSprintSpeed = 9.0f },
+            Tendencies = PlayerTendencyProfile.ForRole(TacticalRole.Goalkeeper),
+            LastCommand = new FootballerCommand(
+                new Vector2(0f, 1f), new Vector2(1f, 0f),
+                Sprint: true, ShieldBall: false, RequestTackle: false, RequestJumpHeader: false,
+                RequestKeeperDive: true, KeeperDiveDirection: new Vector3(0f, 0f, 1f),
+                KickIntentType.None, Vector3.UnitX, 0f, 0f)
+        };
+
+        FootballerState elite = CreateDiver(0.92f);
+        FootballerState amateur = CreateDiver(0.55f);
+        var ball = new BallState { Position = new Vector3(-20f, 0.11f, 0f) };
+
+        execution.UpdateLocomotionAndContacts(new[] { elite }, ball, new SeededRandom(11), dt);
+        float eliteLaunchSpeed = new Vector2(elite.Velocity.X, elite.Velocity.Z).Length();
+        Assert.True(elite.IsDiving);
+        Assert.Equal(BallContactRules.KeeperDiveLaunchSpeedFor(0.92f), eliteLaunchSpeed, precision: 2);
+
+        for (int tick = 0; tick < 15; tick++)
+            execution.UpdateLocomotionAndContacts(new[] { elite }, ball, new SeededRandom((ulong)(11 + tick)), dt);
+        float eliteMidDiveSpeed = new Vector2(elite.Velocity.X, elite.Velocity.Z).Length();
+        Assert.True(eliteMidDiveSpeed < eliteLaunchSpeed - 0.5f,
+            $"Diving keeper must decelerate ballistically instead of accelerating mid-air (launch={eliteLaunchSpeed:F2}, mid={eliteMidDiveSpeed:F2}).");
+
+        for (int tick = 0; tick < 16; tick++)
+            execution.UpdateLocomotionAndContacts(new[] { amateur }, ball, new SeededRandom((ulong)(41 + tick)), dt);
+        Assert.True(elite.Position.Z > amateur.Position.Z + 0.5f,
+            $"Elite keeper dive distance ({elite.Position.Z:F2} m) must clearly exceed amateur keeper ({amateur.Position.Z:F2} m).");
+    }
+
+    [Fact]
+    public void KeeperShotSaveReach_ScalesWithReflexPaceAndHeight_AndFastStrikeBeatsAmateurOuterEdge()
+    {
+        float eliteSlowLow = BallContactRules.KeeperShotSaveReach(0.78f, isDiving: true, reflex01: 0.92f, shotSpeedMps: 18f, verticalDeltaMeters: 0.8f);
+        float amateurSlowLow = BallContactRules.KeeperShotSaveReach(0.78f, isDiving: true, reflex01: 0.55f, shotSpeedMps: 18f, verticalDeltaMeters: 0.8f);
+        float eliteFastLow = BallContactRules.KeeperShotSaveReach(0.78f, isDiving: true, reflex01: 0.92f, shotSpeedMps: 31f, verticalDeltaMeters: 0.8f);
+        float eliteSlowHigh = BallContactRules.KeeperShotSaveReach(0.78f, isDiving: true, reflex01: 0.92f, shotSpeedMps: 18f, verticalDeltaMeters: 2.1f);
+
+        Assert.True(eliteSlowLow > amateurSlowLow + 0.25f,
+            $"Elite reflex reach ({eliteSlowLow:F2} m) must exceed amateur ({amateurSlowLow:F2} m).");
+        Assert.True(eliteFastLow < eliteSlowLow - 0.15f,
+            $"Fast 31 m/s shot reach ({eliteFastLow:F2} m) must be tighter than 18 m/s ({eliteSlowLow:F2} m).");
+        Assert.True(eliteSlowHigh < eliteSlowLow - 0.15f,
+            $"High 2.1 m diving reach ({eliteSlowHigh:F2} m) must be tighter than low 0.8 m ({eliteSlowLow:F2} m).");
+
+        // Live execution: a 31 m/s high corner strike 0.72 m off an amateur keeper's centre beats his outer hitbox.
+        var execution = new FootballerExecutionSystem(Pitch);
+        var amateurKeeper = new FootballerState
+        {
+            Id = 101, Team = TeamId.Home, ShirtNumber = 1, Role = TacticalRole.Goalkeeper,
+            Position = new Vector3(-51f, 0f, 0f), FacingXZ = new Vector2(1f, 0f),
+            IsDiving = true, DribbleTouchTimer = 0.25f,
+            Attributes = new PlayerAttributes { GoalkeepingReflex01 = 0.55f, ReachRadius = 0.76f },
+            Tendencies = PlayerTendencyProfile.ForRole(TacticalRole.Goalkeeper),
+            LastCommand = FootballerCommand.Idle
+        };
+        var fastCornerBall = new BallState
+        {
+            Position = new Vector3(-51.0f, 1.9f, 0.72f),
+            PreviousPosition = new Vector3(-50.5f, 1.9f, 0.72f),
+            Velocity = new Vector3(-31.0f, 0f, 0f),
+            LastTouchedByTeam = TeamId.Away,
+            LastTouchedByPlayerId = 209,
+            LastPlay = new BallLastPlay(BallContactKind.Kick, KickIntentType.Shot, 209, TeamId.Away)
+        };
+
+        execution.UpdateLocomotionAndContacts(
+            new[] { amateurKeeper }, fastCornerBall, new SeededRandom(99), SimConstants.FixedDeltaTime, homeAttackDirX: 1f);
+
+        Assert.DoesNotContain(execution.ContactEvents, c => c.PlayerId == amateurKeeper.Id && c.Kind == BallContactKind.Save);
+    }
 }

@@ -349,7 +349,7 @@ public static class ActionValueScale
     public const float ShotFarMeters = 26f;
 
     /// <summary>How much of the conversion the lane clearance carries versus the distance.</summary>
-    public const float ShotLaneWeight = 0.40f;
+    public const float ShotLaneWeight = 0.72f;
 
     /// <summary>Distance inside which a shot is considered at all, in metres.</summary>
     public const float ShotRangeMeters = 23.5f;

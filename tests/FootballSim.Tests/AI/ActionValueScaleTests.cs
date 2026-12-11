@@ -63,6 +63,10 @@ public sealed class ActionValueScaleTests
             $"a clear chance ({clearInTheBox:F2}) is not on the same scale as a pass ({goodPass:F2})");
         Assert.True(blockedFromRange < goodPass,
             $"a covered shot from range ({blockedFromRange:F2}) must lose to a good pass ({goodPass:F2})");
+
+        float deadBlockedInBox = ActionValueScale.ShotValue(12f, laneClearance01: 0f);
+        Assert.True(deadBlockedInBox < 0.65f,
+            $"a dead-blocked 12 m shot ({deadBlockedInBox:F2}) must drop cleanly below a carry or recycle instead of firing into shins");
     }
 
     /// <summary>The common shape is implemented once: no reach ⇒ you pay the loss, full reach ⇒ the gain.</summary>

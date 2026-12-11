@@ -362,7 +362,7 @@ public static class PressPolicy
     public const float InterceptRayMaxDistanceMeters = 14f;
 
     /// <summary>Maximum perpendicular distance from the carrier-to-goal ray for a defender to block a shot.</summary>
-    public const float ShotBlockRayMaxDistanceMeters = 4.0f;
+    public const float ShotBlockRayMaxDistanceMeters = 3.2f;
 
     /// <summary>Maximum carrier-to-goal distance at which a non-presser steps onto the ray to block a shot.</summary>
     private const float ShotBlockActivationRangeMeters = 19.5f;

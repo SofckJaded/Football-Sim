@@ -888,12 +888,20 @@ public enum TeamId
 /// individual tactical gating (shallow search, switch recognition, pass-target vision budget, and
 /// low-IQ lane-read tolerance), plus per-team <c>TeamTacticalProfile.TacticalCohesion01</c> gating
 /// traps, restart routines, and team-call delay.</item>
+/// <item><b>83</b> (2026-12-11): Shooting, Goalkeeper Dive &amp; Shot-Block Rebalance —
+/// ballistic goalkeeper dive deceleration (fixing mid-air sprint acceleration during <c>IsDiving</c>),
+/// non-linear reflex-scaled <c>KeeperDiveLaunchSpeedFor</c> (6.8 m/s base) and <c>KeeperShotSaveReach</c>
+/// (core 0.36 m body + reflex/pace/height-scaled extension), diving reach 1.55× → 1.42×, shot-only
+/// skill-scaled <c>ReflexShotBlock</c> cylinder (1.35× → 0.76+0.16×Tackling01) with live-shot reach cap
+/// (stopping outfielders from vacuuming &gt;12 m/s shots with 1.10×/1.60× touch/tackle reach),
+/// <c>ShotBlockRayMaxDistanceMeters</c> 4.0 → 3.2 m, crisper under-the-bar shot velocity (22.5 + 11.5×power),
+/// and <c>ActionValueScale.ShotLaneWeight</c> 0.40 → 0.72 so AI avoids firing into dead-blocked lanes.</item>
 /// </list>
 /// </summary>
 public static class SimulationVersion
 {
     /// <summary>Incremented when an AI/physics change makes trajectories differ from the previous version.</summary>
-    public const int AiBehaviour = 82;
+    public const int AiBehaviour = 83;
 
     /// <summary>Version of the <see cref="RandomStreams"/> derivation.</summary>
     public const int RandomStreamsDerivation = 1;
