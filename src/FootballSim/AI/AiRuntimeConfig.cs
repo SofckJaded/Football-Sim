@@ -329,6 +329,9 @@ public sealed class AiRuntimeConfig
     /// <summary>Minimum per-player <c>TacticalIQ01</c> required to recognize switch / overload-to-isolate passes.</summary>
     public float SwitchRecognitionMinTacticalIQ01 { get; init; } = 0.62f;
 
+    /// <summary>Minimum per-player <c>TacticalIQ01</c> required to initiate coordinated combinations (one-two / third-man).</summary>
+    public float CombinationMinTacticalIQ01 { get; init; } = 0.60f;
+
     /// <summary>
     /// Whether the match fields <b>archetypes</b> — playmaker, ball winner, inverted fullback, touchline
     /// winger, inside forward, target forward, sweeper keeper — as preferences on the one decision pipeline
@@ -519,7 +522,7 @@ public sealed class AiRuntimeConfig
         $"calls({(EnableTeamCalls ? "on" : "off")} delay {TeamCallCommunicationDelayTicks}t) " +
         $"reception({(EnableReceptionPlanning ? "on" : "off")}) " +
         $"cognitive({(EnableCognitiveError ? "on" : "off")} var {DecisionVarietySpan:F3}) " +
-        $"iqgate({(EnableIndividualTacticalGating ? "on" : "off")} search {ShallowSearchMinTacticalIQ01:F2} switch {SwitchRecognitionMinTacticalIQ01:F2}) " +
+        $"iqgate({(EnableIndividualTacticalGating ? "on" : "off")} search {ShallowSearchMinTacticalIQ01:F2} switch {SwitchRecognitionMinTacticalIQ01:F2} combo {CombinationMinTacticalIQ01:F2}) " +
         $"archetypes({(EnableArchetypes ? "on" : "off")}) " +
         $"combinations({(EnableCombinations ? "on" : "off")}) " +
         $"search({(EnableShallowSearch ? "on" : "off")}) " +
@@ -655,6 +658,10 @@ public static class AiRuntimeConfigValidation
         RequireFinite(config.SwitchRecognitionMinTacticalIQ01, name, nameof(AiRuntimeConfig.SwitchRecognitionMinTacticalIQ01));
         RequireRange(config.SwitchRecognitionMinTacticalIQ01, 0f, 1f, name,
             nameof(AiRuntimeConfig.SwitchRecognitionMinTacticalIQ01));
+
+        RequireFinite(config.CombinationMinTacticalIQ01, name, nameof(AiRuntimeConfig.CombinationMinTacticalIQ01));
+        RequireRange(config.CombinationMinTacticalIQ01, 0f, 1f, name,
+            nameof(AiRuntimeConfig.CombinationMinTacticalIQ01));
     }
 
     private static void RequireFinite(float value, string owner, string field)

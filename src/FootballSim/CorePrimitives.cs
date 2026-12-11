@@ -896,12 +896,19 @@ public enum TeamId
 /// (stopping outfielders from vacuuming &gt;12 m/s shots with 1.10×/1.60× touch/tackle reach),
 /// <c>ShotBlockRayMaxDistanceMeters</c> 4.0 → 3.2 m, crisper under-the-bar shot velocity (22.5 + 11.5×power),
 /// and <c>ActionValueScale.ShotLaneWeight</c> 0.40 → 0.72 so AI avoids firing into dead-blocked lanes.</item>
+/// <item><b>84</b> (2026-12-11): Combination Flow, Solo-Carry Balance &amp; Tier Tactical Styles —
+/// fixed premature receiver abandonment while the initiator still holds the first pass, suppressed
+/// <c>CarryEarlyBonus</c> for live combination receivers, added bounded prolonged solo-carry taper
+/// (&gt; 1.25 s outside 17 m), raised combination bonuses (0.12/0.20 → 0.18/0.28) with per-player
+/// <c>CombinationMinTacticalIQ01</c> (0.60) and <c>TacticalCohesion01</c> gating/scaling (neutral at default
+/// 0.80/0.85, hidden-gem bypass at IQ &gt;= 0.72), and aligned top-half club styles in <c>WorldGenerator</c>
+/// to proactive presets while keeping exact 3-per-preset representation per tier.</item>
 /// </list>
 /// </summary>
 public static class SimulationVersion
 {
     /// <summary>Incremented when an AI/physics change makes trajectories differ from the previous version.</summary>
-    public const int AiBehaviour = 83;
+    public const int AiBehaviour = 84;
 
     /// <summary>Version of the <see cref="RandomStreams"/> derivation.</summary>
     public const int RandomStreamsDerivation = 1;

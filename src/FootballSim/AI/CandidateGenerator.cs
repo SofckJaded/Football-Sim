@@ -621,14 +621,14 @@ public sealed class CandidateGenerator : IAiStateResettable
     /// Deliberately a nudge, not a decision: a pass still has to beat every other action on its own
     /// reception value, and the bonus is smaller than the progression preference's own range (A4.4).
     /// </summary>
-    public const float CombinationInitiationBonus = 0.12f;
+    public const float CombinationInitiationBonus = 0.18f;
 
     /// <summary>
     /// Preference the first receiver's continuation pass earns. Larger than the initiation bonus because the
     /// receiver is honouring a promise (the contract names the region and the time), but still bounded so a
     /// blocked or badly positioned return is not forced.
     /// </summary>
-    public const float CombinationContinuationBonus = 0.20f;
+    public const float CombinationContinuationBonus = 0.28f;
 
     /// <summary>
     /// Pre-rank bonus that keeps the continuation target inside <see cref="AiRuntimeConfig.MaxPassTargets"/>
@@ -1527,7 +1527,7 @@ public sealed class CandidateGenerator : IAiStateResettable
         // tree of continuations, each a fresh plan and estimate) and a first-touch release is a one-touch
         // ball, not a combination the carrier has had time to set up; making it first-touch too would spend
         // the A8.2 budget on a decision that is by definition taken before the touch settles.
-        if (!penetrativeOnly && _ai.EnableCombinations && CanUseShallowSearch(obs))
+        if (!penetrativeOnly && _ai.EnableCombinations && CanInitiateCombination(obs) && CanUseShallowSearch(obs))
             RunCombinationSearch(obs, ballXZ, offsideLineProjX);
 
         int loftedBudget = MaxLoftedCandidates;
@@ -1615,7 +1615,7 @@ public sealed class CandidateGenerator : IAiStateResettable
         else
         {
             float combinationPreference = 0f;
-            if (!penetrativeOnly && withinGroundRange && _ai.EnableCombinations)
+            if (!penetrativeOnly && withinGroundRange && _ai.EnableCombinations && CanInitiateCombination(obs))
             {
                 if (!TryGetCombinationProposal(mate.PlayerId, out CombinationProposal proposal) &&
                     TryBuildCombinationProposal(obs, mate, ballXZ, selfXZ, offsideLineProjX, rawDistance,
@@ -1625,7 +1625,7 @@ public sealed class CandidateGenerator : IAiStateResettable
                 }
 
                 if (TryGetCombinationProposal(mate.PlayerId, out proposal))
-                    combinationPreference = CombinationInitiationBonus * proposal.Confidence01;
+                    combinationPreference = CombinationInitiationBonus * proposal.Confidence01 * CombinationSkillScale(obs);
             }
 
             bool feetBlocked = false;
@@ -3231,7 +3231,7 @@ public sealed class CandidateGenerator : IAiStateResettable
             obs.Combination.ContinuationTargetId == receiverId &&
             string.Equals(option.Tag, RunPassTag, StringComparison.Ordinal))
         {
-            preference += CombinationContinuationBonus * obs.Combination.Promise01(obs.Tick);
+            preference += CombinationContinuationBonus * obs.Combination.Promise01(obs.Tick) * CombinationSkillScale(obs);
         }
 
         valueTerms = new ValueTerms(
@@ -3453,6 +3453,35 @@ public sealed class CandidateGenerator : IAiStateResettable
     private bool CanUseShallowSearch(in FootballerObservation obs) =>
         _ai.EnableShallowSearch &&
         (!_ai.EnableIndividualTacticalGating || obs.SelfAttributes.TacticalIQ01 >= _ai.ShallowSearchMinTacticalIQ01);
+
+    private bool CanInitiateCombination(in FootballerObservation obs)
+    {
+        if (!_ai.EnableIndividualTacticalGating) return true;
+        float iq = float.IsFinite(obs.SelfAttributes.TacticalIQ01)
+            ? Math.Clamp(obs.SelfAttributes.TacticalIQ01, 0f, 1f)
+            : 0.80f;
+        float cohesion = obs.TeamProfile is not null && float.IsFinite(obs.TeamProfile.TacticalCohesion01)
+            ? Math.Clamp(obs.TeamProfile.TacticalCohesion01, 0f, 1f)
+            : 0.85f;
+        // High-IQ hidden gems (>= 0.72) can spark combinations even at amateur clubs; ordinary players need
+        // both minimum tactical IQ and team tactical cohesion so Tier 6 sides do not out-combine top-flight clubs.
+        return iq >= 0.72f || (iq >= _ai.CombinationMinTacticalIQ01 && cohesion >= 0.45f);
+    }
+
+    private float CombinationSkillScale(in FootballerObservation obs)
+    {
+        if (!_ai.EnableIndividualTacticalGating) return 1f;
+        float iq = float.IsFinite(obs.SelfAttributes.TacticalIQ01)
+            ? Math.Clamp(obs.SelfAttributes.TacticalIQ01, 0f, 1f)
+            : 0.80f;
+        float cohesion = obs.TeamProfile is not null && float.IsFinite(obs.TeamProfile.TacticalCohesion01)
+            ? Math.Clamp(obs.TeamProfile.TacticalCohesion01, 0f, 1f)
+            : 0.85f;
+        if (iq >= 0.78f && cohesion >= 0.80f) return 1f;
+        float iqShare = Math.Clamp((iq - 0.45f) / (0.78f - 0.45f), 0f, 1f);
+        float cohesionShare = Math.Clamp((cohesion - 0.25f) / (0.80f - 0.25f), 0f, 1f);
+        return Math.Clamp(0.45f + 0.55f * (0.60f * iqShare + 0.40f * cohesionShare), 0.45f, 1f);
+    }
 
     private bool CanRecognizeSwitch(in FootballerObservation obs) =>
         _ai.EnableSwitchRecognition &&
@@ -4010,7 +4039,8 @@ public sealed class CandidateGenerator : IAiStateResettable
         if (obs.PossessingTeam == obs.SelfTeam && obs.BallControlState == BallControlState.Controlled &&
             obs.BallControllingPlayerId is int carrierId)
         {
-            if (combination.Role == CombinationRole.Receiver && carrierId != obs.SelfId)
+            if (combination.Role == CombinationRole.Receiver &&
+                carrierId != obs.SelfId && carrierId != combination.InitiatorId)
             {
                 AbandonCombination(obs, CombinationEndReason.AbandonedByReceiver);
                 return;
@@ -4817,7 +4847,7 @@ public sealed class CandidateGenerator : IAiStateResettable
         // ≈1.22, not to the 0.95–1.05 the audit quoted, and the remaining ordering is meant to be decided by
         // AIB-07b's advance term and by the re-priced pass set, not by a nominal total).
         bool opponentClosing = IsOpponentClosingOnCarrier(obs, selfXZ, opponentArrivalSeconds);
-        float carryBonus = _timeOnBall < ActionValueScale.CarryEarlySeconds && !opponentClosing
+        float carryBonus = _timeOnBall < ActionValueScale.CarryEarlySeconds && !opponentClosing && !obs.Combination.IsReceiver
             ? ActionValueScale.CarryEarlyBonus
             : 0f;
         float carryGain = ActionValueScale.CarryBaseValue
@@ -4833,6 +4863,12 @@ public sealed class CandidateGenerator : IAiStateResettable
         float carryPreference = ActionValueScale.ProgressBonus
                                 * Math.Clamp((carryTarget.X - selfXZ.X) * obs.AttackingDirectionX / 20f, -1f, 1f);
         carryPreference += (obs.SelfTendencies.DribblePreference01 - PlayerTendencyBaselines.DribblePreference) * 0.45f;
+        // ai84: outside clear box-entry range, a prolonged solo carry (> 1.25 s) tapers modestly so fast/high-dribble
+        // carriers lift their head to combine or switch instead of dribbling 40 m solo into traffic (0 for <= 1.25 s).
+        if (_timeOnBall > 1.25f && distanceToGoalNow > 17f)
+        {
+            carryPreference -= 0.20f * Math.Clamp((_timeOnBall - 1.25f) / 1.50f, 0f, 1f);
+        }
         // A7.2: a team-mate's call is information about the action it is about, paid in the preference slot.
         // A man-on shout makes the turn into the pressure worth less (the carrier cannot see what the caller
         // saw, but he can act on "somebody is on you"); a turn shout makes turning worth a little more.
