@@ -208,8 +208,8 @@ public sealed class AudFixIntentTests
         Assert.Equal(CandidateKind.Carry, on.LastSelected.Key.Kind);
         Assert.Equal(CandidateKind.Carry, off.LastSelected.Key.Kind);
 
-        on.Decide(PressureObservation(4.5f), Dt);
-        off.Decide(PressureObservation(4.5f), Dt);
+        on.Decide(PressureObservation(4.2f), Dt);
+        off.Decide(PressureObservation(4.2f), Dt);
 
         // Fixture precondition: the pass is the raw winner, but inside the A4.5 switch margin.
         float passRaw = RawUtility(off.LastCandidates, CandidateKind.Pass);

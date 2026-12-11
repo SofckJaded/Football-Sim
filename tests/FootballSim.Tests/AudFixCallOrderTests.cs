@@ -494,14 +494,20 @@ public sealed class AudFixCallOrderTests
     /// (1002/482 possession ticks, 372/186 controlled ticks, 9/3 attempted, 7/2 completed passes, 0/0 shots/goals,
     /// 4/1 published/continued combinations), so the constant is re-captured at <c>ai82-rs1</c>. The AUD-13c
     /// property is still pinned by the zero-delay tests above.</para>
+    /// <para><b>2026-12-11 Shooting/GK, Combination Flow &amp; Final-Third Box Valuation re-capture (<c>ai85-rs1</c>):</b>
+    /// ballistic GK dives &amp; shot-block rebalance (<c>ai83</c>), combination flow / solo-carry taper / IQ+cohesion gating (<c>ai84</c>),
+    /// and goalkeeper-excluded box <c>ShootingChance01</c> + cutback delivery upgrades (<c>ai85</c>) move this match
+    /// (888/596 possession ticks, 322/227 controlled ticks, 8/2 attempted, 6/2 completed passes, 0/2 shots, 0/0 goals,
+    /// 2/0 published/continued combinations), so the constant is re-captured at <c>ai85-rs1</c>. The AUD-13c property is
+    /// still pinned by the zero-delay tests above.</para>
     /// </summary>
     private const string ExpectedDefaultScenarioFingerprint =
-        "tick=1500|ball=37.827137,31.557333|players=1:-48.303574,1.3423433;2:-5.985267,19.846832;" +
-        "3:-6.4046054,-4.153077;4:-5.9030213,11.8654175;5:-6.559795,3.0854218;6:37.983253,31.483913;" +
-        "7:17.507658,21.948088;8:13.083996,14.415967;9:5.79599,10.647124;10:5.3387523,3.3842862;" +
-        "11:9.0933,-3.4723165;12:49.824364,2.8548079;13:24.903238,15.855212;14:23.265764,-22.929392;" +
-        "15:39.341267,14.126773;16:28.792408,-5.020752;17:17.13664,4.1675067;18:21.171947,20.609444;" +
-        "19:38.776936,31.290833;20:-2.278668,3.288858;21:5.9009686,-7.159004;22:6.6151743,-22.282084;|" +
-        "analytics=1002,482,372,186,9,3,7,2,0,0,0,0|calls=184,3698,177,0|" +
-        "combinations=4,1,0,0,2,0,0";
+        "tick=1500|ball=3.4520135,-12.238531|players=1:-38.044113,-2.8548;2:-13.219968,23.018005;" +
+        "3:-17.929049,-22.937723;4:-14.590087,6.647738;5:-13.285125,-13.675751;6:-6.0780883,-2.8582094;" +
+        "7:-12.395863,17.651657;8:-2.7511694,7.9497256;9:-0.65099317,-0.9796225;10:-0.0160736,-8.038461;" +
+        "11:3.176169,-23.729427;12:48.462128,-1.1738936;13:22.550508,4.022844;14:21.50306,-19.390797;" +
+        "15:23.965956,-3.1716623;16:21.940437,-10.999996;17:0.8470435,-16.39984;18:-5.2655444,5.4445786;" +
+        "19:-1.2946321,1.2887415;20:-0.106197074,-6.86212;21:-2.0680926,-7.4718394;22:1.2524799,-22.69764;|" +
+        "analytics=888,596,322,227,8,2,6,2,0,2,0,0|calls=166,4336,156,0|" +
+        "combinations=2,0,0,0,1,0,0";
 }

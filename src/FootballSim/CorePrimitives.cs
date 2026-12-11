@@ -903,12 +903,18 @@ public enum TeamId
 /// <c>CombinationMinTacticalIQ01</c> (0.60) and <c>TacticalCohesion01</c> gating/scaling (neutral at default
 /// 0.80/0.85, hidden-gem bypass at IQ &gt;= 0.72), and aligned top-half club styles in <c>WorldGenerator</c>
 /// to proactive presets while keeping exact 3-per-preset representation per tier.</item>
+/// <item><b>85</b> (2026-12-11): Final-Third Box Valuation, Cutbacks &amp; Wide Deliveries —
+/// fixed <c>ReceptionValueModel.Evaluate</c> counting the opposing goalkeeper as an outfield shot-lane blocker
+/// (<c>excludeGoalkeeper: true</c>, restoring honest box <c>ShootingChance01</c> after <c>ShotLaneWeight</c>
+/// 0.40 → 0.72), passed live box-arrival <c>PassArrivalPromise</c> into <c>AddCrossCandidate</c>, and upgraded
+/// <c>AddCutbackCandidate</c> with expanded advert kinds, open central cutback-zone fallback, crisp/paced
+/// ball speed, and goal-approach preference.</item>
 /// </list>
 /// </summary>
 public static class SimulationVersion
 {
     /// <summary>Incremented when an AI/physics change makes trajectories differ from the previous version.</summary>
-    public const int AiBehaviour = 84;
+    public const int AiBehaviour = 85;
 
     /// <summary>Version of the <see cref="RandomStreams"/> derivation.</summary>
     public const int RandomStreamsDerivation = 1;

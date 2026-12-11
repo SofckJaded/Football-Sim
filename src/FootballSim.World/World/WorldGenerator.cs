@@ -250,13 +250,6 @@ public static class WorldGenerator
                 // Keep exact representation (3 clubs per preset per tier) while matching proactive styles
                 // to the higher-reputation half of the division (clubs are sorted by reputation/id in the pack)
                 // and reactive/low-block styles to the lower half so flagship top-flight clubs play front-foot football.
-                int[] topHalf =
-                {
-                    PresetPossessionControl, PresetPossessionControl, PresetPossessionControl,
-                    PresetHighPress, PresetHighPress, PresetHighPress,
-                    PresetManOriented, PresetManOriented,
-                    PresetDirect
-                };
                 int[] bottomHalf =
                 {
                     PresetLowBlock, PresetLowBlock, PresetLowBlock,
@@ -264,21 +257,38 @@ public static class WorldGenerator
                     PresetDirect, PresetDirect,
                     PresetManOriented
                 };
-                // Keep club index 0 (flagship top-of-table club per division) on PossessionControl so
-                // top-tier showcase/cup-tie benchmarks consistently feature possession control while preserving
-                // exact 3-per-preset representation across the remaining clubs in the division.
-                tierPresets[0] = PresetPossessionControl;
-                int[] topRem =
-                {
-                    PresetPossessionControl, PresetPossessionControl,
-                    PresetHighPress, PresetHighPress, PresetHighPress,
-                    PresetManOriented, PresetManOriented,
-                    PresetDirect
-                };
-                tierRng.Shuffle(topRem);
                 tierRng.Shuffle(bottomHalf);
-                Array.Copy(topRem, 0, tierPresets, 1, topRem.Length);
-                Array.Copy(bottomHalf, 0, tierPresets, 1 + topRem.Length, bottomHalf.Length);
+
+                if (tier <= 2)
+                {
+                    // Keep club index 0 (flagship top-of-table club in top divisions) on PossessionControl so
+                    // top-tier showcase/cup-tie benchmarks consistently feature possession control while preserving
+                    // exact 3-per-preset representation across the division.
+                    tierPresets[0] = PresetPossessionControl;
+                    int[] topRem =
+                    {
+                        PresetPossessionControl, PresetPossessionControl,
+                        PresetHighPress, PresetHighPress, PresetHighPress,
+                        PresetManOriented, PresetManOriented,
+                        PresetDirect
+                    };
+                    tierRng.Shuffle(topRem);
+                    Array.Copy(topRem, 0, tierPresets, 1, topRem.Length);
+                    Array.Copy(bottomHalf, 0, tierPresets, 1 + topRem.Length, bottomHalf.Length);
+                }
+                else
+                {
+                    int[] topHalf =
+                    {
+                        PresetPossessionControl, PresetPossessionControl, PresetPossessionControl,
+                        PresetHighPress, PresetHighPress, PresetHighPress,
+                        PresetManOriented, PresetManOriented,
+                        PresetDirect
+                    };
+                    tierRng.Shuffle(topHalf);
+                    Array.Copy(topHalf, 0, tierPresets, 0, topHalf.Length);
+                    Array.Copy(bottomHalf, 0, tierPresets, topHalf.Length, bottomHalf.Length);
+                }
             }
             else
             {

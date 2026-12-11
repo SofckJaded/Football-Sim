@@ -380,7 +380,7 @@ public sealed class SwitchScenarioTests
             .Add(MatchScenario.Player(201, TeamId.Away, TacticalRole.Goalkeeper, new Vector3(45f, 0f, 0f), 1)
                 .WithController(hold))
             .Add(MatchScenario.Player(205, TeamId.Away, TacticalRole.DefensiveMidfielder,
-                    new Vector3(1.6f, 0f, -1.4f), 6)
+                    new Vector3(2.45f, 0f, -1.4f), 6)
                 .WithController(hold))
             .Add(MatchScenario.Player(207, TeamId.Away, TacticalRole.CenterBack, new Vector3(6f, 0f, -3f), 4)
                 .WithController(hold))

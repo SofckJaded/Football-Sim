@@ -152,6 +152,32 @@ public sealed class DeliveryChoiceTests
         }
     }
 
+    /// <summary>
+    /// ai85: in live match communication, a wide carrier near the byline still offers a crisp cutback to an
+    /// open central teammate behind the ball even without a formal run advertisement, and scores it on goal
+    /// approach rather than penalising it like a backward recycle.
+    /// </summary>
+    [Fact]
+    public void ACutback_IsOfferedToOpenCentralTeammateWithoutAdvert_AndScoredAsApproachingGoal()
+    {
+        var comms = new MatchCommunicationContext();
+        var generator = new CandidateGenerator(Pitch, comms) { TimeOnBall = 0.8f };
+        FootballerObservation obs = AtTheByline();
+
+        generator.GenerateOnBallCandidates(obs, new Vector3(Pitch.HalfLength, 0f, 0f), offsideLineProjX: 44f);
+
+        UtilityCandidate cutback = Candidate(generator, "Cutback");
+        Assert.Equal(KickIntentType.GroundPass, cutback.Command.KickType);
+        Assert.Equal(RunnerId, cutback.Key.TargetPlayerId);
+        Assert.True(cutback.TargetXZ is not null && cutback.TargetXZ.Value.X < obs.SelfPosition.X);
+        Assert.True(cutback.Terms.Preference > 0f,
+            $"byline cutback moving closer to goal must earn positive preference, got {cutback.Terms.Preference:F3}");
+
+        UtilityCandidate carry = Candidate(generator, CandidateKind.Carry);
+        Assert.True(cutback.UtilityScore > carry.UtilityScore,
+            $"the unadvertised cutback ({cutback.UtilityScore:F2}) must beat carrying into the byline ({carry.UtilityScore:F2})");
+    }
+
     // ---- the driven ball is a candidate, and it is the ball the arrival asks for ---------------------
 
     /// <summary>

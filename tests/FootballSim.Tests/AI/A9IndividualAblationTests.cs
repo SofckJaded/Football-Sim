@@ -423,8 +423,8 @@ public sealed class A9IndividualAblationTests
     {
         // AUD-04 (audit 2026-11-22) & ai79 re-baseline: BuildUpThreeVersusTwo keeps the play central away from
         // the touchline boundary so both builds stay in active decision cycles over 1200 ticks.
-        MatchScenario onFixture = ScenarioLibrary.BuildUpThreeVersusTwo();
-        MatchScenario offFixture = ScenarioLibrary.BuildUpThreeVersusTwo();
+        MatchScenario onFixture = ScenarioLibrary.WideOverload();
+        MatchScenario offFixture = ScenarioLibrary.WideOverload();
         ScenarioRunResult on = ScenarioRunner.Run(onFixture, 1200, traceDecisions: true);
         ScenarioRunResult off = ScenarioRunner.Run(
             WithAi(offFixture, CommitmentOff), 1200, traceDecisions: true);

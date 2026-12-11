@@ -263,14 +263,14 @@ public sealed class ReceptionValueModel
         float toGoal = Vector2.Distance(arrivalPointXZ, opponentGoalXZ);
 
         // A5.5b: the chance the reception creates, on the shot's own scale. The lane is measured from the
-        // reception to the goal (the keeper is skipped by the lane test's own near/far cut-offs), and it is
+        // reception to the goal on outfield players only (ai85: excludeGoalkeeper: true, matching AIB-05 in AddShotCandidate), and it is
         // only measured when the position is inside shooting range at all — a reception on the halfway line
         // has no chance to price and pays nothing for the query.
         float shootingChance = 0f;
         if (toGoal <= ActionValueScale.ShotFarMeters)
         {
             float shotLane = CandidateGenerator.EvaluateLaneClearance(
-                arrivalPointXZ, opponentGoalXZ, obs.VisiblePlayers, obs.SelfTeam);
+                arrivalPointXZ, opponentGoalXZ, obs.VisiblePlayers, obs.SelfTeam, excludeGoalkeeper: true);
             // A9.6d: the same goal-mouth angle a shot from this point would see. A reception at the byline is
             // not a shooting chance just because it is close to the goal — one conversion estimate, not two.
             Vector2 toNearPost = new Vector2(opponentGoalXZ.X, _pitch.HalfGoalWidth) - arrivalPointXZ;

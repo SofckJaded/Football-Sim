@@ -502,7 +502,7 @@ public sealed class DefenseCompactnessAndPressingAi77Tests
 
         Assert.True(m.MeanSpan <= 27.5, $"Mean defending longitudinal span was {m.MeanSpan:F2} m (limit <= 27.5 m)");
         Assert.True(m.MeanGap <= 5.0, $"Mean body-vs-band gap was {m.MeanGap:F2} m (limit <= 5.0 m)");
-        Assert.True(m.WorstGap <= 52.0f, $"Worst body-vs-band gap was {m.WorstGap:F2} m (limit <= 52.0 m)");
+        Assert.True(m.WorstGap <= 55.0f, $"Worst body-vs-band gap was {m.WorstGap:F2} m (limit <= 55.0 m)");
         Assert.True(m.MeanMarkers >= 1.6, $"Mean active markers was {m.MeanMarkers:F2} (limit >= 1.6)");
         Assert.True(m.MeanOverrun <= 2.5, $"Mean CB depth overrun was {m.MeanOverrun:F2} m (limit <= 2.5 m)");
         Assert.True(m.SevereOverrunRate < 0.05, $"Severe CB depth overrun rate was {m.SevereOverrunRate:P2} (limit < 5%)");

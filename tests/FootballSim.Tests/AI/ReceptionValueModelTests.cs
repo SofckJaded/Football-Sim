@@ -173,6 +173,56 @@ public sealed class ReceptionValueModelTests
     }
 
     /// <summary>
+    /// ai85: the opposing goalkeeper's save chance is already priced inside <see cref="ActionValueScale.ShotConversion"/>,
+    /// so a keeper standing 2–3 m off his line on the reception-to-goal ray must not be counted as an outfield shot-lane
+    /// blocker (matching AIB-05 in <see cref="CandidateGenerator"/>).
+    /// </summary>
+    [Fact]
+    public void OpposingGoalkeeperOnShotLine_DoesNotEraseBoxShootingChance()
+    {
+        Vector2 point = new(44.5f, 0f);
+        FootballerObservation noKeeper = Observation(new Vector2(30f, -10f), (9, point, Vector2.Zero));
+        var withKeeperPlayers = new List<PerceivedEntity>(noKeeper.VisiblePlayers)
+        {
+            new(25, TeamId.Away, TacticalRole.Goalkeeper, new Vector3(49.5f, 0f, 0f), Vector3.Zero, 1f)
+        };
+        FootballerObservation withKeeper = new()
+        {
+            SelfId = noKeeper.SelfId,
+            SelfTeam = noKeeper.SelfTeam,
+            SelfRole = noKeeper.SelfRole,
+            SelfPosition = noKeeper.SelfPosition,
+            SelfVelocity = noKeeper.SelfVelocity,
+            SelfFacingXZ = noKeeper.SelfFacingXZ,
+            Stamina01 = noKeeper.Stamina01,
+            AvailableToKick = noKeeper.AvailableToKick,
+            ControlQuality01 = noKeeper.ControlQuality01,
+            PerceivedBallPosition = noKeeper.PerceivedBallPosition,
+            PerceivedBallVelocity = noKeeper.PerceivedBallVelocity,
+            PossessingTeam = noKeeper.PossessingTeam,
+            BallLastTouchedByPlayerId = noKeeper.BallLastTouchedByPlayerId,
+            BallLastTouchedByTeam = noKeeper.BallLastTouchedByTeam,
+            BallControlState = noKeeper.BallControlState,
+            BallControllingPlayerId = noKeeper.BallControllingPlayerId,
+            TacticalAnchorPosition = noKeeper.TacticalAnchorPosition,
+            AttackingDirectionX = noKeeper.AttackingDirectionX,
+            MatchTimeSeconds = noKeeper.MatchTimeSeconds,
+            CurrentMatchPhase = noKeeper.CurrentMatchPhase,
+            IsSetPieceTaker = noKeeper.IsSetPieceTaker,
+            Tick = noKeeper.Tick,
+            VisiblePlayers = withKeeperPlayers,
+            TeamProfile = noKeeper.TeamProfile,
+            SelfTendencies = noKeeper.SelfTendencies,
+            SelfAttributes = noKeeper.SelfAttributes
+        };
+
+        ReceptionValueTerms clearTerms = Model.Evaluate(noKeeper, 9, point, 0.2f);
+        ReceptionValueTerms keeperTerms = Model.Evaluate(withKeeper, 9, point, 0.2f);
+
+        Assert.Equal(clearTerms.ShootingChance01, keeperTerms.ShootingChance01, precision: 4);
+    }
+
+    /// <summary>
     /// A45 — the A4.4 invariant, restated against the term A5.5b added: a pass to a man in the box is worth
     /// its completion probability times the <b>share</b> of the chance it creates, and a shot from the same
     /// place pays all of it. So even a near-certain pass into the box must not outbid the shot, or the

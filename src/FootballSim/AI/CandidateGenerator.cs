@@ -4481,7 +4481,10 @@ public sealed class CandidateGenerator : IAiStateResettable
         int bestMateId = 0;
         Vector2 bestRegion = default;
         RunAdvertisement bestAdvert = default;
-        float bestRegionProj = float.NegativeInfinity;
+        bool hasAdvert = false;
+        float bestRank = float.NegativeInfinity;
+        Vector2 oppGoalXZ = new(obs.AttackingDirectionX * _pitch.HalfLength, 0f);
+        float carrierDistToGoal = Vector2.Distance(selfXZ, oppGoalXZ);
 
         for (int i = 0; i < obs.VisiblePlayers.Count; i++)
         {
@@ -4495,34 +4498,112 @@ public sealed class CandidateGenerator : IAiStateResettable
                 continue;
             }
 
-            if (advert.Kind is not (RunKind.LateBoxArrival or RunKind.BlindSideArrival)) continue;
+            // ai85: accept Underlap/InBehind/Pin box adverts alongside LateBoxArrival/BlindSideArrival.
+            if (advert.Kind is not (RunKind.LateBoxArrival or RunKind.BlindSideArrival or RunKind.Underlap or RunKind.InBehind or RunKind.Pin))
+                continue;
             if (advert.MeetTick <= obs.Tick) continue;
 
             float regionProj = advert.MeetXZ.X * obs.AttackingDirectionX;
             if (regionProj < CutbackMinRegionProjX) continue;
             if (regionProj > selfProj - CutbackMinBehindMeters) continue;
-            if (regionProj <= bestRegionProj) continue;
+            if (MathF.Abs(advert.MeetXZ.Y) > 18f) continue;
 
-            bestRegionProj = regionProj;
+            float space = EvaluateSpaceFreedom(advert.MeetXZ, obs.VisiblePlayers, obs.SelfTeam);
+            float rank = regionProj * 0.05f + space;
+            if (rank <= bestRank) continue;
+
+            bestRank = rank;
             bestMateId = mate.PlayerId;
             bestRegion = advert.MeetXZ;
             bestAdvert = advert;
+            hasAdvert = true;
+        }
+
+        // ai85: when a wide final-third carrier reaches deep (selfProj >= CutbackCarrierMinProjX) and no
+        // advertised arrival sits behind the ball, still offer a crisp pullback to an open teammate occupying
+        // the central/edge-of-box cutback zone (24 m..selfProj - 2 m, |z| <= 14 m, meaningfully more central
+        // than the wide carrier). Kept behind `_communication is not null` so no-comms unit fixtures stay intact.
+        if (bestMateId == 0)
+        {
+            float carrierAbsZ = MathF.Abs(selfXZ.Y);
+            for (int i = 0; i < obs.VisiblePlayers.Count; i++)
+            {
+                PerceivedEntity mate = obs.VisiblePlayers[i];
+                if (mate.Team != obs.SelfTeam || mate.PlayerId == obs.SelfId) continue;
+                if (mate.Role == TacticalRole.Goalkeeper) continue;
+
+                Vector2 mateXZ = new(mate.EstimatedPosition.X, mate.EstimatedPosition.Z);
+                float mateProj = mateXZ.X * obs.AttackingDirectionX;
+                if (mateProj < CutbackMinRegionProjX || mateProj > selfProj - 2.0f) continue;
+                if (MathF.Abs(mateXZ.Y) > 14f || MathF.Abs(mateXZ.Y) >= carrierAbsZ - 4.0f) continue;
+
+                float distToBall = Vector2.Distance(ballXZ, mateXZ);
+                if (distToBall < MinPassDistanceMeters || distToBall > 26f) continue;
+
+                float space = EvaluateSpaceFreedom(mateXZ, obs.VisiblePlayers, obs.SelfTeam);
+                if (space < 0.20f) continue;
+
+                float rank = mateProj * 0.05f + space;
+                if (rank <= bestRank) continue;
+
+                bestRank = rank;
+                bestMateId = mate.PlayerId;
+                bestRegion = mateXZ;
+            }
         }
 
         if (bestMateId == 0) return;
         if (!TryGetVisibleEntity(obs, bestMateId, out PerceivedEntity target)) return;
 
-        float arriveInSeconds = bestAdvert.TicksUntilMeeting(obs.Tick) * SimConstants.FixedDeltaTime;
-        PassPlan plan = _passPlanner.PlanGroundPassToRegion(ballXZ, bestRegion, arriveInSeconds);
-        if (!plan.Feasible)
+        PassPlan plan;
+        PassArrivalPromise promise = default;
+        if (hasAdvert)
         {
-            Reject(bestMateId, RejectionUnplannable);
-            return;
+            float arriveInSeconds = bestAdvert.TicksUntilMeeting(obs.Tick) * SimConstants.FixedDeltaTime;
+            ReachEstimate liveReach = TimeToReachModel.ToPoint(
+                ReachKinematics.FromEntity(target), bestRegion, MathF.Max(arriveInSeconds, 1.5f));
+            float effectiveArrive = liveReach.Reachable
+                ? MathF.Max(0.25f, MathF.Min(arriveInSeconds, liveReach.Seconds))
+                : arriveInSeconds;
+            // ai85: use crisp-when-on-time / 6.0 m/s paced floor (matching TryBuildRunPassOption) so a
+            // 1.5-2.0 s box-presence advert is struck crisply across the box instead of as a blocked roller.
+            ChoosePromisedRunPower(
+                ballXZ, bestRegion, effectiveArrive, bestAdvert.MeetRadiusMeters,
+                out float cutbackMinPower, out float cutbackMinArrivalSpeed);
+            plan = _passPlanner.PlanGroundPassToRegion(
+                ballXZ, bestRegion, effectiveArrive, cutbackMinPower, cutbackMinArrivalSpeed);
+            if (!plan.Feasible)
+            {
+                plan = _passPlanner.PlanGroundPassToRegion(ballXZ, bestRegion, effectiveArrive);
+            }
+            if (!plan.Feasible)
+            {
+                Reject(bestMateId, RejectionUnplannable);
+                return;
+            }
+
+            promise = new PassArrivalPromise(
+                bestRegion, effectiveArrive, bestAdvert.MeetRadiusMeters, bestAdvert.Promise01(obs.Tick),
+                ContestArrivalSeconds: effectiveArrive);
+        }
+        else
+        {
+            Vector2 mateVelXZ = new(target.EstimatedVelocity.X, target.EstimatedVelocity.Z);
+            float dist = Vector2.Distance(ballXZ, bestRegion);
+            float crispFloor = _passPlanner.MinCrispPower01(dist);
+            plan = _passPlanner.PlanGroundPass(
+                ballXZ, bestMateId, bestRegion, mateVelXZ, MaxReceivableSpeed,
+                extraLeadMeters: 0f, extraLeadDirection: Vector2.Zero,
+                maxLeadMeters: FeetPassMaxLeadMeters, minPower01: crispFloor,
+                receiverCommittedToRun: false);
+            if (!plan.Feasible)
+            {
+                Reject(bestMateId, RejectionUnplannable);
+                return;
+            }
         }
 
         float lane = EvaluateLaneClearance(ballXZ, plan.TargetXZ, obs.VisiblePlayers, obs.SelfTeam);
-        var promise = new PassArrivalPromise(
-            bestRegion, arriveInSeconds, bestAdvert.MeetRadiusMeters, bestAdvert.Promise01(obs.Tick));
         PassSuccessTerms terms = _passSuccess.Estimate(obs, target, plan, lane, promise);
 
         if (terms.LaneBlocked)
@@ -4543,8 +4624,11 @@ public sealed class CandidateGenerator : IAiStateResettable
             obs, bestMateId, plan.TargetXZ, terms.DefenderPressure01);
         float loss = ActionValueScale.LossCost(obs.PerceivedBallPosition.X * obs.AttackingDirectionX);
         float forward = (plan.TargetXZ.X - obs.SelfPosition.X) * obs.AttackingDirectionX;
+        // ai85: pulling the ball back from the byline into the penalty spot moves closer to goal rather
+        // than retreating; score PassPreference on goal approach so a cutback is not taxed like a back-pass.
+        float goalApproach = MathF.Max(forward, carrierDistToGoal - Vector2.Distance(plan.TargetXZ, oppGoalXZ));
         var valueTerms = new ValueTerms(
-            terms.CompletionProbability01, reception.Value, loss, PassPreference(obs, forward, lane));
+            terms.CompletionProbability01, reception.Value, loss, PassPreference(obs, goalApproach, lane));
 
         var command = new FootballerCommand(
             plan.AimDirectionXZ, plan.AimDirectionXZ, false, false, false, false, false, Vector3.Zero,
