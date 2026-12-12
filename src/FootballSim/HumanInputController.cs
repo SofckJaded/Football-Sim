@@ -124,6 +124,10 @@ public sealed class HumanInputController : IFootballerController
 
     /// <summary>Chip-shot modifier held (RB / V). Resolves a shot into a lofted chip.</summary>
     public bool ChipShotHeld { get; set; }
+
+    /// <summary>Close-control / technical dribble modifier held (RB / Z — FIFA R1 controlled dribble).</summary>
+    public bool CloseControlHeld { get; set; }
+
     public bool SprintHeld { get; set; }
     public bool ShieldHeld { get; set; }
     public bool HighModifierHeld { get; set; } // Modifies Pass/ThroughPass to High/Air, and Shot to Curled Shot
@@ -197,6 +201,10 @@ public sealed class HumanInputController : IFootballerController
     private float _chargeDurationSeconds;
     private Vector2 _bufferedAimDirectionXZ;
     private float _bufferedTackleTimer;
+    private DribbleKind _bufferedDribbleMove = DribbleKind.None;
+    private Vector2 _bufferedDribbleExitDirXZ;
+    private float _bufferedDribbleTimer;
+    private bool _bufferedAutoFeint;
 
     /// <summary>
     /// Match-owned communication state. Audit F19: this used to be static, so one
@@ -205,6 +213,12 @@ public sealed class HumanInputController : IFootballerController
     public MatchCommunicationContext Communication { get; }
 
     public Vector2 LastResolvedAimDirectionXZ { get; private set; } = new(1f, 0f);
+
+    /// <summary>Last observed body facing of the locked player in XZ (used to orient FIFA right-stick flicks).</summary>
+    public Vector2 LastSelfFacingXZ { get; private set; } = new(1f, 0f);
+
+    /// <summary>True when a one-shot dribble move/feint is buffered waiting for ball contact.</summary>
+    public bool HasBufferedDribbleMove => _bufferedDribbleTimer > 0f && (_bufferedDribbleMove != DribbleKind.None || _bufferedAutoFeint);
 
     /// <summary>
     /// True when the locked player is in control of the ball this tick (their team has it and it is
@@ -308,7 +322,75 @@ public sealed class HumanInputController : IFootballerController
     public void QueueTackle() => _bufferedTackleTimer = 0.25f;
 
     /// <summary>
-    /// Drops any held-charge or buffered kick/tackle. Used when play restarts from a neutral state
+    /// Buffers a one-shot dribble move (BodyFeintLeft/Right, CutBack, KnockOn) for 0.22 s so a
+    /// slightly early right-stick flick or key press executes crisply as the ball arrives.
+    /// </summary>
+    public void QueueDribbleMove(DribbleKind kind, Vector2 exitDirXZ = default)
+    {
+        if (kind is DribbleKind.None or DribbleKind.CloseControl)
+            return;
+
+        _bufferedDribbleMove = kind;
+        _bufferedDribbleExitDirXZ = exitDirXZ.LengthSquared() > 1e-4f
+            ? Vector2.Normalize(exitDirXZ)
+            : Vector2.Zero;
+        _bufferedDribbleTimer = 0.22f;
+        _bufferedAutoFeint = false;
+    }
+
+    /// <summary>
+    /// Buffers a body feint whose side is resolved automatically away from the nearest perceived
+    /// opponent (keyboard neutral feint tap).
+    /// </summary>
+    public void QueueAutoFeint()
+    {
+        _bufferedDribbleMove = DribbleKind.None;
+        _bufferedDribbleExitDirXZ = Vector2.Zero;
+        _bufferedDribbleTimer = 0.22f;
+        _bufferedAutoFeint = true;
+    }
+
+    /// <summary>
+    /// FIFA Fake Shot / Fake Cross cancel: aborts the active kick charge and buffers a body feint
+    /// (or cut-back when pulling the stick back behind facing) toward the live stick direction.
+    /// Returns true if an active charge was cancelled.
+    /// </summary>
+    public bool CancelChargeToFeint()
+    {
+        if (ChargingIntent == KickIntentType.None)
+            return false;
+
+        ChargingIntent = KickIntentType.None;
+        ChargedPower01 = 0f;
+        _chargeDurationSeconds = 0f;
+        _bufferedKick = KickIntentType.None;
+        _bufferedKickTimer = 0f;
+
+        Vector2 facing = LastSelfFacingXZ.LengthSquared() > 1e-4f
+            ? Vector2.Normalize(LastSelfFacingXZ)
+            : new Vector2(1f, 0f);
+        if (MoveStickXZ.LengthSquared() > 0.09f)
+        {
+            Vector2 stickDir = Vector2.Normalize(MoveStickXZ);
+            float dot = Vector2.Dot(facing, stickDir);
+            if (dot < -0.50f)
+            {
+                QueueDribbleMove(DribbleKind.CutBack, stickDir);
+                return true;
+            }
+
+            float cross = facing.X * stickDir.Y - facing.Y * stickDir.X;
+            DribbleKind feintKind = cross >= 0f ? DribbleKind.BodyFeintLeft : DribbleKind.BodyFeintRight;
+            QueueDribbleMove(feintKind, stickDir);
+            return true;
+        }
+
+        QueueAutoFeint();
+        return true;
+    }
+
+    /// <summary>
+    /// Drops any held-charge or buffered kick/tackle/dribble move. Used when play restarts from a neutral state
     /// (for example a training drill reset) so a shot queued before the whistle cannot fire after it.
     /// </summary>
     public void ClearBufferedActions()
@@ -316,6 +398,10 @@ public sealed class HumanInputController : IFootballerController
         _bufferedKick = KickIntentType.None;
         _bufferedKickTimer = 0f;
         _bufferedTackleTimer = 0f;
+        _bufferedDribbleMove = DribbleKind.None;
+        _bufferedDribbleExitDirXZ = Vector2.Zero;
+        _bufferedDribbleTimer = 0f;
+        _bufferedAutoFeint = false;
         _chargeDurationSeconds = 0f;
         _bufferedAimDirectionXZ = Vector2.Zero;
         ChargingIntent = KickIntentType.None;
@@ -381,10 +467,17 @@ public sealed class HumanInputController : IFootballerController
 
         _bufferedKickTimer = MathF.Max(0f, _bufferedKickTimer - dt);
         _bufferedTackleTimer = MathF.Max(0f, _bufferedTackleTimer - dt);
+        _bufferedDribbleTimer = MathF.Max(0f, _bufferedDribbleTimer - dt);
         Communication.TickCallForPassTimer(dt);
 
         if (_bufferedKickTimer <= 0f)
             _bufferedKick = KickIntentType.None;
+        if (_bufferedDribbleTimer <= 0f)
+        {
+            _bufferedDribbleMove = DribbleKind.None;
+            _bufferedDribbleExitDirXZ = Vector2.Zero;
+            _bufferedAutoFeint = false;
+        }
 
         Vector2 moveDir = MoveStickXZ.LengthSquared() > 1f ? Vector2.Normalize(MoveStickXZ) : MoveStickXZ;
         Vector2 faceDir = moveDir.LengthSquared() > 1e-4f ? Vector2.Normalize(moveDir) : observation.SelfFacingXZ;
@@ -393,6 +486,8 @@ public sealed class HumanInputController : IFootballerController
         Vector2 ballXZ = new(observation.PerceivedBallPosition.X, observation.PerceivedBallPosition.Z);
         float distToBall = Vector2.Distance(selfXZ, ballXZ);
         _lastSelfXZ = selfXZ;
+        if (observation.SelfFacingXZ.LengthSquared() > 1e-4f)
+            LastSelfFacingXZ = Vector2.Normalize(observation.SelfFacingXZ);
 
         // Audit F16: one current aim source, in priority order — mouse cursor raycast, then the
         // dedicated aim stick, then movement direction, then the buffered charge aim, then facing.
@@ -559,6 +654,44 @@ public sealed class HumanInputController : IFootballerController
         if (executeTackle)
             _bufferedTackleTimer = 0f;
 
+        // Batch 2.3: resolve human DribbleIntent (one-shot feint/knock-on/cut-back or held CloseControl).
+        DribbleIntent dribbleIntent = DribbleIntent.None;
+        bool canTriggerDribbleMove = HasBallAtFeet && activeKick == KickIntentType.None && !executeTackle;
+        if (_bufferedDribbleTimer > 0f && (_bufferedDribbleMove != DribbleKind.None || _bufferedAutoFeint))
+        {
+            if (canTriggerDribbleMove)
+            {
+                DribbleKind kind = _bufferedDribbleMove;
+                Vector2 exitDir = _bufferedDribbleExitDirXZ;
+                if (_bufferedAutoFeint)
+                    ResolveAutoFeint(observation, selfXZ, moveDir, out kind, out exitDir);
+                else if (exitDir.LengthSquared() < 1e-4f && moveDir.LengthSquared() > 0.04f)
+                    exitDir = Vector2.Normalize(moveDir);
+
+                dribbleIntent = new DribbleIntent(kind, exitDir);
+                _bufferedDribbleMove = DribbleKind.None;
+                _bufferedDribbleExitDirXZ = Vector2.Zero;
+                _bufferedDribbleTimer = 0f;
+                _bufferedAutoFeint = false;
+            }
+            else if (distToBall <= 1.25f &&
+                     observation.BallLastTouchedByTeam == observation.SelfTeam &&
+                     observation.BallLastTouchedByPlayerId != observation.SelfId)
+            {
+                // Expose pending one-shot move inside 1.0 m of an incoming friendly pass so ReceptionAssist
+                // does not drag the human off their planned first-touch feint/turn.
+                DribbleKind previewKind = _bufferedAutoFeint ? DribbleKind.BodyFeintLeft : _bufferedDribbleMove;
+                dribbleIntent = new DribbleIntent(previewKind, _bufferedDribbleExitDirXZ);
+            }
+        }
+        else if (CloseControlHeld && !ShieldHeld && HasBallAtFeet && activeKick == KickIntentType.None)
+        {
+            dribbleIntent = new DribbleIntent(DribbleKind.CloseControl, moveDir);
+        }
+
+        // Batch 2.3: FIFA-style contextual first-touch ReceptionIntent when receiving a teammate's pass.
+        ReceptionIntent receptionIntent = BuildHumanReceptionIntent(observation, selfXZ, ballXZ, distToBall, moveDir);
+
         return new FootballerCommand(
             DesiredMoveDirectionXZ: moveDir,
             DesiredFacingDirectionXZ: faceDir,
@@ -574,8 +707,113 @@ public sealed class HumanInputController : IFootballerController
             RequestedCurveSpin: curveSpin
         )
         {
-            IntendedReceiverId = intendedReceiverId
+            IntendedReceiverId = intendedReceiverId,
+            ReceptionIntent = receptionIntent,
+            DribbleIntent = dribbleIntent
         };
+    }
+
+    private ReceptionIntent BuildHumanReceptionIntent(
+        in FootballerObservation obs,
+        Vector2 selfXZ,
+        Vector2 ballXZ,
+        float distToBall,
+        Vector2 moveDir)
+    {
+        // Only shape first touches on an incoming teammate pass (never when already owning the ball).
+        if (obs.BallLastTouchedByTeam != obs.SelfTeam ||
+            obs.BallLastTouchedByPlayerId == obs.SelfId ||
+            distToBall > 5.0f)
+        {
+            return ReceptionIntent.None;
+        }
+
+        bool isPassToMe = obs.BallControlState == BallControlState.InFlightPass &&
+                          (obs.IntendedReceiverId == obs.SelfId || !obs.IntendedReceiverId.HasValue);
+        Vector2 ballVelXZ = new(obs.PerceivedBallVelocity.X, obs.PerceivedBallVelocity.Z);
+        float ballSpeed = ballVelXZ.Length();
+        bool approachingFriendlyBall = ballSpeed > 1.5f &&
+                                       Vector2.Dot(ballVelXZ / ballSpeed, SimMath.SafeNormalize(selfXZ - ballXZ, Vector2.Zero)) > 0.35f;
+        if (!isPassToMe && !approachingFriendlyBall)
+            return ReceptionIntent.None;
+
+        Vector2 stickDir = moveDir.LengthSquared() > 0.04f ? Vector2.Normalize(moveDir) : Vector2.Zero;
+
+        if (ShieldHeld)
+            return new ReceptionIntent(ReceptionTouchKind.Shield) { MeetingPointXZ = ballXZ };
+
+        if (CloseControlHeld || stickDir.LengthSquared() < 1e-4f)
+            return new ReceptionIntent(ReceptionTouchKind.Kill) { MeetingPointXZ = ballXZ };
+
+        // If an opponent is within 3.5 m and the human pushes the stick away from him, take an escape touch.
+        float nearestOppDist = float.MaxValue;
+        Vector2 nearestOppXZ = default;
+        for (int i = 0; i < obs.VisiblePlayers.Count; i++)
+        {
+            PerceivedEntity other = obs.VisiblePlayers[i];
+            if (other.Team == obs.SelfTeam) continue;
+            Vector2 oppXZ = new(other.EstimatedPosition.X, other.EstimatedPosition.Z);
+            float d = Vector2.Distance(selfXZ, oppXZ);
+            if (d < nearestOppDist)
+            {
+                nearestOppDist = d;
+                nearestOppXZ = oppXZ;
+            }
+        }
+
+        if (nearestOppDist < 3.5f)
+        {
+            Vector2 awayFromOpp = SimMath.SafeNormalize(selfXZ - nearestOppXZ, stickDir);
+            if (Vector2.Dot(stickDir, awayFromOpp) > 0.30f)
+                return new ReceptionIntent(ReceptionTouchKind.EscapePressure) { MeetingPointXZ = ballXZ };
+        }
+
+        if (SprintHeld)
+            return new ReceptionIntent(ReceptionTouchKind.StrideTouch) { MeetingPointXZ = ballXZ };
+
+        return new ReceptionIntent(ReceptionTouchKind.OpenBody) { MeetingPointXZ = ballXZ };
+    }
+
+    private static void ResolveAutoFeint(
+        in FootballerObservation obs,
+        Vector2 selfXZ,
+        Vector2 moveDir,
+        out DribbleKind kind,
+        out Vector2 exitDir)
+    {
+        Vector2 forward = moveDir.LengthSquared() > 0.04f
+            ? Vector2.Normalize(moveDir)
+            : SimMath.SafeNormalize(obs.SelfFacingXZ, new Vector2(obs.AttackingDirectionX, 0f));
+
+        float nearestDist = float.MaxValue;
+        Vector2 nearestOppXZ = default;
+        for (int i = 0; i < obs.VisiblePlayers.Count; i++)
+        {
+            PerceivedEntity p = obs.VisiblePlayers[i];
+            if (p.Team == obs.SelfTeam) continue;
+            Vector2 oppXZ = new(p.EstimatedPosition.X, p.EstimatedPosition.Z);
+            float d = Vector2.Distance(selfXZ, oppXZ);
+            if (d < nearestDist)
+            {
+                nearestDist = d;
+                nearestOppXZ = oppXZ;
+            }
+        }
+
+        // Sell toward the defender's side and burst away into the open side.
+        float sellSign = -1f;
+        if (nearestDist < 8.0f)
+        {
+            Vector2 toOpp = SimMath.SafeNormalize(nearestOppXZ - selfXZ, forward);
+            float cross = forward.X * toOpp.Y - forward.Y * toOpp.X;
+            sellSign = cross >= 0f ? 1f : -1f;
+        }
+
+        kind = sellSign > 0f ? DribbleKind.BodyFeintRight : DribbleKind.BodyFeintLeft;
+        float exitAngle = -sellSign * (55f * MathF.PI / 180f);
+        float cos = MathF.Cos(exitAngle);
+        float sin = MathF.Sin(exitAngle);
+        exitDir = new Vector2(forward.X * cos - forward.Y * sin, forward.X * sin + forward.Y * cos);
     }
 
     /// <summary>

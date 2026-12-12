@@ -1296,6 +1296,49 @@ public readonly record struct ReceptionIntent(ReceptionTouchKind TouchKind)
     public string Describe() => IsPlanned ? TouchKind.ToString() : "none";
 }
 
+/// <summary>
+/// Physical on-ball dribble modifier or one-shot beat-your-man move shared by AI and human controllers.
+/// </summary>
+public enum DribbleKind
+{
+    /// <summary>Standard jog/sprint dribble.</summary>
+    None = 0,
+    /// <summary>Held modifier: tight 0.30 m ball lead, agile pivots, and bonus tackle resistance.</summary>
+    CloseControl,
+    /// <summary>One-shot: 1.7–2.3 m push ahead into open grass with a brief sprint speed unlock.</summary>
+    KnockOn,
+    /// <summary>One-shot: sell left (0.16–0.20 s), then explosive exit right (or steered direction).</summary>
+    BodyFeintLeft,
+    /// <summary>One-shot: sell right (0.16–0.20 s), then explosive exit left (or steered direction).</summary>
+    BodyFeintRight,
+    /// <summary>One-shot: sharp brake + 135–180 deg drag-back behind the current travel line.</summary>
+    CutBack
+}
+
+/// <summary>Live execution phase of an active dribble move or body feint on <c>FootballerState</c>.</summary>
+public enum DribbleFeintPhase
+{
+    None = 0,
+    Sell,
+    Exit
+}
+
+/// <summary>
+/// Command-boundary dribble intent: held <see cref="DribbleKind.CloseControl"/> or a one-shot move with
+/// an optional exit direction in XZ. Defaults to <see cref="None"/>.
+/// </summary>
+public readonly record struct DribbleIntent(
+    DribbleKind Kind,
+    Vector2 ExitDirectionXZ)
+{
+    public static DribbleIntent None => default;
+
+    public bool IsOneShotMove => Kind is DribbleKind.KnockOn
+        or DribbleKind.BodyFeintLeft
+        or DribbleKind.BodyFeintRight
+        or DribbleKind.CutBack;
+}
+
 public readonly record struct FootballerCommand(
     Vector2 DesiredMoveDirectionXZ,
     Vector2 DesiredFacingDirectionXZ,
@@ -1324,6 +1367,12 @@ public readonly record struct FootballerCommand(
     /// path — the command is a readonly record struct, so no existing call site had to change.
     /// </summary>
     public ReceptionIntent ReceptionIntent { get; init; } = ReceptionIntent.None;
+
+    /// <summary>
+    /// Physical dribble modifier or one-shot feint/knock-on/cut-back move. Neutral default
+    /// (<see cref="DribbleIntent.None"/>) preserves all existing call sites.
+    /// </summary>
+    public DribbleIntent DribbleIntent { get; init; } = DribbleIntent.None;
 
     public static FootballerCommand Idle => new(
         Vector2.Zero, new Vector2(1f, 0f), false, false, false, false, false,

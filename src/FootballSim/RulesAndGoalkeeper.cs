@@ -1480,6 +1480,7 @@ public sealed class MatchRulesEngine
             p.KickRecoveryTimer = 0f;
             p.TackleRecoveryTimer = 0f;
             p.DribbleTouchTimer = 0f;
+            p.ClearDribbleMoveState();
             p.ControlQuality01 = 0f;
         }
     }

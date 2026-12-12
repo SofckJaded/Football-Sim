@@ -142,6 +142,7 @@ public sealed class IntentExecutor
         KickType = KickIntentType.None,
         KickPower01 = 0f,
         RequestedCurveSpin = 0f,
-        IntendedReceiverId = null
+        IntendedReceiverId = null,
+        DribbleIntent = command.DribbleIntent.IsOneShotMove ? DribbleIntent.None : command.DribbleIntent
     };
 }

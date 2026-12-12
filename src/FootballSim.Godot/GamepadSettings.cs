@@ -8,6 +8,7 @@ public enum GamepadAction
 {
     Sprint,
     Shield,
+    CloseControl,
     HighModifier,
     Pass,
     ThroughPass,
@@ -122,6 +123,7 @@ public sealed class GamepadBindings
     {
         GamepadAction.Sprint,
         GamepadAction.Shield,
+        GamepadAction.CloseControl,
         GamepadAction.HighModifier,
         GamepadAction.Pass,
         GamepadAction.ThroughPass,
@@ -156,16 +158,22 @@ public sealed class GamepadBindings
         _bindings[action] = binding;
     }
 
-    /// <summary>Cross and Tackle intentionally share X: Cross with the ball, Tackle without it.</summary>
+    /// <summary>
+    /// Cross/Tackle share X (with vs without ball); CloseControl/ChipShot share RB (dribbling vs shooting,
+    /// matching FIFA's R1 Technical Dribble + Chip Shot modifier).
+    /// </summary>
     private static bool CanShareTheSameInput(GamepadAction a, GamepadAction b) =>
         (a == GamepadAction.Cross && b == GamepadAction.Tackle) ||
-        (a == GamepadAction.Tackle && b == GamepadAction.Cross);
+        (a == GamepadAction.Tackle && b == GamepadAction.Cross) ||
+        (a == GamepadAction.CloseControl && b == GamepadAction.ChipShot) ||
+        (a == GamepadAction.ChipShot && b == GamepadAction.CloseControl);
 
     public void ResetToDefaults()
     {
         _bindings.Clear();
         _bindings[GamepadAction.Sprint] = GamepadBinding.FromAxis(JoyAxis.TriggerRight);
         _bindings[GamepadAction.Shield] = GamepadBinding.FromButton(JoyButton.LeftShoulder);
+        _bindings[GamepadAction.CloseControl] = GamepadBinding.FromButton(JoyButton.RightShoulder);
         _bindings[GamepadAction.HighModifier] = GamepadBinding.FromAxis(JoyAxis.TriggerLeft);
         _bindings[GamepadAction.Pass] = GamepadBinding.FromButton(JoyButton.A);
         _bindings[GamepadAction.ThroughPass] = GamepadBinding.FromButton(JoyButton.Y);
@@ -199,17 +207,19 @@ public sealed class GamepadBindings
                $"Through {Get(GamepadAction.ThroughPass).DisplayName} · " +
                $"Cross {Get(GamepadAction.Cross).DisplayName} · " +
                $"Shoot {Get(GamepadAction.Shoot).DisplayName} · " +
-               $"Chip {Get(GamepadAction.ChipShot).DisplayName} · " +
+               $"CloseCtrl/Chip {Get(GamepadAction.CloseControl).DisplayName} · " +
                $"Tackle {Get(GamepadAction.Tackle).DisplayName} · " +
                $"High {Get(GamepadAction.HighModifier).DisplayName} · " +
                $"Sprint {Get(GamepadAction.Sprint).DisplayName} · " +
-               $"Shield {Get(GamepadAction.Shield).DisplayName}";
+               $"Shield/Jockey {Get(GamepadAction.Shield).DisplayName} · " +
+               $"Feint/Knock-On RS";
     }
 
     public static string DisplayName(GamepadAction action) => action switch
     {
         GamepadAction.Sprint => "Sprint",
-        GamepadAction.Shield => "Shield Ball",
+        GamepadAction.Shield => "Shield / Jockey",
+        GamepadAction.CloseControl => "Close Control (R1)",
         GamepadAction.HighModifier => "High / Finesse",
         GamepadAction.Pass => "Pass",
         GamepadAction.ThroughPass => "Through Pass",

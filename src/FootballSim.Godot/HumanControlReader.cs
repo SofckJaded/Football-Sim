@@ -21,6 +21,19 @@ public sealed class HumanControlReader
     };
 
     private bool _prevTackle;
+    private bool _prevFeint;
+    private bool _prevPass;
+    private bool _prevShield;
+    private bool _prevSprint;
+    private float _sprintDoubleTapWindow;
+    private bool _rightStickArmed = true;
+    private bool _suppressPassUntilRelease;
+    private bool _suppressShootUntilRelease;
+    private bool _suppressCrossUntilRelease;
+
+    private const float SprintDoubleTapMaxSeconds = 0.26f;
+    private const float RightStickArmThreshold = 0.30f;
+    private const float RightStickTriggerThreshold = 0.65f;
 
     /// <summary>Mouse aim is the active source only while the mouse has moved recently.</summary>
     public float MouseAimActivitySeconds { get; private set; }
@@ -74,20 +87,26 @@ public sealed class HumanControlReader
         else
             MouseAimActivitySeconds = MathF.Max(0f, MouseAimActivitySeconds - dt);
 
-        human.SprintHeld = Held(bindings.Get(ControlAction.Sprint)) || (hasPad && pad.IsHeld(GamepadAction.Sprint, padId));
+        bool sprintHeld = Held(bindings.Get(ControlAction.Sprint)) || (hasPad && pad.IsHeld(GamepadAction.Sprint, padId));
+        human.SprintHeld = sprintHeld;
 
-        // Chip modifier: RB / V. Sprint (R2 / Shift) doubles as the trivela modifier in the
-        // controller's shot resolution, matching the requested gamepad mapping.
+        // Chip modifier: RB / V. CloseControl shares RB (FIFA R1 Technical Dribble + Chip Shot).
+        // Sprint (RT / Shift) doubles as the trivela modifier when shooting and Running Jockey off-ball.
         human.ChipShotHeld = Held(bindings.Get(ControlAction.ChipShot)) ||
                              (hasPad && pad.IsHeld(GamepadAction.ChipShot, padId));
 
-        human.ShieldHeld = Held(bindings.Get(ControlAction.Shield)) || (hasPad && pad.IsHeld(GamepadAction.Shield, padId));
+        human.CloseControlHeld = Held(bindings.Get(ControlAction.CloseControl)) ||
+                                 (hasPad && pad.IsHeld(GamepadAction.CloseControl, padId));
+
+        bool shieldHeld = Held(bindings.Get(ControlAction.Shield)) || (hasPad && pad.IsHeld(GamepadAction.Shield, padId));
+        human.ShieldHeld = shieldHeld;
 
         // Left Alt is always an extra finesse/modifier key on top of the rebindable ones.
         human.HighModifierHeld = Held(bindings.Get(ControlAction.HighModifier)) ||
                                  Godot.Input.IsPhysicalKeyPressed(Key.Alt) ||
                                  (hasPad && pad.IsHeld(GamepadAction.HighModifier, padId));
 
+        bool feintHeld = Held(bindings.Get(ControlAction.Feint));
         bool passHeld = Held(bindings.Get(ControlAction.Pass)) ||
                         Godot.Input.IsMouseButtonPressed(MouseButton.Left) ||
                         (hasPad && pad.IsHeld(GamepadAction.Pass, padId));
@@ -95,7 +114,7 @@ public sealed class HumanControlReader
         bool throughHeld = Held(bindings.Get(ControlAction.ThroughPass)) ||
                            (hasPad && pad.IsHeld(GamepadAction.ThroughPass, padId));
 
-        // Cross and Tackle share the gamepad X button by default: X crosses while the trainee has
+        // Cross and Tackle share the gamepad X button by default: X crosses while the player has
         // the ball and tackles while they do not.
         bool hasBallAtFeet = human.HasBallAtFeet;
         bool crossHeld = Held(bindings.Get(ControlAction.Cross)) ||
@@ -108,15 +127,141 @@ public sealed class HumanControlReader
         bool tackleHeld = Held(bindings.Get(ControlAction.Tackle)) ||
                           (hasPad && pad.IsHeld(GamepadAction.Tackle, padId) && !hasBallAtFeet);
 
+        if (!passHeld) _suppressPassUntilRelease = false;
+        if (!shootHeld) _suppressShootUntilRelease = false;
+        if (!crossHeld) _suppressCrossUntilRelease = false;
+
+        bool passJustPressed = passHeld && !_prevPass;
+        bool feintJustPressed = feintHeld && !_prevFeint;
+        bool shieldJustPressed = shieldHeld && !_prevShield;
+        bool sprintJustPressed = sprintHeld && !_prevSprint;
+
+        // FIFA Fake Shot / Fake Cross: tapping Pass (A/Space/LMB), Shield (LB), or Feint (X) while
+        // charging Shoot (B/F/RMB) or Cross (X/C) cancels the charge cleanly into a body feint / scoop stop.
+        if (human.ChargingIntent is KickIntentType.Shot or KickIntentType.Cross &&
+            (passJustPressed || feintJustPressed || shieldJustPressed))
+        {
+            if (human.CancelChargeToFeint())
+            {
+                if (passHeld) _suppressPassUntilRelease = true;
+                if (shootHeld) _suppressShootUntilRelease = true;
+                if (crossHeld) _suppressCrossUntilRelease = true;
+            }
+        }
+
         // Audit F16: one active charge. A second held kick button is ignored while another is
-        // charging; a release only fires the button that owns the charge.
-        HandleKickButton(human, passHeld, KickIntentType.GroundPass, dt);
+        // charging; a release only fires the button that owns the charge (unless cancelled by a fake shot).
+        HandleKickButton(human, passHeld && !_suppressPassUntilRelease, KickIntentType.GroundPass, dt);
         HandleKickButton(human, throughHeld, KickIntentType.ThroughPass, dt);
-        HandleKickButton(human, crossHeld, KickIntentType.Cross, dt);
-        HandleKickButton(human, shootHeld, KickIntentType.Shot, dt);
+        HandleKickButton(human, crossHeld && !_suppressCrossUntilRelease, KickIntentType.Cross, dt);
+        HandleKickButton(human, shootHeld && !_suppressShootUntilRelease, KickIntentType.Shot, dt);
+
+        // FIFA Double-Tap Sprint (RT / Shift) Knock-On into open grass.
+        _sprintDoubleTapWindow = MathF.Max(0f, _sprintDoubleTapWindow - dt);
+        if (sprintJustPressed)
+        {
+            if (_sprintDoubleTapWindow > 0f && hasBallAtFeet)
+            {
+                System.Numerics.Vector2 knockDir = moveVec.LengthSquared() > 0.04f
+                    ? System.Numerics.Vector2.Normalize(moveVec)
+                    : human.LastSelfFacingXZ;
+                human.QueueDribbleMove(DribbleKind.KnockOn, knockDir);
+                _sprintDoubleTapWindow = 0f;
+            }
+            else
+            {
+                _sprintDoubleTapWindow = SprintDoubleTapMaxSeconds;
+            }
+        }
+
+        // FIFA Right Stick flick (Gamepad): +/-90 deg = Body Feint, 180 deg = Drag-Back/Cut-Back, Forward = Knock-On.
+        if (hasPad)
+        {
+            System.Numerics.Vector2 rs = new(
+                Godot.Input.GetJoyAxis(padId, JoyAxis.RightX),
+                Godot.Input.GetJoyAxis(padId, JoyAxis.RightY));
+            float rsLen = rs.Length();
+            if (rsLen < RightStickArmThreshold)
+            {
+                _rightStickArmed = true;
+            }
+            else if (_rightStickArmed && rsLen >= RightStickTriggerThreshold)
+            {
+                _rightStickArmed = false;
+                QueueDirectionalSkillMove(human, rs / rsLen, moveVec, isKeyboardDirectionalSteer: false);
+            }
+        }
+
+        // Keyboard Feint (X): X + direction (A/D = feint, S = cut-back, W+Shift = knock-on) or neutral X auto-feint.
+        if (feintJustPressed && !_suppressShootUntilRelease && !_suppressCrossUntilRelease)
+        {
+            if (moveVec.LengthSquared() > 0.04f)
+            {
+                System.Numerics.Vector2 dir = System.Numerics.Vector2.Normalize(moveVec);
+                System.Numerics.Vector2 refFwd = human.LastSelfFacingXZ.LengthSquared() > 1e-4f
+                    ? System.Numerics.Vector2.Normalize(human.LastSelfFacingXZ)
+                    : dir;
+                float dot = System.Numerics.Vector2.Dot(refFwd, dir);
+                if (sprintHeld && dot > 0.65f)
+                    human.QueueDribbleMove(DribbleKind.KnockOn, dir);
+                else
+                    QueueDirectionalSkillMove(human, dir, moveVec, isKeyboardDirectionalSteer: true);
+            }
+            else
+            {
+                human.QueueAutoFeint();
+            }
+        }
 
         if (tackleHeld && !_prevTackle) human.QueueTackle();
         _prevTackle = tackleHeld;
+        _prevFeint = feintHeld;
+        _prevPass = passHeld;
+        _prevShield = shieldHeld;
+        _prevSprint = sprintHeld;
+    }
+
+    private static void QueueDirectionalSkillMove(
+        HumanInputController human,
+        System.Numerics.Vector2 flickDir,
+        System.Numerics.Vector2 moveStick,
+        bool isKeyboardDirectionalSteer)
+    {
+        System.Numerics.Vector2 refForward = human.LastSelfFacingXZ.LengthSquared() > 1e-4f
+            ? System.Numerics.Vector2.Normalize(human.LastSelfFacingXZ)
+            : (moveStick.LengthSquared() > 0.04f
+                ? System.Numerics.Vector2.Normalize(moveStick)
+                : new System.Numerics.Vector2(1f, 0f));
+
+        float dot = System.Numerics.Vector2.Dot(refForward, flickDir);
+        if (dot >= 0.65f)
+        {
+            human.QueueDribbleMove(DribbleKind.KnockOn, flickDir);
+            return;
+        }
+
+        if (dot <= -0.55f)
+        {
+            human.QueueDribbleMove(DribbleKind.CutBack, flickDir);
+            return;
+        }
+
+        float cross = refForward.X * flickDir.Y - refForward.Y * flickDir.X;
+        if (isKeyboardDirectionalSteer)
+        {
+            // Keyboard X + steering direction: sell opposite side and exit along pressed key.
+            DribbleKind kind = cross >= 0f ? DribbleKind.BodyFeintLeft : DribbleKind.BodyFeintRight;
+            human.QueueDribbleMove(kind, flickDir);
+        }
+        else
+        {
+            // FIFA Right Stick flick: flick right -> drop shoulder right (BodyFeintRight), exit into Left Stick or left.
+            DribbleKind kind = cross >= 0f ? DribbleKind.BodyFeintRight : DribbleKind.BodyFeintLeft;
+            System.Numerics.Vector2 exitDir = moveStick.LengthSquared() > 0.09f
+                ? System.Numerics.Vector2.Normalize(moveStick)
+                : System.Numerics.Vector2.Zero;
+            human.QueueDribbleMove(kind, exitDir);
+        }
     }
 
     /// <summary>
@@ -134,7 +279,9 @@ public sealed class HumanControlReader
             $"Tackle {ControlBindings.KeyName(keyboard.Get(ControlAction.Tackle))} · " +
             $"High {ControlBindings.KeyName(keyboard.Get(ControlAction.HighModifier))} · " +
             $"Sprint {ControlBindings.KeyName(keyboard.Get(ControlAction.Sprint))} · " +
-            $"Shield {ControlBindings.KeyName(keyboard.Get(ControlAction.Shield))}";
+            $"Shield/Jockey {ControlBindings.KeyName(keyboard.Get(ControlAction.Shield))} · " +
+            $"CloseCtrl {ControlBindings.KeyName(keyboard.Get(ControlAction.CloseControl))} · " +
+            $"Feint {ControlBindings.KeyName(keyboard.Get(ControlAction.Feint))}";
 
         string padText = GamepadBindings.PrimaryDeviceId >= 0
             ? "   |   " + GameSettings.Gamepad.Describe()

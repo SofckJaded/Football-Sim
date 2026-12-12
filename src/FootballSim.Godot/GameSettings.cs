@@ -20,6 +20,8 @@ public enum ControlAction
     ChipShot,
     Tackle,
     Shield,
+    CloseControl,
+    Feint,
     HighModifier
 }
 
@@ -43,6 +45,8 @@ public sealed class ControlBindings
         ControlAction.ChipShot,
         ControlAction.Tackle,
         ControlAction.Shield,
+        ControlAction.CloseControl,
+        ControlAction.Feint,
         ControlAction.HighModifier
     };
 
@@ -87,6 +91,8 @@ public sealed class ControlBindings
         _keys[ControlAction.ChipShot] = Key.V;
         _keys[ControlAction.Tackle] = Key.R;
         _keys[ControlAction.Shield] = Key.Ctrl;
+        _keys[ControlAction.CloseControl] = Key.Z;
+        _keys[ControlAction.Feint] = Key.X;
         _keys[ControlAction.HighModifier] = Key.Q;
     }
 
@@ -103,7 +109,9 @@ public sealed class ControlBindings
         ControlAction.Shoot => "Shoot",
         ControlAction.ChipShot => "Chip Shot (hold + shoot)",
         ControlAction.Tackle => "Tackle",
-        ControlAction.Shield => "Shield Ball",
+        ControlAction.Shield => "Shield / Jockey",
+        ControlAction.CloseControl => "Close Control Dribble",
+        ControlAction.Feint => "Feint / Skill Move",
         ControlAction.HighModifier => "High / Finesse",
         _ => action.ToString()
     };
@@ -121,7 +129,7 @@ public static class GameSettings
     private const string SettingsPath = "user://settings.cfg";
 
     /// <summary>Current settings-file schema version written to <c>meta/version</c>.</summary>
-    private const int SettingsVersion = 3;
+    private const int SettingsVersion = 4;
 
     /// <summary>
     /// Settings-file version that introduced the contextual gamepad X (Cross/Tackle) defaults.

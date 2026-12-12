@@ -315,6 +315,7 @@ public sealed class TrainingSession
         player.KickRecoveryTimer = 0f;
         player.DribbleTouchTimer = 0f;
         player.TackleRecoveryTimer = 0f;
+        player.ClearDribbleMoveState();
         player.IsJumping = false;
         player.IsDiving = false;
         player.LastCommand = FootballerCommand.Idle;

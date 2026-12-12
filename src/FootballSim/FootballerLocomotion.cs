@@ -34,8 +34,31 @@ public sealed class FootballerState
     public float KickRecoveryTimer { get; set; } = 0.0f;
     public float DribbleTouchTimer { get; set; } = 0.0f;
     public float TackleRecoveryTimer { get; set; } = 0.0f;
+    public DribbleKind ActiveDribbleMove { get; set; } = DribbleKind.None;
+    public DribbleFeintPhase FeintPhase { get; set; } = DribbleFeintPhase.None;
+    public float FeintPhaseTimer { get; set; } = 0.0f;
+    public float FeintSideSign { get; set; } = 0.0f;
+    public Vector2 FeintSellDirXZ { get; set; }
+    public Vector2 FeintExitDirXZ { get; set; }
+    public float KnockOnBurstTimer { get; set; } = 0.0f;
+    public float DribbleMoveCooldownTimer { get; set; } = 0.0f;
+    public bool PendingDribbleMoveTouch { get; set; }
     public bool IsJumping { get; set; }
     public bool IsDiving { get; set; }
+
+    /// <summary>Clears transient dribble/feint execution state (used on restarts, teleports, and drill resets).</summary>
+    public void ClearDribbleMoveState()
+    {
+        ActiveDribbleMove = DribbleKind.None;
+        FeintPhase = DribbleFeintPhase.None;
+        FeintPhaseTimer = 0f;
+        FeintSideSign = 0f;
+        FeintSellDirXZ = Vector2.Zero;
+        FeintExitDirXZ = Vector2.Zero;
+        KnockOnBurstTimer = 0f;
+        DribbleMoveCooldownTimer = 0f;
+        PendingDribbleMoveTouch = false;
+    }
     public int YellowCards { get; set; }
     public bool IsSentOff { get; set; }
     public bool IsSubstitutedOrInjured { get; set; }
@@ -93,11 +116,26 @@ public static class BallContactRules
     /// <summary>Movement speed while jockeying off the ball (defensive stance): agile lateral mirror.</summary>
     public const float JockeySpeedFactor = 0.80f;
 
+    /// <summary>Movement speed during FIFA-style Running Jockey (Shield + Sprint off the ball).</summary>
+    public const float RunningJockeySpeedFactor = 0.90f;
+
     /// <summary>Turn-rate multiplier during off-ball defensive jockeying.</summary>
     public const float JockeyTurnRateMultiplier = 1.30f;
 
     /// <summary>Braking and lateral-acceleration multiplier during off-ball defensive jockeying.</summary>
     public const float JockeyLateralAccelMultiplier = 1.20f;
+
+    /// <summary>Movement speed factor during held close-control technical dribble.</summary>
+    public const float CloseControlSpeedFactor = 0.82f;
+
+    /// <summary>Turn-rate multiplier during held close-control technical dribble.</summary>
+    public const float CloseControlTurnRateMultiplier = 1.25f;
+
+    /// <summary>Anti-spam cooldown after triggering any one-shot dribble move or feint.</summary>
+    public const float DribbleMoveCooldownSeconds = 0.60f;
+
+    /// <summary>Sprint carry speed unlock window after a one-shot knock-on touch.</summary>
+    public const float KnockOnBurstSeconds = 0.65f;
 
     /// <summary>
     /// Top-speed factor while the ball is at the player's feet in open space. A dribbler is slightly
@@ -384,6 +422,8 @@ public sealed class FootballerExecutionSystem
             p.KickRecoveryTimer = MathF.Max(0f, p.KickRecoveryTimer - dt);
             p.DribbleTouchTimer = MathF.Max(0f, p.DribbleTouchTimer - dt);
             p.TackleRecoveryTimer = MathF.Max(0f, p.TackleRecoveryTimer - dt);
+            p.KnockOnBurstTimer = MathF.Max(0f, p.KnockOnBurstTimer - dt);
+            p.DribbleMoveCooldownTimer = MathF.Max(0f, p.DribbleMoveCooldownTimer - dt);
             p.Balance01 = Math.Clamp(p.Balance01 + 0.65f * dt, 0.2f, 1.0f);
 
             StepPlayerLocomotion(p, players, ball, dt, receptionAssist);
@@ -472,6 +512,15 @@ public sealed class FootballerExecutionSystem
                                  !carryingBall &&
                                  !isReceivingFriendlyPass &&
                                  p.TackleRecoveryTimer <= 0f;
+        bool isRunningJockey = isDefensiveJockey && sprinting;
+
+        // Batch 2.2: step physical dribble-move / body-feint state machine on live dt.
+        StepDribbleMoveState(p, cmd, carryingBall, dt);
+
+        bool isCloseControl = carryingBall &&
+                              p.FeintPhase == DribbleFeintPhase.None &&
+                              cmd.DribbleIntent.Kind == DribbleKind.CloseControl &&
+                              !cmd.ShieldBall;
 
         Vector2 desiredFace = cmd.DesiredFacingDirectionXZ.LengthSquared() > 1e-4f
             ? Vector2.Normalize(cmd.DesiredFacingDirectionXZ)
@@ -479,12 +528,23 @@ public sealed class FootballerExecutionSystem
                 ? Vector2.Normalize(cmd.DesiredMoveDirectionXZ)
                 : p.FacingXZ);
 
+        if (p.FeintPhase == DribbleFeintPhase.Sell && p.FeintSellDirXZ.LengthSquared() > 1e-4f)
+            desiredFace = p.FeintSellDirXZ;
+        else if (p.FeintPhase == DribbleFeintPhase.Exit && p.FeintExitDirXZ.LengthSquared() > 1e-4f)
+            desiredFace = p.FeintExitDirXZ;
+
         float currentAngle = MathF.Atan2(p.FacingXZ.Y, p.FacingXZ.X);
         float targetAngle = MathF.Atan2(desiredFace.Y, desiredFace.X);
         float angleDiff = WrapAngle(targetAngle - currentAngle);
         float speedRatio = new Vector2(p.Velocity.X, p.Velocity.Z).Length() / p.Attributes.MaxSprintSpeed;
-        float jockeyTurnMultiplier = isDefensiveJockey ? BallContactRules.JockeyTurnRateMultiplier : 1.0f;
-        float maxTurn = (p.Attributes.AgilityTurnRate * 1.25f * jockeyTurnMultiplier) * (1.0f - 0.25f * speedRatio) * dt;
+        float turnMultiplier = isRunningJockey
+            ? 1.20f
+            : isDefensiveJockey
+                ? BallContactRules.JockeyTurnRateMultiplier
+                : isCloseControl
+                    ? BallContactRules.CloseControlTurnRateMultiplier
+                    : (p.FeintPhase != DribbleFeintPhase.None ? 1.45f : 1.0f);
+        float maxTurn = (p.Attributes.AgilityTurnRate * 1.25f * turnMultiplier) * (1.0f - 0.25f * speedRatio) * dt;
         float newAngle = currentAngle + Math.Clamp(angleDiff, -maxTurn, maxTurn);
         p.FacingXZ = new Vector2(MathF.Cos(newAngle), MathF.Sin(newAngle));
 
@@ -492,8 +552,28 @@ public sealed class FootballerExecutionSystem
         if (moveInput.LengthSquared() > 1f)
             moveInput = Vector2.Normalize(moveInput);
 
+        if (p.FeintPhase == DribbleFeintPhase.Sell)
+        {
+            if (p.ActiveDribbleMove is DribbleKind.BodyFeintLeft or DribbleKind.BodyFeintRight)
+            {
+                // Drop shoulder and check stride into the sell angle without building heavy wrong-way
+                // momentum, keeping the carrier coiled to explode into the exit lane.
+                moveInput = moveInput.LengthSquared() > 1e-4f
+                    ? SimMath.SafeNormalize(moveInput * 0.80f + p.FeintSellDirXZ * 0.20f, p.FeintSellDirXZ)
+                    : p.FeintSellDirXZ * 0.55f;
+            }
+            else if (p.ActiveDribbleMove == DribbleKind.CutBack)
+            {
+                moveInput = p.FeintExitDirXZ * 0.35f;
+            }
+        }
+        else if (p.FeintPhase == DribbleFeintPhase.Exit && p.FeintExitDirXZ.LengthSquared() > 1e-4f)
+        {
+            moveInput = p.FeintExitDirXZ;
+        }
+
         float fatigueFactor = 0.68f + 0.32f * p.Stamina01;
-        float baseMaxSpeed = sprinting
+        float baseMaxSpeed = sprinting || p.FeintPhase == DribbleFeintPhase.Exit || p.KnockOnBurstTimer > 0f
             ? p.Attributes.MaxSprintSpeed * fatigueFactor
             : p.Attributes.MaxSprintSpeed * 0.75f * fatigueFactor;
 
@@ -502,17 +582,35 @@ public sealed class FootballerExecutionSystem
         // made every attack stall in midfield), while a pressed carrier can be caught.
         if (carryingBall)
         {
-            float dribbling01 = p.Attributes.Dribbling01;
-            baseMaxSpeed *= NearestOpponentDistance(players, p) <= BallContactRules.PressedDribbleRadiusMeters
-                ? (0.86f + 0.08f * dribbling01)
-                : (0.93f + 0.05f * dribbling01);
+            if (p.KnockOnBurstTimer > 0f)
+            {
+                baseMaxSpeed *= 0.98f;
+            }
+            else
+            {
+                float dribbling01 = p.Attributes.Dribbling01;
+                baseMaxSpeed *= NearestOpponentDistance(players, p) <= BallContactRules.PressedDribbleRadiusMeters
+                    ? (0.86f + 0.08f * dribbling01)
+                    : (0.93f + 0.05f * dribbling01);
+            }
         }
 
-        // Audit F18 & Batch 1.3: shielding on the ball slows the carrier to protect possession with the
-        // body; holding Shield off the ball enters the defensive jockey stance (0.80x speed, sharper
-        // facing turn and lateral/braking agility).
+        if (isCloseControl)
+            baseMaxSpeed *= BallContactRules.CloseControlSpeedFactor;
+
+        if (p.FeintPhase == DribbleFeintPhase.Sell)
+            baseMaxSpeed *= p.ActiveDribbleMove == DribbleKind.CutBack ? 0.35f : 0.78f;
+        else if (p.FeintPhase == DribbleFeintPhase.Exit && p.ActiveDribbleMove != DribbleKind.KnockOn)
+            baseMaxSpeed *= 1.06f;
+
+        // Audit F18, Batch 1.3 & FIFA Running Jockey: shielding on the ball slows the carrier to
+        // protect possession; off-ball Shield enters Jockey (0.80x) or Running Jockey with Sprint (0.90x).
         if (cmd.ShieldBall)
-            baseMaxSpeed *= isDefensiveJockey ? BallContactRules.JockeySpeedFactor : BallContactRules.ShieldSpeedFactor;
+        {
+            baseMaxSpeed *= isRunningJockey
+                ? BallContactRules.RunningJockeySpeedFactor
+                : (isDefensiveJockey ? BallContactRules.JockeySpeedFactor : BallContactRules.ShieldSpeedFactor);
+        }
 
         if (p.TackleRecoveryTimer > 0f)
             baseMaxSpeed *= 0.55f;
@@ -557,7 +655,12 @@ public sealed class FootballerExecutionSystem
 
                 if (receptionAssist is { } context && context.HumanPlayerId == p.Id)
                 {
-                    if (moveInput.LengthSquared() > 1e-4f)
+                    if (distToBallXZ <= 1.0f && cmd.DribbleIntent.IsOneShotMove)
+                    {
+                        // Queued first-touch feint/turn: never drag the human off their planned exit.
+                        assistBlend = 0f;
+                    }
+                    else if (moveInput.LengthSquared() > 1e-4f)
                     {
                         float directionAgreement = Vector2.Dot(Vector2.Normalize(moveInput), assistDir);
                         // Running away from the pass: the human declined the ball. Do nothing.
@@ -618,8 +721,11 @@ public sealed class FootballerExecutionSystem
         float jockeyAccelMultiplier = isDefensiveJockey && (isBraking || isLateralChange)
             ? BallContactRules.JockeyLateralAccelMultiplier
             : 1.0f;
+        float feintAccelMultiplier = p.FeintPhase == DribbleFeintPhase.Exit
+            ? 1.45f
+            : (p.FeintPhase == DribbleFeintPhase.Sell && p.ActiveDribbleMove == DribbleKind.CutBack ? 1.35f : 1.0f);
         float maxAccel = (isBraking ? p.Attributes.Acceleration * 1.45f : p.Attributes.Acceleration * 1.15f)
-                         * jockeyAccelMultiplier * p.Balance01;
+                         * jockeyAccelMultiplier * feintAccelMultiplier * p.Balance01;
         if (deltaLen > maxAccel * dt && deltaLen > 1e-5f)
             currentVelXZ += (deltaV / deltaLen) * (maxAccel * dt);
         else
@@ -675,6 +781,162 @@ public sealed class FootballerExecutionSystem
         nextPos.X = Math.Clamp(nextPos.X, -_pitch.HalfLength - 3.0f, _pitch.HalfLength + 3.0f);
         nextPos.Z = Math.Clamp(nextPos.Z, -_pitch.HalfWidth - 3.0f, _pitch.HalfWidth + 3.0f);
         p.Position = nextPos;
+    }
+
+    /// <summary>
+    /// Steps the carrier's physical dribble-move / body-feint state machine on live <paramref name="dt"/>
+    /// (Rule 5: cadence never slows timers). Moves only execute when the player controls the ball and
+    /// is off cooldown; defenders react solely through their own perception of the carrier's sell facing
+    /// and velocity.
+    /// </summary>
+    private static void StepDribbleMoveState(
+        FootballerState p,
+        in FootballerCommand cmd,
+        bool carryingBall,
+        float dt)
+    {
+        // Advance active feint / cut-back / knock-on phase timers.
+        if (p.FeintPhase != DribbleFeintPhase.None)
+        {
+            // Cancel cleanly if the carrier lost the ball (except KnockOn where the ball intentionally rolls ahead),
+            // entered recovery, or issued a deliberate kick.
+            if (p.TackleRecoveryTimer > 0f ||
+                cmd.KickType != KickIntentType.None ||
+                (!carryingBall && p.ActiveDribbleMove != DribbleKind.KnockOn))
+            {
+                p.ActiveDribbleMove = DribbleKind.None;
+                p.FeintPhase = DribbleFeintPhase.None;
+                p.FeintPhaseTimer = 0f;
+                p.FeintSideSign = 0f;
+                p.PendingDribbleMoveTouch = false;
+                return;
+            }
+
+            p.FeintPhaseTimer = MathF.Max(0f, p.FeintPhaseTimer - dt);
+            if (p.FeintPhase == DribbleFeintPhase.Sell && p.FeintPhaseTimer <= 0f)
+            {
+                // Transition Sell -> Exit: allow live steering during the sell window (human or AI)
+                // when the player actively steers Left Stick >= ~28 deg off the pre-feint travel line
+                // (so fake-right + hold forward still bursts cleanly into the opposite exit lane, while
+                // steering left or right during Sell lets a human pick the exact exit or hesitation).
+                Vector2 liveExit = p.FeintExitDirXZ;
+                if (cmd.DribbleIntent.ExitDirectionXZ.LengthSquared() > 1e-4f)
+                {
+                    liveExit = Vector2.Normalize(cmd.DribbleIntent.ExitDirectionXZ);
+                }
+                else if (p.ActiveDribbleMove != DribbleKind.CutBack && cmd.DesiredMoveDirectionXZ.LengthSquared() > 0.25f)
+                {
+                    Vector2 liveMove = Vector2.Normalize(cmd.DesiredMoveDirectionXZ);
+                    Vector2 preFeintForward = RotateVector2(p.FeintSellDirXZ, -p.FeintSideSign * (35f * MathF.PI / 180f));
+                    if (Vector2.Dot(liveMove, preFeintForward) < 0.88f)
+                        liveExit = liveMove;
+                }
+
+                if (p.ActiveDribbleMove != DribbleKind.CutBack && liveExit.LengthSquared() > 1e-4f)
+                    p.FeintExitDirXZ = liveExit;
+
+                float agilityNorm = Math.Clamp((p.Attributes.AgilityTurnRate - 7.2f) / 4.0f, 0f, 1f);
+                p.FeintPhase = DribbleFeintPhase.Exit;
+                p.FeintPhaseTimer = p.ActiveDribbleMove == DribbleKind.CutBack
+                    ? 0.22f
+                    : (0.30f - 0.06f * agilityNorm);
+                p.PendingDribbleMoveTouch = true;
+                p.Stamina01 = MathF.Max(0.15f, p.Stamina01 - 0.015f);
+            }
+            else if (p.FeintPhase == DribbleFeintPhase.Exit && p.FeintPhaseTimer <= 0f)
+            {
+                p.ActiveDribbleMove = DribbleKind.None;
+                p.FeintPhase = DribbleFeintPhase.None;
+                p.FeintPhaseTimer = 0f;
+                p.FeintSideSign = 0f;
+                p.PendingDribbleMoveTouch = false;
+            }
+            return;
+        }
+
+        // Start a new one-shot move when carrying the ball and off anti-spam cooldown.
+        DribbleIntent intent = cmd.DribbleIntent;
+        if (!carryingBall ||
+            !intent.IsOneShotMove ||
+            p.DribbleMoveCooldownTimer > 0f ||
+            p.TackleRecoveryTimer > 0f ||
+            p.KickRecoveryTimer > 0f ||
+            cmd.KickType != KickIntentType.None)
+        {
+            p.ActiveDribbleMove = carryingBall && intent.Kind == DribbleKind.CloseControl && !cmd.ShieldBall
+                ? DribbleKind.CloseControl
+                : DribbleKind.None;
+            return;
+        }
+
+        Vector2 baseForward = p.Velocity.X * p.Velocity.X + p.Velocity.Z * p.Velocity.Z > 0.64f
+            ? Vector2.Normalize(new Vector2(p.Velocity.X, p.Velocity.Z))
+            : (cmd.DesiredMoveDirectionXZ.LengthSquared() > 1e-4f
+                ? Vector2.Normalize(cmd.DesiredMoveDirectionXZ)
+                : SimMath.SafeNormalize(p.FacingXZ, new Vector2(1f, 0f)));
+        Vector2 requestedExit = intent.ExitDirectionXZ.LengthSquared() > 1e-4f
+            ? Vector2.Normalize(intent.ExitDirectionXZ)
+            : Vector2.Zero;
+        float agility01 = Math.Clamp((p.Attributes.AgilityTurnRate - 7.2f) / 4.0f, 0f, 1f);
+
+        switch (intent.Kind)
+        {
+            case DribbleKind.BodyFeintLeft:
+            case DribbleKind.BodyFeintRight:
+            {
+                float sideSign = intent.Kind == DribbleKind.BodyFeintRight ? 1f : -1f;
+                float sellAngle = sideSign * (35f * MathF.PI / 180f);
+                Vector2 sellDir = RotateVector2(baseForward, sellAngle);
+                Vector2 defaultExit = RotateVector2(baseForward, -sideSign * (60f * MathF.PI / 180f));
+
+                p.ActiveDribbleMove = intent.Kind;
+                p.FeintPhase = DribbleFeintPhase.Sell;
+                p.FeintPhaseTimer = 0.20f - 0.04f * agility01;
+                p.FeintSideSign = sideSign;
+                p.FeintSellDirXZ = sellDir;
+                p.FeintExitDirXZ = requestedExit.LengthSquared() > 1e-4f ? requestedExit : defaultExit;
+                p.DribbleMoveCooldownTimer = BallContactRules.DribbleMoveCooldownSeconds;
+                p.PendingDribbleMoveTouch = true;
+                break;
+            }
+            case DribbleKind.CutBack:
+            {
+                Vector2 exitDir = requestedExit.LengthSquared() > 1e-4f && Vector2.Dot(requestedExit, baseForward) < 0.1f
+                    ? requestedExit
+                    : -baseForward;
+                p.ActiveDribbleMove = DribbleKind.CutBack;
+                p.FeintPhase = DribbleFeintPhase.Sell;
+                p.FeintPhaseTimer = 0.14f;
+                p.FeintSideSign = 0f;
+                p.FeintSellDirXZ = baseForward;
+                p.FeintExitDirXZ = exitDir;
+                p.DribbleMoveCooldownTimer = BallContactRules.DribbleMoveCooldownSeconds;
+                p.PendingDribbleMoveTouch = true;
+                break;
+            }
+            case DribbleKind.KnockOn:
+            {
+                Vector2 exitDir = requestedExit.LengthSquared() > 1e-4f ? requestedExit : baseForward;
+                p.ActiveDribbleMove = DribbleKind.KnockOn;
+                p.FeintPhase = DribbleFeintPhase.Exit;
+                p.FeintPhaseTimer = 0.22f;
+                p.FeintSideSign = 0f;
+                p.FeintSellDirXZ = exitDir;
+                p.FeintExitDirXZ = exitDir;
+                p.KnockOnBurstTimer = BallContactRules.KnockOnBurstSeconds;
+                p.DribbleMoveCooldownTimer = BallContactRules.DribbleMoveCooldownSeconds;
+                p.PendingDribbleMoveTouch = true;
+                p.Stamina01 = MathF.Max(0.15f, p.Stamina01 - 0.015f);
+                break;
+            }
+        }
+    }
+
+    private static Vector2 RotateVector2(Vector2 v, float radians)
+    {
+        float cos = MathF.Cos(radians);
+        float sin = MathF.Sin(radians);
+        return new Vector2(v.X * cos - v.Y * sin, v.X * sin + v.Y * cos);
     }
 
     /// <summary>Planar distance to the nearest active opponent (for the pressed-carrier slow-down).</summary>
@@ -972,7 +1234,8 @@ public sealed class FootballerExecutionSystem
 
             bool wantsImmediateStrike = p.LastCommand.KickType != KickIntentType.None ||
                                         p.LastCommand.RequestTackle ||
-                                        keeperMayHandle;
+                                        keeperMayHandle ||
+                                        p.PendingDribbleMoveTouch;
             if (!isReflexShotBlock && !wantsImmediateStrike && p.DribbleTouchTimer > 0f && ball.LastTouchedByPlayerId == p.Id)
                 continue;
 
@@ -1085,6 +1348,28 @@ public sealed class FootballerExecutionSystem
                         exposurePenalty = 0.14f;
                 }
 
+                float closeControlBonus = controlledCarrier.LastCommand.DribbleIntent.Kind == DribbleKind.CloseControl &&
+                                          !controlledCarrier.LastCommand.ShieldBall
+                    ? 0.10f
+                    : 0f;
+                float feintExitBonus = 0f;
+                if (controlledCarrier.FeintPhase == DribbleFeintPhase.Exit &&
+                    controlledCarrier.ActiveDribbleMove is DribbleKind.BodyFeintLeft or DribbleKind.BodyFeintRight or DribbleKind.CutBack &&
+                    controlledCarrier.FeintSellDirXZ.LengthSquared() > 1e-4f)
+                {
+                    Vector2 tacklerVelXZ = new(bestChallenger.Velocity.X, bestChallenger.Velocity.Z);
+                    if (tacklerVelXZ.LengthSquared() > 0.25f)
+                    {
+                        Vector2 tacklerVelDir = Vector2.Normalize(tacklerVelXZ);
+                        if (Vector2.Dot(tacklerVelDir, controlledCarrier.FeintSellDirXZ) > 0.25f)
+                            feintExitBonus = 0.18f;
+                    }
+                    else
+                    {
+                        feintExitBonus = 0.08f;
+                    }
+                }
+
                 float agilityNorm = Math.Clamp((controlledCarrier.Attributes.AgilityTurnRate - 7.2f) / 4.0f, 0f, 1f);
                 float tacklerEffectiveBalance = bestChallenger.Balance01 * bestChallenger.Attributes.Balance01;
                 float carrierEffectiveBalance = controlledCarrier.Balance01 * controlledCarrier.Attributes.Balance01;
@@ -1100,6 +1385,8 @@ public sealed class FootballerExecutionSystem
                                           + 0.15f * controlledCarrier.Attributes.Strength01
                                           + 0.10f * agilityNorm
                                           + shieldBonus
+                                          + closeControlBonus
+                                          + feintExitBonus
                                           - exposurePenalty;
                 float margin = tacklerPower - carrierResistance + rng.NextRange(-0.13f, 0.13f);
 
@@ -1734,12 +2021,13 @@ public sealed class FootballerExecutionSystem
         }
 
         // Case 3: controlled touch — a cushioned first touch and a dribble that keeps the ball at
-        // the feet. A plain touch used to teleport the ball up to 1.2 m toward a "sweet spot" and
-        // hand it the carrier's whole speed plus a 2.6 m/s spring kick; that read as the AI kicking
-        // the ball away on its first touch and made the ball jitter whenever players converged.
+        // the feet, plus physical dribble moves (CloseControl, BodyFeint, CutBack, KnockOn).
         bool isMoving = cmd.DesiredMoveDirectionXZ.LengthSquared() > 1e-4f;
+        bool isCloseControlDribble = player.FeintPhase == DribbleFeintPhase.None &&
+                                     cmd.DribbleIntent.Kind == DribbleKind.CloseControl &&
+                                     !cmd.ShieldBall;
         Vector2 controlDirXZ = isMoving ? Vector2.Normalize(cmd.DesiredMoveDirectionXZ) : player.FacingXZ;
-        float sweetSpotLeadDist = !isMoving
+        float sweetSpotLeadDist = !isMoving || isCloseControlDribble
             ? 0.30f
             : (cmd.Sprint ? 0.53f + (1.0f - player.Attributes.Dribbling01) * 0.14f : 0.42f);
 
@@ -1830,13 +2118,130 @@ public sealed class FootballerExecutionSystem
                 ? $"FirstTouchCushion:{receptionIntent.Describe()}"
                 : "FirstTouchCushion";
         }
+        else if (player.FeintPhase != DribbleFeintPhase.None)
+        {
+            // Batch 2.2: physical dribble-move / feint ball touches.
+            Vector2 moveExitDir = player.FeintExitDirXZ.LengthSquared() > 1e-4f
+                ? Vector2.Normalize(player.FeintExitDirXZ)
+                : controlDirXZ;
+            float dribbling01 = player.Attributes.Dribbling01;
+
+            if (player.ActiveDribbleMove == DribbleKind.KnockOn)
+            {
+                if (player.PendingDribbleMoveTouch)
+                {
+                    float pushSpeed = Math.Clamp(playerVelXZ.Length() + 2.8f + 1.0f * dribbling01, 5.5f, 12.2f);
+                    // Trim push speed slightly when heading close to a pitch boundary so knock-ons stay playable.
+                    float distToX = _pitch.HalfLength - MathF.Abs(ballXZ.X + moveExitDir.X * 2.0f);
+                    float distToZ = _pitch.HalfWidth - MathF.Abs(ballXZ.Y + moveExitDir.Y * 2.0f);
+                    float boundaryClearance = MathF.Min(distToX, distToZ);
+                    if (boundaryClearance < 2.5f)
+                        pushSpeed *= Math.Clamp(0.55f + 0.18f * boundaryClearance, 0.50f, 1.0f);
+
+                    Vector2 knockVel = moveExitDir * pushSpeed;
+                    ball.Velocity = new Vector3(knockVel.X, MathF.Min(ball.Velocity.Y * 0.10f, 0.18f), knockVel.Y);
+                    Vector2 leadNudge = ClampVectorLength((playerXZ + moveExitDir * 0.65f) - ballXZ, 0.25f);
+                    ball.Position = new Vector3(ballXZ.X + leadNudge.X, MathF.Min(ball.Position.Y, 0.15f), ballXZ.Y + leadNudge.Y);
+                    player.DribbleTouchTimer = 0.22f;
+                    player.PendingDribbleMoveTouch = false;
+                    player.LastExecutionDiagnostic = "KnockOn";
+                    controlDirXZ = moveExitDir;
+                }
+                else
+                {
+                    // Let the knock-on ball run ahead during its burst window without pulling it back.
+                    player.DribbleTouchTimer = 0.06f;
+                    player.LastExecutionDiagnostic = "KnockOnChase";
+                }
+            }
+            else if (player.ActiveDribbleMove == DribbleKind.CutBack)
+            {
+                if (player.FeintPhase == DribbleFeintPhase.Sell)
+                {
+                    Vector2 brakeVel = playerVelXZ * 0.20f + moveExitDir * 0.65f;
+                    ball.Velocity = new Vector3(brakeVel.X, MathF.Min(ball.Velocity.Y * 0.08f, 0.15f), brakeVel.Y);
+                    Vector2 dragSpot = playerXZ + moveExitDir * 0.30f;
+                    Vector2 dragCorrection = ClampVectorLength(dragSpot - ballXZ, 0.18f);
+                    ball.Position = new Vector3(ballXZ.X + dragCorrection.X, MathF.Min(ball.Position.Y, 0.15f), ballXZ.Y + dragCorrection.Y);
+                    player.DribbleTouchTimer = 0.05f;
+                    player.PendingDribbleMoveTouch = false;
+                    player.LastExecutionDiagnostic = "CutBackPlant";
+                }
+                else
+                {
+                    float dragSpeed = player.PendingDribbleMoveTouch
+                        ? (3.4f + 1.4f * dribbling01)
+                        : MathF.Max(playerVelXZ.Length() + 1.2f, 2.8f);
+                    Vector2 dragVel = moveExitDir * dragSpeed;
+                    ball.Velocity = new Vector3(dragVel.X, MathF.Min(ball.Velocity.Y * 0.10f, 0.16f), dragVel.Y);
+                    Vector2 dragSpot = playerXZ + moveExitDir * 0.45f;
+                    Vector2 dragCorrection = ClampVectorLength(dragSpot - ballXZ, 0.18f);
+                    ball.Position = new Vector3(ballXZ.X + dragCorrection.X, MathF.Min(ball.Position.Y, 0.15f), ballXZ.Y + dragCorrection.Y);
+                    player.DribbleTouchTimer = player.PendingDribbleMoveTouch ? 0.12f : 0.04f;
+                    player.PendingDribbleMoveTouch = false;
+                    player.LastExecutionDiagnostic = "CutBackExit";
+                    controlDirXZ = moveExitDir;
+                }
+            }
+            else
+            {
+                // BodyFeintLeft / BodyFeintRight
+                if (player.FeintPhase == DribbleFeintPhase.Sell)
+                {
+                    Vector2 sellDir = player.FeintSellDirXZ.LengthSquared() > 1e-4f
+                        ? Vector2.Normalize(player.FeintSellDirXZ)
+                        : controlDirXZ;
+                    Vector2 sellSide = new(-sellDir.Y, sellDir.X);
+                    Vector2 sellSpot = playerXZ + sellDir * 0.36f + sellSide * (player.FeintSideSign * 0.18f);
+                    Vector2 toSellSpot = sellSpot - ballXZ;
+                    Vector2 sellVel = ClampVectorLength(playerVelXZ * 0.85f + ClampVectorLength(toSellSpot * 6.5f, 2.4f),
+                        playerVelXZ.Length() + 2.4f);
+                    ball.Velocity = new Vector3(sellVel.X, MathF.Min(ball.Velocity.Y * 0.10f, 0.16f), sellVel.Y);
+                    Vector2 correction = ClampVectorLength(toSellSpot, 0.14f);
+                    ball.Position = new Vector3(ballXZ.X + correction.X, MathF.Min(ball.Position.Y, 0.15f), ballXZ.Y + correction.Y);
+                    player.DribbleTouchTimer = 0.04f;
+                    player.PendingDribbleMoveTouch = false;
+                    player.LastExecutionDiagnostic = "BodyFeintSell";
+                    controlDirXZ = sellDir;
+                }
+                else
+                {
+                    if (player.PendingDribbleMoveTouch)
+                    {
+                        float exitSpeed = Math.Clamp(
+                            MathF.Max(playerVelXZ.Length() * 0.65f, 3.4f) + 1.7f + 1.5f * dribbling01,
+                            4.5f, 8.8f);
+                        Vector2 exitVel = moveExitDir * exitSpeed;
+                        ball.Velocity = new Vector3(exitVel.X, MathF.Min(ball.Velocity.Y * 0.10f, 0.18f), exitVel.Y);
+                        Vector2 exitSpot = playerXZ + moveExitDir * 0.50f;
+                        Vector2 correction = ClampVectorLength(exitSpot - ballXZ, 0.20f);
+                        ball.Position = new Vector3(ballXZ.X + correction.X, MathF.Min(ball.Position.Y, 0.15f), ballXZ.Y + correction.Y);
+                        player.DribbleTouchTimer = 0.14f;
+                        player.PendingDribbleMoveTouch = false;
+                        player.LastExecutionDiagnostic = "BodyFeintExit";
+                    }
+                    else
+                    {
+                        Vector2 exitSpot = playerXZ + moveExitDir * 0.42f;
+                        Vector2 toExit = exitSpot - ballXZ;
+                        Vector2 spring = ClampVectorLength(toExit * 6.5f, 2.8f);
+                        Vector2 targetVel = ClampVectorLength(playerVelXZ + spring, playerVelXZ.Length() + 2.8f);
+                        ball.Velocity = new Vector3(targetVel.X, MathF.Min(ball.Velocity.Y * 0.12f, 0.18f), targetVel.Y);
+                        Vector2 correction = ClampVectorLength(toExit, 0.12f);
+                        ball.Position = new Vector3(ballXZ.X + correction.X, MathF.Min(ball.Position.Y, 0.15f), ballXZ.Y + correction.Y);
+                        player.DribbleTouchTimer = 0.04f;
+                        player.LastExecutionDiagnostic = "BodyFeintExit";
+                    }
+                    controlDirXZ = moveExitDir;
+                }
+            }
+        }
         else
         {
-            // Dribble touch: a spring that keeps the ball inside a short carry distance. The result
-            // is capped so a touch can never launch the ball faster than the player plus the spring
-            // allowance — the ball has to stay *with* the dribbler, not race ahead of them.
-            const float springGain = 6.0f;
-            const float maxSpringSpeed = 2.6f;
+            // Dribble touch: a spring that keeps the ball inside a short carry distance. CloseControl
+            // tightens the spring and lead so pivots stay glued to the carrier's boots.
+            float springGain = isCloseControlDribble ? 7.5f : 6.0f;
+            float maxSpringSpeed = isCloseControlDribble ? 3.0f : 2.6f;
             Vector2 spring = ClampVectorLength(toSweetSpot * springGain, maxSpringSpeed);
             Vector2 targetVel = ClampVectorLength(
                 playerVelXZ + spring, playerVelXZ.Length() + maxSpringSpeed);
@@ -1846,8 +2251,10 @@ public sealed class FootballerExecutionSystem
             Vector2 correction = ClampVectorLength(toSweetSpot, 0.10f);
             ball.Position = new Vector3(ballXZ.X + correction.X, MathF.Min(ball.Position.Y, 0.15f), ballXZ.Y + correction.Y);
 
-            player.DribbleTouchTimer = 0.04f;
-            player.LastExecutionDiagnostic = cmd.Sprint ? "SprintDribble" : "CloseDribble";
+            player.DribbleTouchTimer = isCloseControlDribble ? 0.035f : 0.04f;
+            player.LastExecutionDiagnostic = isCloseControlDribble
+                ? "CloseControl"
+                : (cmd.Sprint ? "SprintDribble" : "CloseDribble");
         }
 
         ball.AngularVelocity = new Vector3(controlDirXZ.Y * 6f, 0f, -controlDirXZ.X * 6f);

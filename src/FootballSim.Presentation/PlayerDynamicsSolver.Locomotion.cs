@@ -203,6 +203,34 @@ public sealed partial class PlayerDynamicsSolver
     /// <summary>Half-life of the smoothed backpedal / lateral jockey blend.</summary>
     private const float JockeyBlendHalfLifeSeconds = 0.12f;
 
+    // --- Feint / close-control / missed-tackle stumble tuning (Batch 2.4) --------------------
+    /// <summary>Shoulder-drop crouch during a body-feint sell phase, in metres.</summary>
+    private const float FeintSellCrouchMeters = 0.09f;
+
+    /// <summary>Torso roll during a body-feint sell phase, in radians (+/-14 deg).</summary>
+    private static readonly float FeintSellRollRadians = SpringMath.DegToRad(14f);
+
+    /// <summary>Waist twist during a body-feint sell phase, in radians (+/-18 deg).</summary>
+    private static readonly float FeintSellYawRadians = SpringMath.DegToRad(18f);
+
+    /// <summary>Explosive forward pitch during a feint exit burst, in radians.</summary>
+    private static readonly float FeintExitLeanRadians = SpringMath.DegToRad(11f);
+
+    /// <summary>Counter-bank roll into the exit lane during a body-feint exit, in radians.</summary>
+    private static readonly float FeintExitCounterRollRadians = SpringMath.DegToRad(10f);
+
+    /// <summary>Tighter technical-dribble crouch during held CloseControl, in metres.</summary>
+    private const float CloseControlCrouchMeters = 0.04f;
+
+    /// <summary>Stride shortening factor during held CloseControl.</summary>
+    private const float CloseControlStrideFactor = 0.75f;
+
+    /// <summary>Forward stumble lean during missed-tackle recovery, in radians.</summary>
+    private static readonly float MissedTackleStumbleLeanRadians = SpringMath.DegToRad(12f);
+
+    /// <summary>Stumble drop during missed-tackle recovery, in metres.</summary>
+    private const float MissedTackleStumbleCrouchMeters = 0.07f;
+
     // --- State --------------------------------------------------------------------------------
     /// <summary>
     /// Distance-integrated gait phase in radians. Rises by one turn per stride cycle, so integrating it as
@@ -261,6 +289,7 @@ public sealed partial class PlayerDynamicsSolver
         AddJockey(_jockeyBlend, ref targets);
         AddDribbleRhythm(in input, ref targets);
         AddShieldStance(shielding, ref targets);
+        AddDribbleMoveAndStumblePoses(in input, ref targets);
     }
 
     /// <summary>
@@ -400,6 +429,8 @@ public sealed partial class PlayerDynamicsSolver
         float strideLength = SpringMath.Lerp(
             WalkStrideLengthMeters, SprintStrideLengthMeters, sprint01);
         strideLength *= SpringMath.Lerp(1f, JockeyStrideShortening, jockeyBlend);
+        if (input.Player.ActiveDribbleMove == DribbleKind.CloseControl)
+            strideLength *= CloseControlStrideFactor;
         _stridePhase = SpringMath.WrapAngle(
             _stridePhase + _speedXZ / strideLength * SpringMath.TwoPi * _dt);
 
@@ -500,6 +531,75 @@ public sealed partial class PlayerDynamicsSolver
         targets.SquashY -= ShieldSquash;
         targets.TorsoPitch -= ShieldTorsoPitchRadians;
         targets.HandReach += ShieldHandSpread;
+    }
+
+    /// <summary>
+    /// Batch 2.4: read-only procedural silhouette cues for body feints (shoulder-drop sell and explosive
+    /// counter-bank exit), cut-back plants, held close-control crouch, and missed-tackle stumble recovery.
+    /// Reads simulation state without consuming RNG or mutating gameplay.
+    /// </summary>
+    private void AddDribbleMoveAndStumblePoses(in PlayerDynamicsInput input, ref ChannelTargets targets)
+    {
+        FootballerState p = input.Player;
+
+        if (p.FeintPhase == DribbleFeintPhase.Sell)
+        {
+            if (p.ActiveDribbleMove is DribbleKind.BodyFeintLeft or DribbleKind.BodyFeintRight)
+            {
+                float side = p.FeintSideSign != 0f ? p.FeintSideSign : 1f;
+                targets.BodyOffsetY -= FeintSellCrouchMeters;
+                targets.SquashY -= 0.04f;
+                targets.TorsoRoll += FeintSellRollRadians * side;
+                targets.LeanRoll += FeintSellRollRadians * 0.45f * side;
+                targets.TorsoYaw += FeintSellYawRadians * side;
+                // Plant outside boot to telegraph the dummy clearly from the broadcast camera.
+                if (side > 0f)
+                    targets.RightFootSwing += 0.14f;
+                else
+                    targets.LeftFootSwing += 0.14f;
+            }
+            else if (p.ActiveDribbleMove == DribbleKind.CutBack)
+            {
+                targets.BodyOffsetY -= FeintSellCrouchMeters * 1.15f;
+                targets.SquashY -= 0.05f;
+                targets.LeanPitch += SpringMath.DegToRad(10f);
+            }
+        }
+        else if (p.FeintPhase == DribbleFeintPhase.Exit)
+        {
+            float side = p.FeintSideSign;
+            targets.LeanPitch -= FeintExitLeanRadians;
+            if (side != 0f)
+            {
+                targets.LeanRoll -= FeintExitCounterRollRadians * side;
+                targets.TorsoRoll -= FeintExitCounterRollRadians * 0.65f * side;
+            }
+
+            if (_pendingCollection)
+            {
+                float kickSide = side != 0f
+                    ? -side
+                    : (p.Attributes.PreferredFoot == Footedness.Right ? 1f : -1f);
+                targets.KickFootSide = kickSide;
+                SnapKickFoot(DribbleFlickSwingMeters * 1.45f, DribbleFlickLiftMeters * 1.35f);
+                SnapTorsoYaw(DribbleFlickYawRadians * 1.35f * kickSide);
+            }
+        }
+        else if (p.ActiveDribbleMove == DribbleKind.CloseControl && input.ControlsBall)
+        {
+            targets.BodyOffsetY -= CloseControlCrouchMeters;
+            targets.TorsoPitch -= SpringMath.DegToRad(3.5f);
+        }
+
+        // Over-extended stumble lean when a defender misses a lunge (TackleRecoveryTimer 0.20..0.38 s).
+        if (p.TackleRecoveryTimer > 0.20f)
+        {
+            float stumble01 = SpringMath.Clamp01((p.TackleRecoveryTimer - 0.20f) / 0.18f);
+            targets.BodyOffsetY -= MissedTackleStumbleCrouchMeters * stumble01;
+            targets.LeanPitch -= MissedTackleStumbleLeanRadians * stumble01;
+            targets.TorsoPitch -= SpringMath.DegToRad(6f) * stumble01;
+            targets.SquashY -= 0.035f * stumble01;
+        }
     }
 
     /// <summary>
