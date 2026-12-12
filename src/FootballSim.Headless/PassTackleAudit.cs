@@ -93,6 +93,11 @@ internal static class PassTackleAudit
         // Tackle diagnostics
         int totalTacklesOnCarrier = 0;
         int tacklesOnLooseOrPass = 0;
+        int tackleCleanWinsOnCarrier = 0;
+        int tackleSpillsOnCarrier = 0;
+        int tackleMissedLungesOnCarrier = 0;
+        int rearShieldTackleAttempts = 0;
+        int rearShieldCleanDispossessions = 0;
         var tackleByAction = new Dictionary<string, int>(StringComparer.Ordinal);
         int holdInstant0to5 = 0, holdEarly6to20 = 0, holdMid21to45 = 0, holdLong46Plus = 0;
         int hadAnyPassCandidate = 0, hadGoodPassOver040 = 0, hadSafePassOver030 = 0, noPassCandidate = 0;
@@ -102,7 +107,24 @@ internal static class PassTackleAudit
         int carryScoreBeatBestPass = 0;
         var tackleSamples = new List<string>(64);
 
+        // Batch 5.1: Dribble-move, role hold-time, and OneTwo diagnostics
+        int closeControlTicks = 0;
+        int bodyFeintAttempts = 0;
+        int cutBackAttempts = 0;
+        int knockOnAttempts = 0;
+        int takeOnBeats = 0;
+        var dribbleMovesByRole = new Dictionary<TacticalRole, int>();
+        var roleHoldTicksSum = new Dictionary<TacticalRole, long>();
+        var roleHoldSpells = new Dictionary<TacticalRole, int>();
+        int prevFeintOwnerId = -1;
+        DribbleKind prevFeintKind = DribbleKind.None;
+        bool activeTakeOnSpell = false;
+        int activeTakeOnCarrierId = -1;
+        int activeTakeOnStartTick = -1;
+        TeamId activeTakeOnTeam = default;
+
         int prevCarrierId = -1;
+        TacticalRole prevCarrierRole = default;
         int carrierHoldTicks = 0;
         string prevCarrierAction = "None";
         float prevCarrierCommitRem = 0f;
@@ -170,6 +192,15 @@ internal static class PassTackleAudit
             if (prog) Apply(progressiveBucket);
         }
 
+        void CloseCarrierHoldSpell()
+        {
+            if (prevCarrierId > 0 && carrierHoldTicks > 0)
+            {
+                roleHoldTicksSum[prevCarrierRole] = roleHoldTicksSum.GetValueOrDefault(prevCarrierRole) + carrierHoldTicks;
+                roleHoldSpells[prevCarrierRole] = roleHoldSpells.GetValueOrDefault(prevCarrierRole) + 1;
+            }
+        }
+
         for (int t = 0; t < maxTicks; t++)
         {
             BallPossessionSnapshot prePoss = engine.Possession;
@@ -181,7 +212,10 @@ internal static class PassTackleAudit
                 }
                 else
                 {
+                    CloseCarrierHoldSpell();
                     prevCarrierId = cid;
+                    FootballerState? newCarrier = FindPlayer(engine.Players, cid);
+                    prevCarrierRole = newCarrier?.Role ?? default;
                     carrierHoldTicks = 1;
                 }
 
@@ -198,6 +232,7 @@ internal static class PassTackleAudit
             }
             else
             {
+                CloseCarrierHoldSpell();
                 prevCarrierId = -1;
                 carrierHoldTicks = 0;
                 prevCarrierAction = "None";
@@ -216,7 +251,94 @@ internal static class PassTackleAudit
                     RecordPassFailure(activePass, "Out/Exp", $"phase={engine.Rules.Phase} after {passFlightTicks / 60f:F2}s");
                     activePass = null;
                 }
+                activeTakeOnSpell = false;
                 continue;
+            }
+
+            // Batch 5.1: track physical dribble moves & successful 1v1 take-on beats.
+            BallPossessionSnapshot postPoss = engine.Possession;
+            if (postPoss.State == BallControlState.Controlled && postPoss.ControllingPlayerId is int liveCid)
+            {
+                FootballerState? liveCarrier = FindPlayer(engine.Players, liveCid);
+                if (liveCarrier is not null)
+                {
+                    if (liveCarrier.ActiveDribbleMove == DribbleKind.CloseControl)
+                        closeControlTicks++;
+
+                    bool isOneShot = liveCarrier.ActiveDribbleMove is DribbleKind.BodyFeintLeft
+                        or DribbleKind.BodyFeintRight
+                        or DribbleKind.CutBack
+                        or DribbleKind.KnockOn;
+                    if (isOneShot && (liveCid != prevFeintOwnerId || liveCarrier.ActiveDribbleMove != prevFeintKind))
+                    {
+                        if (liveCarrier.ActiveDribbleMove is DribbleKind.BodyFeintLeft or DribbleKind.BodyFeintRight)
+                            bodyFeintAttempts++;
+                        else if (liveCarrier.ActiveDribbleMove == DribbleKind.CutBack)
+                            cutBackAttempts++;
+                        else if (liveCarrier.ActiveDribbleMove == DribbleKind.KnockOn)
+                            knockOnAttempts++;
+
+                        dribbleMovesByRole[liveCarrier.Role] = dribbleMovesByRole.GetValueOrDefault(liveCarrier.Role) + 1;
+                        prevFeintOwnerId = liveCid;
+                        prevFeintKind = liveCarrier.ActiveDribbleMove;
+                        activeTakeOnSpell = true;
+                        activeTakeOnCarrierId = liveCid;
+                        activeTakeOnStartTick = tick;
+                        activeTakeOnTeam = liveCarrier.Team;
+                    }
+                    else if (!isOneShot && liveCid == prevFeintOwnerId)
+                    {
+                        prevFeintKind = DribbleKind.None;
+                    }
+                }
+            }
+            else
+            {
+                prevFeintOwnerId = -1;
+                prevFeintKind = DribbleKind.None;
+            }
+
+            if (activeTakeOnSpell)
+            {
+                if (postPoss.PossessionTeam != activeTakeOnTeam)
+                {
+                    activeTakeOnSpell = false;
+                }
+                else if (tick - activeTakeOnStartTick >= 35)
+                {
+                    // Retained team possession cleanly >= 0.58 s after executing a 1v1 move without losing the ball.
+                    if (postPoss.PossessionTeam == activeTakeOnTeam)
+                        takeOnBeats++;
+                    activeTakeOnSpell = false;
+                }
+            }
+
+            // Batch 5.1: count missed standing tackle lunges against controlled carriers (including rear-shield resists).
+            IReadOnlyList<BallContactAttempt> attempts = engine.LastContactAttempts;
+            for (int ai = 0; ai < attempts.Count; ai++)
+            {
+                BallContactAttempt att = attempts[ai];
+                if (att.Tick != tick || !att.WantedTackle || att.Reason != ContactRejectionReason.TackleMissed)
+                    continue;
+                if (prePoss.State == BallControlState.Controlled &&
+                    prePoss.ControllingPlayerId is int missVictimId &&
+                    prePoss.PossessionTeam != att.Team)
+                {
+                    tackleMissedLungesOnCarrier++;
+                    FootballerState? missVictim = FindPlayer(engine.Players, missVictimId);
+                    FootballerState? missTackler = FindPlayer(engine.Players, att.PlayerId);
+                    if (missVictim is not null && missTackler is not null && missVictim.LastCommand.ShieldBall)
+                    {
+                        Vector2 toT = new(missTackler.Position.X - missVictim.Position.X, missTackler.Position.Z - missVictim.Position.Z);
+                        float d = toT.Length();
+                        if (d > 1e-4f)
+                        {
+                            float dot = Math.Clamp(Vector2.Dot(missVictim.FacingXZ, toT / d), -1f, 1f);
+                            if (MathF.Acos(dot) * (180f / MathF.PI) > 120f)
+                                rearShieldTackleAttempts++;
+                        }
+                    }
+                }
             }
 
             if (activePass is not null)
@@ -377,6 +499,8 @@ internal static class PassTackleAudit
                         prePoss.PossessionTeam != c.Team)
                     {
                         totalTacklesOnCarrier++;
+                        if (c.IsSpill) tackleSpillsOnCarrier++;
+                        else tackleCleanWinsOnCarrier++;
                         FootballerState? victim = FindPlayer(engine.Players, victimId);
                         FootballerState? tackler = FindPlayer(engine.Players, c.PlayerId);
 
@@ -455,7 +579,15 @@ internal static class PassTackleAudit
                                 angleDeg = MathF.Acos(dot) * (180f / MathF.PI);
                                 if (angleDeg <= 60f) tacklerFromFront++;
                                 else if (angleDeg <= 120f) tacklerFromSide++;
-                                else tacklerFromBehind++;
+                                else
+                                {
+                                    tacklerFromBehind++;
+                                    if (victim.LastCommand.ShieldBall)
+                                    {
+                                        rearShieldTackleAttempts++;
+                                        if (!c.IsSpill) rearShieldCleanDispossessions++;
+                                    }
+                                }
                             }
 
                             if (chosenCarryDir is Vector2 cd && cd.LengthSquared() > 1e-4f)
@@ -512,11 +644,22 @@ internal static class PassTackleAudit
             }
         }
 
+        CloseCarrierHoldSpell();
+
+        float totalMinutes = MathF.Max(0.1f, (halfSeconds * 2f) / 60f);
+        float passesPerMin = allBucket.Attempted / totalMinutes;
+        int totalCarrierTackleDuels = tackleCleanWinsOnCarrier + tackleSpillsOnCarrier + tackleMissedLungesOnCarrier;
+        float cleanWinPct = totalCarrierTackleDuels > 0 ? 100f * tackleCleanWinsOnCarrier / totalCarrierTackleDuels : 0f;
+        float spillPct = totalCarrierTackleDuels > 0 ? 100f * tackleSpillsOnCarrier / totalCarrierTackleDuels : 0f;
+        float missedPct = totalCarrierTackleDuels > 0 ? 100f * tackleMissedLungesOnCarrier / totalCarrierTackleDuels : 0f;
+        float rearShieldDispossessPct = rearShieldTackleAttempts > 0 ? 100f * rearShieldCleanDispossessions / rearShieldTackleAttempts : 0f;
+
         Console.WriteLine($"=== Pass & Tackle Diagnostic Audit ({halfSeconds * 2f:F0}s, seed {seed}, {SimulationVersion.Tag}) ===");
         Console.WriteLine();
         Console.WriteLine("--- PASS BREAKDOWN ---");
         PrintPassRow("ALL PASSES", allBucket);
         PrintPassRow("PROGRESSIVE (>=4m)", progressiveBucket);
+        Console.WriteLine($"Tempo: {passesPerMin:F1} passes/min | OneTwo: published={engine.Communication.Combinations.CountOfPublished(CombinationKind.OneTwo)}, continued={engine.Communication.Combinations.CountOfContinued(CombinationKind.OneTwo)}");
         Console.WriteLine();
         Console.WriteLine($"{"Tag",-18} {"Att",4} {"Comp",4} {"Pct",6} | {"Close",5} {"MidLn",5} {"Arriv",5} {"RollP",5} {"GK",4} {"Out",4}");
         foreach (KeyValuePair<string, PassBucket> kv in byTag.OrderByDescending(k => k.Value.Attempted))
@@ -533,7 +676,9 @@ internal static class PassTackleAudit
         foreach (string s in failedSamples) Console.WriteLine(s);
 
         Console.WriteLine();
-        Console.WriteLine("--- TACKLE BREAKDOWN ---");
+        Console.WriteLine("--- TACKLE & DUEL BREAKDOWN ---");
+        Console.WriteLine($"Carrier tackle duels   : total={totalCarrierTackleDuels} | CleanWin={tackleCleanWinsOnCarrier} ({cleanWinPct:F1}%) | Spill={tackleSpillsOnCarrier} ({spillPct:F1}%) | MissedLunge={tackleMissedLungesOnCarrier} ({missedPct:F1}%)");
+        Console.WriteLine($"Rear (>120d) on Shield : cleanDispossessions={rearShieldCleanDispossessions}/{rearShieldTackleAttempts} ({rearShieldDispossessPct:F1}%)");
         Console.WriteLine($"Executed tackles on controlled carrier: {totalTacklesOnCarrier} (plus {tacklesOnLooseOrPass} on loose/in-flight balls)");
         Console.WriteLine($"Hold duration at tackle: 0-5t={holdInstant0to5} | 6-20t={holdEarly6to20} | 21-45t={holdMid21to45} | 46+t={holdLong46Plus}");
         Console.WriteLine($"Pass availability      : anyPass={hadAnyPassCandidate} (>=0.30={hadSafePassOver030}, >=0.40={hadGoodPassOver040}) | NO pass={noPassCandidate} | Carry>BestPass={carryScoreBeatBestPass}");
@@ -542,6 +687,24 @@ internal static class PassTackleAudit
         Console.WriteLine("Victim action at tackle:");
         foreach (KeyValuePair<string, int> kv in tackleByAction.OrderByDescending(k => k.Value))
             Console.WriteLine($"  {kv.Key,-22}: {kv.Value}");
+
+        Console.WriteLine();
+        Console.WriteLine("--- DRIBBLE MOVES & ROLE HOLD TIME ---");
+        Console.WriteLine($"Moves: BodyFeint={bodyFeintAttempts} | CutBack={cutBackAttempts} | KnockOn={knockOnAttempts} | CloseControlTicks={closeControlTicks} | TakeOnBeats={takeOnBeats}");
+        if (dribbleMovesByRole.Count > 0)
+        {
+            Console.WriteLine("1v1 Moves by role: " + string.Join(", ",
+                dribbleMovesByRole.OrderByDescending(kv => kv.Value).Select(kv => $"{kv.Key}={kv.Value}")));
+        }
+        if (roleHoldSpells.Count > 0)
+        {
+            Console.WriteLine("Mean hold duration by role:");
+            foreach (KeyValuePair<TacticalRole, int> kv in roleHoldSpells.OrderByDescending(k => roleHoldTicksSum[k.Key] / (float)k.Value))
+            {
+                float avgSec = (roleHoldTicksSum[kv.Key] / (float)kv.Value) / 60f;
+                Console.WriteLine($"  {kv.Key,-22}: {avgSec:F2}s avg ({kv.Value} spells)");
+            }
+        }
         Console.WriteLine();
         Console.WriteLine("Sample tackles on carrier:");
         foreach (string s in tackleSamples) Console.WriteLine(s);

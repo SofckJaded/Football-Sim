@@ -1377,7 +1377,7 @@ public sealed class FootballerExecutionSystem
                                      + 0.15f * bestChallenger.ControlQuality01
                                      + 0.20f * tacklerEffectiveBalance
                                      + 0.15f * bestChallenger.Attributes.Strength01
-                                     + 0.08f
+                                     + 0.11f
                                      - approachPenalty;
                 float carrierResistance = 0.45f * controlledCarrier.Attributes.Dribbling01
                                           + 0.15f * controlledCarrier.Attributes.FirstTouch01
@@ -1388,7 +1388,7 @@ public sealed class FootballerExecutionSystem
                                           + closeControlBonus
                                           + feintExitBonus
                                           - exposurePenalty;
-                float margin = tacklerPower - carrierResistance + rng.NextRange(-0.13f, 0.13f);
+                float margin = tacklerPower - carrierResistance + rng.NextRange(-0.14f, 0.14f);
 
                 if (margin < -0.06f)
                 {
@@ -1431,7 +1431,7 @@ public sealed class FootballerExecutionSystem
                     return;
                 }
 
-                if (margin < 0.06f)
+                if (margin < 0.04f)
                 {
                     // Outcome 2: Spill / Deflection — ball pops loose laterally; both players take a brief balance drop.
                     float tacklerSpeed = bestChallenger.Velocity.Length();

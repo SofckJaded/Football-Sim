@@ -5473,29 +5473,29 @@ public sealed class CandidateGenerator : IAiStateResettable
 
         float touchlineMargin = _pitch.HalfWidth - MathF.Abs(selfXZ.Y);
         float bylineMargin = _pitch.HalfLength - myProjX;
-        bool wideOrFast = MathF.Abs(selfXZ.Y) >= 10f || obs.SelfAttributes.MaxSprintSpeed >= 8.5f;
+        bool wideOrFast = MathF.Abs(selfXZ.Y) >= 10f || obs.SelfAttributes.MaxSprintSpeed >= 8.4f;
         bool openGrassForKnockOn = wideOrFast &&
-                                   primaryDist >= 1.8f &&
-                                   space >= 0.72f &&
+                                   primaryDist >= 1.6f &&
+                                   space >= 0.52f &&
                                    coverCount == 0 &&
-                                   HasOpenGrassBeyond(obs, selfXZ, bestExitDir, 8.0f);
+                                   HasOpenGrassBeyond(obs, selfXZ, bestExitDir, 7.5f, primaryOpp.PlayerId);
 
         DribbleIntent dribbleIntent;
         bool sprintOnMove = false;
-        if (openGrassForKnockOn)
-        {
-            dribbleIntent = new DribbleIntent(DribbleKind.KnockOn, bestExitDir);
-            sprintOnMove = true;
-        }
-        else if ((touchlineMargin <= 3.5f || bylineMargin <= 4.0f) &&
-                 primaryDist >= 1.4f && primaryDist <= 3.8f &&
-                 closingSpeed > 1.5f)
+        if ((touchlineMargin <= 4.5f || bylineMargin <= 5.5f) &&
+            primaryDist >= 1.4f && primaryDist <= 4.2f &&
+            closingSpeed > 0.3f)
         {
             Vector2 cutBackDir = SimMath.SafeNormalize(
                 new Vector2(-obs.AttackingDirectionX * 0.70f, -MathF.Sign(selfXZ.Y == 0f ? 1f : selfXZ.Y) * 0.70f),
                 -toOpp);
             dribbleIntent = new DribbleIntent(DribbleKind.CutBack, cutBackDir);
             bestExitDir = cutBackDir;
+        }
+        else if (openGrassForKnockOn)
+        {
+            dribbleIntent = new DribbleIntent(DribbleKind.KnockOn, bestExitDir);
+            sprintOnMove = true;
         }
         else if (coverCount == 0 && primaryDist >= 1.4f && primaryDist <= 4.2f)
         {
@@ -5553,7 +5553,8 @@ public sealed class CandidateGenerator : IAiStateResettable
         in FootballerObservation obs,
         Vector2 selfXZ,
         Vector2 dir,
-        float requiredMeters)
+        float requiredMeters,
+        int excludeOpponentId = 0)
     {
         Vector2 endPoint = selfXZ + dir * requiredMeters;
         if (!IsInsidePitch(endPoint, 2.0f)) return false;
@@ -5562,11 +5563,11 @@ public sealed class CandidateGenerator : IAiStateResettable
         for (int i = 0; i < obs.VisiblePlayers.Count; i++)
         {
             PerceivedEntity p = obs.VisiblePlayers[i];
-            if (p.Team == obs.SelfTeam) continue;
+            if (p.Team == obs.SelfTeam || p.PlayerId == excludeOpponentId) continue;
             Vector2 rel = new(p.EstimatedPosition.X - selfXZ.X, p.EstimatedPosition.Z - selfXZ.Y);
             float along = Vector2.Dot(rel, dir);
             if (along < 3.5f || along > requiredMeters + 2.0f) continue;
-            if (MathF.Abs(Vector2.Dot(rel, perp)) < 3.2f)
+            if (MathF.Abs(Vector2.Dot(rel, perp)) < 3.0f)
                 return false;
         }
         return true;

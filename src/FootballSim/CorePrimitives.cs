@@ -909,12 +909,25 @@ public enum TeamId
 /// 0.40 → 0.72), and upgraded <c>AddCutbackCandidate</c> with expanded advert kinds, open central cutback-zone
 /// fallback (respecting active run adverts), crisp/paced live-reach timing with roll-out guard, and
 /// goal-approach preference.</item>
+/// <item><b>86</b> (2026-12-12): 1v1 Dribble Duels, Physical Feints, FIFA Human Controls &amp; Tight Wall Passes —
+/// replaced automatic standing-tackle steals with a 3-outcome physical duel (<c>CleanWin</c>, contested
+/// <c>Spill</c>, or <c>MissedLunge</c> with 0.38 s recovery) weighted by <c>Tackling01</c>/<c>Dribbling01</c>,
+/// symmetric effective balance, approach angle, rear-shield leverage, and off-ball defensive jockeying;
+/// extended <c>CapabilityEstimate</c> with belief-only scouted <c>Tackling01</c>/<c>Dribbling01</c> bands;
+/// added shared <c>DribbleKind</c>/<c>DribbleIntent</c> physical moves (<c>CloseControl</c>,
+/// <c>BodyFeintLeft</c>/<c>BodyFeintRight</c>, <c>CutBack</c>, <c>KnockOn</c>) with FIFA-style human
+/// controls (Right Stick flicks, RB/Z Close Control, Fake Shot/Cross cancel, double-tap Sprint Knock-On,
+/// LB+RT Running Jockey, contextual <c>ReceptionIntent</c>) and procedural <c>PlayerDynamicsSolver</c>
+/// poses; re-priced <c>TakeOnDefender</c> onto <c>ActionValueScale.ExpectedValue</c> with role/zone
+/// separation and <c>PressPolicy.ShouldCommitTackle</c> jockey patience; and added tight 3.5–12 m pressured
+/// <c>OneTwo</c> wall passes (6-tick visual delay, one-touch receiver layoff) plus human LB+A give-and-go
+/// with <c>DynamicReturnLead</c>.</item>
 /// </list>
 /// </summary>
 public static class SimulationVersion
 {
     /// <summary>Incremented when an AI/physics change makes trajectories differ from the previous version.</summary>
-    public const int AiBehaviour = 85;
+    public const int AiBehaviour = 86;
 
     /// <summary>Version of the <see cref="RandomStreams"/> derivation.</summary>
     public const int RandomStreamsDerivation = 1;
