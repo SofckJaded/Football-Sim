@@ -113,6 +113,12 @@ public readonly record struct CombinationContract(
     int ExpiresTick,
     float Confidence01)
 {
+    /// <summary>
+    /// True when the receiver should lead the initiator's perceived live position + velocity on the
+    /// return ball (used for human-initiated give-and-go passes so the human keeps full directional freedom).
+    /// </summary>
+    public bool DynamicReturnLead { get; init; }
+
     /// <summary>True once this player is allowed to act on the contract: the initiator knows his own decision at once.</summary>
     public bool IsVisibleTo(int playerId, int tick) =>
         playerId == InitiatorId ? tick >= CreatedTick : tick >= VisibleTick;
@@ -188,6 +194,12 @@ public readonly record struct CombinationContext(
     int ExpiresTick,
     float Confidence01)
 {
+    /// <summary>
+    /// True when the receiver should lead the initiator's live perceived position + velocity on the
+    /// return ball rather than freezing the pre-pass <see cref="ReturnXZ"/>.
+    /// </summary>
+    public bool DynamicReturnLead { get; init; }
+
     /// <summary>No live combination: the neutral picture of every pre-A8.1 fixture.</summary>
     public static CombinationContext None => default;
 
@@ -268,6 +280,12 @@ public sealed class CombinationCoordinator
     /// The initiator himself knows his own decision on the tick he makes it.
     /// </summary>
     public const int CommunicationDelayTicks = RunAdvertisementBoard.CommunicationDelayTicks;
+
+    /// <summary>
+    /// Visual/eye-contact communication floor for tight 1v1 wall passes (6 ticks = 0.10 s), allowing
+    /// close give-and-go teammates to return a crisp one-touch layoff before the presser recovers.
+    /// </summary>
+    public const int TightWallPassDelayTicks = 6;
 
     /// <summary>
     /// How long a contract stays live after the arrival it names, in ticks (1.5 s). A return played after
@@ -356,7 +374,9 @@ public sealed class CombinationCoordinator
         float returnRadiusMeters,
         int expectedArrivalTick,
         float confidence01,
-        int tick)
+        int tick,
+        bool tightWallPass = false,
+        bool dynamicReturnLead = false)
     {
         if (kind == CombinationKind.None) return false;
         if (initiatorId <= 0 || receiverId <= 0) return false;
@@ -404,7 +424,8 @@ public sealed class CombinationCoordinator
         if (slot < 0) return false;
 
         float radius = Math.Clamp(returnRadiusMeters, MinReturnRadiusMeters, MaxReturnRadiusMeters);
-        int visibleTick = tick + CommunicationDelayTicks;
+        int delayTicks = tightWallPass ? TightWallPassDelayTicks : CommunicationDelayTicks;
+        int visibleTick = tick + delayTicks;
         var contract = new CombinationContract(
             ContractId: _nextContractId++,
             Kind: kind,
@@ -418,7 +439,10 @@ public sealed class CombinationCoordinator
             CreatedTick: tick,
             VisibleTick: visibleTick,
             ExpiresTick: expectedArrivalTick + ArrivalGraceTicks,
-            Confidence01: Math.Clamp(confidence01, 0f, 1f));
+            Confidence01: Math.Clamp(confidence01, 0f, 1f))
+        {
+            DynamicReturnLead = dynamicReturnLead
+        };
 
         _entries[slot] = new Entry { Occupied = true, Contract = contract, Continued = false };
         PublishedCount++;
@@ -481,7 +505,10 @@ public sealed class CombinationCoordinator
             contract.ReturnRadiusMeters,
             contract.ExpectedArrivalTick,
             contract.ExpiresTick,
-            contract.Confidence01);
+            contract.Confidence01)
+        {
+            DynamicReturnLead = contract.DynamicReturnLead
+        };
         return true;
     }
 

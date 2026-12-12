@@ -205,6 +205,8 @@ public sealed class HumanInputController : IFootballerController
     private Vector2 _bufferedDribbleExitDirXZ;
     private float _bufferedDribbleTimer;
     private bool _bufferedAutoFeint;
+    private int _lastPassTick = int.MinValue;
+    private int _lastPassReceiverId;
 
     /// <summary>
     /// Match-owned communication state. Audit F19: this used to be static, so one
@@ -402,6 +404,8 @@ public sealed class HumanInputController : IFootballerController
         _bufferedDribbleExitDirXZ = Vector2.Zero;
         _bufferedDribbleTimer = 0f;
         _bufferedAutoFeint = false;
+        _lastPassTick = int.MinValue;
+        _lastPassReceiverId = 0;
         _chargeDurationSeconds = 0f;
         _bufferedAimDirectionXZ = Vector2.Zero;
         ChargingIntent = KickIntentType.None;
@@ -560,6 +564,21 @@ public sealed class HumanInputController : IFootballerController
                 LockedPlayerId,
                 2.5f,
                 _bufferedKick is KickIntentType.ThroughPass or KickIntentType.LobbedThroughPass);
+
+            // Batch 4.3: reactive give-and-go upgrade — calling for pass within 1.2 s of passing while
+            // sprinting forward past the ball line publishes a OneTwo contract to the wall receiver.
+            bool recentWallPass = _lastPassReceiverId > 0 &&
+                                  observation.Tick >= _lastPassTick &&
+                                  observation.Tick - _lastPassTick <= 72 &&
+                                  (observation.BallControllingPlayerId == _lastPassReceiverId ||
+                                   observation.IntendedReceiverId == _lastPassReceiverId);
+            if (recentWallPass &&
+                SprintHeld &&
+                selfXZ.X * observation.AttackingDirectionX >= ballXZ.X * observation.AttackingDirectionX - 1.5f)
+            {
+                PublishHumanOneTwo(observation, selfXZ, _lastPassReceiverId, moveDir);
+            }
+
             if (!immediateKick)
             {
                 _bufferedKick = KickIntentType.None;
@@ -601,6 +620,13 @@ public sealed class HumanInputController : IFootballerController
                     finalKickAimXZ = assistedDir;
                     finalPower01 = assistedPower;
                     intendedReceiverId = receiverId;
+                    _lastPassTick = observation.Tick;
+                    _lastPassReceiverId = receiverId;
+
+                    // Batch 4.3 (FIFA LB + A / Ctrl + Space Give-and-Go): holding Shield while playing
+                    // a ground pass publishes a tight OneTwo contract with dynamic live return lead.
+                    if (activeKick == KickIntentType.GroundPass && ShieldHeld)
+                        PublishHumanOneTwo(observation, selfXZ, receiverId, moveDir);
                 }
             }
             else if (activeKick is KickIntentType.ThroughPass or KickIntentType.LobbedThroughPass)
@@ -772,6 +798,47 @@ public sealed class HumanInputController : IFootballerController
             return new ReceptionIntent(ReceptionTouchKind.StrideTouch) { MeetingPointXZ = ballXZ };
 
         return new ReceptionIntent(ReceptionTouchKind.OpenBody) { MeetingPointXZ = ballXZ };
+    }
+
+    private void PublishHumanOneTwo(
+        in FootballerObservation obs,
+        Vector2 selfXZ,
+        int receiverId,
+        Vector2 moveDir)
+    {
+        Vector2 runDir = moveDir.LengthSquared() > 0.04f
+            ? Vector2.Normalize(moveDir)
+            : new Vector2(obs.AttackingDirectionX, 0f);
+        // Bias slightly forward along attacking direction so a give-and-go return always attacks space.
+        if (runDir.X * obs.AttackingDirectionX < 0.25f)
+            runDir = SimMath.SafeNormalize(runDir + new Vector2(obs.AttackingDirectionX * 0.85f, 0f), new Vector2(obs.AttackingDirectionX, 0f));
+
+        float leadMeters = SprintHeld ? 9.5f : 7.5f;
+        Vector2 returnXZ = selfXZ + runDir * leadMeters;
+
+        float offsideLineProj = AI.OffsideTactics.BelievedLineProjX(obs, _pitch.HalfLength);
+        float maxReturnProj = AI.ShallowActionSearch.MaxOneTwoReturnProjection(offsideLineProj, _pitch.HalfLength);
+        if (returnXZ.X * obs.AttackingDirectionX > maxReturnProj)
+            returnXZ.X = obs.AttackingDirectionX * maxReturnProj;
+
+        returnXZ = new Vector2(
+            Math.Clamp(returnXZ.X, -_pitch.HalfLength + 2.5f, _pitch.HalfLength - 2.5f),
+            Math.Clamp(returnXZ.Y, -_pitch.HalfWidth + 2.0f, _pitch.HalfWidth - 2.0f));
+
+        int expectedArrivalTick = obs.Tick + 72; // ~1.2 s window for crisp wall return
+        Communication.Combinations.Publish(
+            AI.CombinationKind.OneTwo,
+            obs.SelfTeam,
+            LockedPlayerId,
+            receiverId,
+            thirdPlayerId: 0,
+            returnXZ,
+            returnRadiusMeters: 3.5f,
+            expectedArrivalTick: expectedArrivalTick,
+            confidence01: 0.90f,
+            tick: obs.Tick,
+            tightWallPass: true,
+            dynamicReturnLead: true);
     }
 
     private static void ResolveAutoFeint(

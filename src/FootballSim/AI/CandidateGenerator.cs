@@ -639,7 +639,14 @@ public sealed class CandidateGenerator : IAiStateResettable
     public const float CombinationRankBonus = 0.35f;
 
     /// <summary>Shortest pass a one-two can be built from, in metres (below this it is a touch, not a pass).</summary>
+    /// <summary>Shortest pass a routine one-two can be built from, in metres.</summary>
     internal const float OneTwoMinPassMeters = 5f;
+
+    /// <summary>Shortest pass a pressured tight 1v1 wall pass can be built from, in metres (Batch 4.1).</summary>
+    internal const float OneTwoTightMinPassMeters = 3.5f;
+
+    /// <summary>Longest pass a pressured tight 1v1 wall pass can be built from, in metres (Batch 4.1).</summary>
+    internal const float OneTwoTightMaxPassMeters = 12.0f;
 
     /// <summary>Longest pass a one-two can be built from, in metres (a give-and-go is a short move).</summary>
     internal const float OneTwoMaxPassMeters = 20f;
@@ -721,7 +728,7 @@ public sealed class CandidateGenerator : IAiStateResettable
     internal const float ThirdPlayerConfidenceBase = 0.40f;
 
     /// <summary>Utility floor of the one-two return run before the contract's confidence and the room are added.</summary>
-    internal const float CombinationReturnRunBaseUtility = 0.92f;
+    internal const float CombinationReturnRunBaseUtility = 0.98f;
 
     /// <summary>How much of the contract's remaining promise the return run's utility carries.</summary>
     internal const float CombinationReturnRunConfidenceWeight = 0.28f;
@@ -992,7 +999,9 @@ public sealed class CandidateGenerator : IAiStateResettable
         Vector2 ReturnXZ,
         float ReturnRadiusMeters,
         int ExpectedArrivalTick,
-        float Confidence01);
+        float Confidence01,
+        bool IsTightWallPass = false,
+        float BaitBonus = 0f);
 
     // A8.1: the combination proposals of the most recent decision, indexed by receiver id. Reused: a
     // decision with no combination offer leaves the count at zero.
@@ -1204,7 +1213,8 @@ public sealed class CandidateGenerator : IAiStateResettable
             _communication.Combinations.Publish(
                 proposal.Kind, obs.SelfTeam, obs.SelfId, proposal.ReceiverId, proposal.ThirdPlayerId,
                 proposal.ReturnXZ, proposal.ReturnRadiusMeters, proposal.ExpectedArrivalTick,
-                proposal.Confidence01, obs.Tick);
+                proposal.Confidence01, obs.Tick,
+                tightWallPass: proposal.IsTightWallPass);
         }
 
         // A8.1 receiver-side: the chosen action either honours the contract or visibly ends it. The
@@ -1519,9 +1529,14 @@ public sealed class CandidateGenerator : IAiStateResettable
         // The penetrative window is *scaled*, not zero (see PenetrativeReleaseScale): a zero lockout was
         // tried first and deleted the AUD-F18 tempo trait (every tempo released on tick 1), so a
         // penetrative ball waits a fraction of the team's own routine trigger instead.
+        // Batch 4.2: a OneTwo wall-pass receiver bypasses the routine tempo hold for his continuation
+        // layoff so the return ball arrives on the first touch before the presser recovers.
+        bool oneTwoReceiverReady = _ai.EnableCombinations &&
+                                   obs.Combination.IsReceiver &&
+                                   obs.Combination.Kind == CombinationKind.OneTwo;
         bool tempoReady = _timeOnBall >= passTriggerSeconds || underHeavyPressure || humanCalled;
         bool penetrativeReady = _timeOnBall >= passTriggerSeconds * PenetrativeReleaseScale;
-        if (!tempoReady && !penetrativeReady) return;
+        if (!tempoReady && !penetrativeReady && !oneTwoReceiverReady) return;
         bool penetrativeOnly = !tempoReady;
 
         RankPassTargets(obs, ballXZ, offsideLineProjX, humanCalled, underHeavyPressure);
@@ -1623,21 +1638,41 @@ public sealed class CandidateGenerator : IAiStateResettable
         else
         {
             float combinationPreference = 0f;
-            if (!penetrativeOnly && withinGroundRange && _ai.EnableCombinations && CanInitiateCombination(obs))
+            bool hasTightWallPassProposal = false;
+            if (withinGroundRange && _ai.EnableCombinations && CanInitiateCombination(obs))
             {
-                if (!TryGetCombinationProposal(mate.PlayerId, out CombinationProposal proposal) &&
-                    TryBuildCombinationProposal(obs, mate, ballXZ, selfXZ, offsideLineProjX, rawDistance,
-                        out proposal))
+                if (!penetrativeOnly)
                 {
-                    RememberCombinationProposal(proposal);
+                    if (!TryGetCombinationProposal(mate.PlayerId, out CombinationProposal proposal) &&
+                        TryBuildCombinationProposal(obs, mate, ballXZ, selfXZ, offsideLineProjX, rawDistance,
+                            out proposal))
+                    {
+                        RememberCombinationProposal(proposal);
+                    }
+                }
+                else if (!TryGetCombinationProposal(mate.PlayerId, out CombinationProposal tightProposal) &&
+                         TryBuildTightOneTwoProposal(obs, mate, ballXZ, selfXZ, offsideLineProjX, rawDistance,
+                             out tightProposal))
+                {
+                    RememberCombinationProposal(tightProposal);
                 }
 
-                if (TryGetCombinationProposal(mate.PlayerId, out proposal))
-                    combinationPreference = CombinationInitiationBonus * proposal.Confidence01 * CombinationSkillScale(obs);
+                if (TryGetCombinationProposal(mate.PlayerId, out CombinationProposal activeProposal))
+                {
+                    combinationPreference = CombinationInitiationBonus * activeProposal.Confidence01 * CombinationSkillScale(obs)
+                                            + activeProposal.BaitBonus;
+                    hasTightWallPassProposal = activeProposal.IsTightWallPass;
+                }
             }
 
+            bool isOneTwoContinuationMate = _ai.EnableCombinations &&
+                                            obs.Combination.IsReceiver &&
+                                            obs.Combination.Kind == CombinationKind.OneTwo &&
+                                            obs.Combination.ContinuationTargetId == mate.PlayerId;
+
             bool feetBlocked = false;
-            if (withinGroundRange && (!penetrativeOnly || IsFirstTouchLineBreak(obs, ballXZ, mateXZ)))
+            if (withinGroundRange &&
+                (!penetrativeOnly || isOneTwoContinuationMate || hasTightWallPassProposal || IsFirstTouchLineBreak(obs, ballXZ, mateXZ)))
             {
                 var feet = new PassOption(
                     Vector2.Zero, 0f, FeetPassMaxLeadMeters, 0f, KickIntentType.GroundPass, "ToFeet", false,
@@ -1657,7 +1692,7 @@ public sealed class CandidateGenerator : IAiStateResettable
             PassArrivalPromise blockedRunPromise = default;
             if (TryBuildRunPassOption(obs, mate, offsideLineProjX, out PassOption run))
             {
-                if (!penetrativeOnly || run.Promise.IsPresent)
+                if (!penetrativeOnly || isOneTwoContinuationMate || run.Promise.IsPresent)
                 {
                     if (withinGroundRange)
                     {
@@ -1964,14 +1999,39 @@ public sealed class CandidateGenerator : IAiStateResettable
             obs.Combination.ContinuationTargetId == mate.PlayerId &&
             obs.Combination.ExpectedArrivalTick > obs.Tick + 2)
         {
+            // Batch 4.3: for human-initiated give-and-go contracts (DynamicReturnLead), lead the human's
+            // live perceived position + velocity rather than freezing pre-pass ReturnXZ, preserving full
+            // directional freedom on the human's return run.
+            Vector2 returnTargetXZ = obs.Combination.ReturnXZ;
+            if (obs.Combination.DynamicReturnLead)
+            {
+                Vector2 mateXZ = new(mate.EstimatedPosition.X, mate.EstimatedPosition.Z);
+                Vector2 mateVelXZ = new(mate.EstimatedVelocity.X, mate.EstimatedVelocity.Z);
+                float mateSpeed = mateVelXZ.Length();
+                float distToMate = Vector2.Distance(ballXZ, mateXZ);
+                float estFlight = Math.Clamp(distToMate / OneTwoReturnPassSpeedMetersPerSecond, 0.25f, 1.0f);
+                if (mateSpeed > 1.2f)
+                {
+                    Vector2 leadDir = mateVelXZ / mateSpeed;
+                    float leadDist = Math.Clamp(mateSpeed * (estFlight + 0.12f), 2.5f, 9.0f);
+                    Vector2 dynamicPoint = mateXZ + leadDir * leadDist;
+                    float maxReturnProj = ShallowActionSearch.MaxOneTwoReturnProjection(offsideLineProjX, _pitch.HalfLength);
+                    if (dynamicPoint.X * obs.AttackingDirectionX > maxReturnProj)
+                        dynamicPoint.X = obs.AttackingDirectionX * maxReturnProj;
+                    returnTargetXZ = new Vector2(
+                        Math.Clamp(dynamicPoint.X, -_pitch.HalfLength + 2.5f, _pitch.HalfLength - 2.5f),
+                        Math.Clamp(dynamicPoint.Y, -_pitch.HalfWidth + 2.0f, _pitch.HalfWidth - 2.0f));
+                }
+            }
+
             ReachEstimate liveReach = TimeToReachModel.ToPoint(
                 ReachKinematics.FromEntity(mate),
-                obs.Combination.ReturnXZ,
+                returnTargetXZ,
                 TimeToReachModel.DefaultHorizonSeconds);
             if (!liveReach.Reachable) return false;
 
             float arriveInSeconds = (obs.Combination.ExpectedArrivalTick - obs.Tick) * SimConstants.FixedDeltaTime;
-            float returnDistance = Vector2.Distance(ballXZ, obs.Combination.ReturnXZ);
+            float returnDistance = Vector2.Distance(ballXZ, returnTargetXZ);
             float crispFloor = _passPlanner.MinCrispPower01(returnDistance);
             float minReasonableFlight = _passPlanner.TryGetFlightTime(crispFloor, returnDistance, out float crispFlight)
                 ? crispFlight
@@ -2000,7 +2060,7 @@ public sealed class CandidateGenerator : IAiStateResettable
                 effectiveArriveSeconds = MathF.Max(liveReach.Seconds, MathF.Min(arriveInSeconds, minReasonableFlight));
                 ChoosePromisedRunPower(
                     ballXZ,
-                    obs.Combination.ReturnXZ,
+                    returnTargetXZ,
                     effectiveArriveSeconds,
                     obs.Combination.ReturnRadiusMeters,
                     out oneTwoMinPower01,
@@ -2019,7 +2079,7 @@ public sealed class CandidateGenerator : IAiStateResettable
                 Tag: RunPassTag,
                 HumanCaller: false,
                 Promise: new PassArrivalPromise(
-                    obs.Combination.ReturnXZ,
+                    returnTargetXZ,
                     effectiveArriveSeconds,
                     obs.Combination.ReturnRadiusMeters,
                     obs.Combination.Promise01(obs.Tick),
@@ -2700,7 +2760,13 @@ public sealed class CandidateGenerator : IAiStateResettable
 
         Vector2 mateXZ = new(mate.EstimatedPosition.X, mate.EstimatedPosition.Z);
         float rawDistance = Vector2.Distance(ballXZ, mateXZ);
-        float minPassDistance = underHeavyPressure ? EmergencyMinPassDistanceMeters : MinPassDistanceMeters;
+        bool isOneTwoContinuationTarget = _ai.EnableCombinations &&
+                                          obs.Combination.IsReceiver &&
+                                          obs.Combination.Kind == CombinationKind.OneTwo &&
+                                          obs.Combination.ContinuationTargetId == mate.PlayerId;
+        float minPassDistance = isOneTwoContinuationTarget
+            ? 2.0f
+            : (underHeavyPressure ? EmergencyMinPassDistanceMeters : MinPassDistanceMeters);
         bool withinRange = rawDistance >= minPassDistance && rawDistance <= MaxPassDistanceMeters;
         if (!withinRange && !isHumanCaller &&
             obs.SelfRole != TacticalRole.Goalkeeper &&
@@ -3239,7 +3305,10 @@ public sealed class CandidateGenerator : IAiStateResettable
             obs.Combination.ContinuationTargetId == receiverId &&
             string.Equals(option.Tag, RunPassTag, StringComparison.Ordinal))
         {
-            preference += CombinationContinuationBonus * obs.Combination.Promise01(obs.Tick) * CombinationSkillScale(obs);
+            float contBonus = CombinationContinuationBonus * obs.Combination.Promise01(obs.Tick) * CombinationSkillScale(obs);
+            if (obs.Combination.DynamicReturnLead)
+                contBonus += 0.35f;
+            preference += contBonus;
         }
 
         valueTerms = new ValueTerms(
@@ -3758,12 +3827,20 @@ public sealed class CandidateGenerator : IAiStateResettable
         out CombinationProposal proposal)
     {
         proposal = default;
-        if (rawDistance < OneTwoMinPassMeters || rawDistance > OneTwoMaxPassMeters) return false;
+        if (rawDistance < OneTwoTightMinPassMeters || rawDistance > OneTwoMaxPassMeters) return false;
 
         bool hasProposal = false;
         float bestConfidence = 0f;
 
-        if (TryBuildOneTwoProposal(obs, mate, ballXZ, selfXZ, offsideLineProjX, out CombinationProposal oneTwo) &&
+        if (TryBuildTightOneTwoProposal(obs, mate, ballXZ, selfXZ, offsideLineProjX, rawDistance, out CombinationProposal tightOneTwo))
+        {
+            proposal = tightOneTwo;
+            bestConfidence = tightOneTwo.Confidence01;
+            hasProposal = true;
+        }
+
+        if (rawDistance >= OneTwoMinPassMeters &&
+            TryBuildOneTwoProposal(obs, mate, ballXZ, selfXZ, offsideLineProjX, out CombinationProposal oneTwo) &&
             oneTwo.Confidence01 > bestConfidence)
         {
             proposal = oneTwo;
@@ -3771,7 +3848,8 @@ public sealed class CandidateGenerator : IAiStateResettable
             hasProposal = true;
         }
 
-        if (TryBuildThirdPlayerProposal(obs, mate, out CombinationProposal thirdPlayer) &&
+        if (rawDistance >= OneTwoMinPassMeters &&
+            TryBuildThirdPlayerProposal(obs, mate, out CombinationProposal thirdPlayer) &&
             thirdPlayer.Confidence01 > bestConfidence)
         {
             proposal = thirdPlayer;
@@ -3779,6 +3857,93 @@ public sealed class CandidateGenerator : IAiStateResettable
         }
 
         return hasProposal;
+    }
+
+    /// <summary>
+    /// Batch 4.1: lightweight 1-ply tight 1v1 wall-pass check (3.5–12.0 m) that runs even while
+    /// <c>penetrativeOnly</c> is active. Rewards bait-and-release give-and-gos around a closing presser
+    /// into open grass behind his committed line, scaling initiation preference by the presser's closing speed.
+    /// </summary>
+    private bool TryBuildTightOneTwoProposal(
+        in FootballerObservation obs,
+        in PerceivedEntity mate,
+        Vector2 ballXZ,
+        Vector2 selfXZ,
+        float offsideLineProjX,
+        float rawDistance,
+        out CombinationProposal proposal)
+    {
+        proposal = default;
+        if (rawDistance < OneTwoTightMinPassMeters || rawDistance > OneTwoTightMaxPassMeters)
+            return false;
+
+        if (!TryFindNearestOpponentEntity(obs, selfXZ, out PerceivedEntity presser, out float presserDist))
+            return false;
+        if (presserDist < 1.5f || presserDist > OneTwoCarrierPressureMeters)
+            return false;
+
+        Vector2 presserXZ = new(presser.EstimatedPosition.X, presser.EstimatedPosition.Z);
+        Vector2 presserVelXZ = new(presser.EstimatedVelocity.X, presser.EstimatedVelocity.Z);
+        Vector2 toPresser = SimMath.SafeNormalize(presserXZ - selfXZ, new Vector2(obs.AttackingDirectionX, 0f));
+        float closingSpeed = Vector2.Dot(presserVelXZ, -toPresser);
+        if (closingSpeed < 1.5f && presserDist > 2.8f)
+            return false;
+
+        Vector2 mateXZ = new(mate.EstimatedPosition.X, mate.EstimatedPosition.Z);
+        Vector2 toMate = SimMath.SafeNormalize(mateXZ - selfXZ, new Vector2(obs.AttackingDirectionX, 0f));
+        float wallCos = Vector2.Dot(toPresser, toMate);
+        // Wall angle 25..110 deg off carrier-to-presser axis (cos 110 = -0.342, cos 25 = 0.906).
+        if (wallCos < -0.35f || wallCos > 0.91f)
+            return false;
+
+        float returnForward = Math.Clamp(presserDist + 5.2f, 6.0f, 9.5f);
+        Vector2 region = ShallowActionSearch.SelectBestOneTwoRegion(
+            selfXZ, mateXZ, obs.AttackingDirectionX, returnForward, OneTwoReturnLateralMeters,
+            _pitch, obs.VisiblePlayers, obs.SelfTeam, chargeUncertainty: false,
+            out float space, out float lane);
+
+        float progression = (region.X - selfXZ.X) * obs.AttackingDirectionX;
+        if (progression < 4.5f) return false;
+
+        if (selfXZ.X * obs.AttackingDirectionX > OffsideTactics.MaxAttackingProjection(offsideLineProjX))
+            return false;
+        float maxReturnProj = ShallowActionSearch.MaxOneTwoReturnProjection(offsideLineProjX, _pitch.HalfLength);
+        if (region.X * obs.AttackingDirectionX > maxReturnProj)
+            return false;
+        if (space < OneTwoMinSpace01 || lane < OneTwoMinLaneClearance01)
+            return false;
+
+        float travelSeconds = Vector2.Distance(selfXZ, region) / OneTwoRunnerSpeedMetersPerSecond;
+        float passFlightSeconds = Vector2.Distance(ballXZ, mateXZ) /
+                                  MathF.Max(1f, PassPlanner.GroundPassLaunchSpeed(0.45f));
+        float returnFlightSeconds = Vector2.Distance(mateXZ, region) / OneTwoReturnPassSpeedMetersPerSecond;
+        float arrivalSeconds = MathF.Max(travelSeconds, passFlightSeconds + 0.14f + returnFlightSeconds);
+        if (!float.IsFinite(arrivalSeconds) || arrivalSeconds <= 0f || arrivalSeconds > OneTwoMaxArrivalSeconds)
+            return false;
+
+        float confidence = Math.Clamp(
+            OneTwoConfidenceBase
+            + OneTwoConfidenceLaneWeight * lane
+            + OneTwoConfidenceSpaceWeight * space
+            + OneTwoConfidenceProgressionWeight * Math.Clamp(progression / 9f, 0f, 1f),
+            0f, 1f);
+        if (confidence <= 0f) return false;
+
+        float closing01 = Math.Clamp((closingSpeed - 1.5f) / 4.5f, 0f, 1f);
+        float baitBonus = 0.12f + 0.10f * closing01;
+        int arrivalTick = obs.Tick + Math.Max(6, (int)MathF.Round(arrivalSeconds * 60f));
+
+        proposal = new CombinationProposal(
+            CombinationKind.OneTwo,
+            mate.PlayerId,
+            ThirdPlayerId: 0,
+            region,
+            OneTwoReturnRadiusMeters,
+            arrivalTick,
+            confidence,
+            IsTightWallPass: true,
+            BaitBonus: baitBonus);
+        return true;
     }
 
     /// <summary>
@@ -4017,11 +4182,38 @@ public sealed class CandidateGenerator : IAiStateResettable
             return;
         }
 
-        if (EvaluateLaneClearance(ballXZ, obs.Combination.ReturnXZ, obs.VisiblePlayers, obs.SelfTeam) <
+        Vector2 laneTargetXZ = obs.Combination.DynamicReturnLead
+            ? ComputeDynamicOneTwoReturnTarget(obs, initiator, ballXZ, offsideLineProjX)
+            : obs.Combination.ReturnXZ;
+        if (EvaluateLaneClearance(ballXZ, laneTargetXZ, obs.VisiblePlayers, obs.SelfTeam) <
             OneTwoMinLaneClearance01)
         {
             AbandonCombination(obs, CombinationEndReason.AbandonedByReceiver);
         }
+    }
+
+    private Vector2 ComputeDynamicOneTwoReturnTarget(
+        in FootballerObservation obs,
+        in PerceivedEntity mate,
+        Vector2 ballXZ,
+        float offsideLineProjX)
+    {
+        Vector2 mateXZ = new(mate.EstimatedPosition.X, mate.EstimatedPosition.Z);
+        Vector2 mateVelXZ = new(mate.EstimatedVelocity.X, mate.EstimatedVelocity.Z);
+        float mateSpeed = mateVelXZ.Length();
+        if (mateSpeed <= 1.2f) return obs.Combination.ReturnXZ;
+
+        float distToMate = Vector2.Distance(ballXZ, mateXZ);
+        float estFlight = Math.Clamp(distToMate / OneTwoReturnPassSpeedMetersPerSecond, 0.25f, 1.0f);
+        Vector2 leadDir = mateVelXZ / mateSpeed;
+        float leadDist = Math.Clamp(mateSpeed * (estFlight + 0.12f), 2.5f, 9.0f);
+        Vector2 dynamicPoint = mateXZ + leadDir * leadDist;
+        float maxReturnProj = ShallowActionSearch.MaxOneTwoReturnProjection(offsideLineProjX, _pitch.HalfLength);
+        if (dynamicPoint.X * obs.AttackingDirectionX > maxReturnProj)
+            dynamicPoint.X = obs.AttackingDirectionX * maxReturnProj;
+        return new Vector2(
+            Math.Clamp(dynamicPoint.X, -_pitch.HalfLength + 2.5f, _pitch.HalfLength - 2.5f),
+            Math.Clamp(dynamicPoint.Y, -_pitch.HalfWidth + 2.0f, _pitch.HalfWidth - 2.0f));
     }
 
     private void AbandonCombination(in FootballerObservation obs, CombinationEndReason reason)
@@ -4101,7 +4293,7 @@ public sealed class CandidateGenerator : IAiStateResettable
                         + CombinationReturnRunSpaceWeight * space;
 
         var command = new FootballerCommand(
-            moveDir, faceDir, distance > 3.5f, false, false, false, false, Vector3.Zero,
+            moveDir, faceDir, distance > 1.8f, false, false, false, false, Vector3.Zero,
             KickIntentType.None, Vector3.UnitX, 0f, 0f);
 
         _lastCandidates.Add(new UtilityCandidate(CombinationReturnActionName, utility, command)

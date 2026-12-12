@@ -723,9 +723,16 @@ public sealed class ReceptionPlanner
             ? Clamp01((pressure - 0.10f) / 0.15f)
             : 1f;
 
+        float oneTwoWallBias = obs.Combination.IsReceiver &&
+                               obs.Combination.Kind == CombinationKind.OneTwo &&
+                               kind is ReceptionTouchKind.OpenBody or ReceptionTouchKind.Kill
+            ? 0.06f
+            : 0f;
+
         float score = ValueWeight * normalizedValue
                       + OrientationWeight * orientation01
                       + KindBias(kind)
+                      + oneTwoWallBias
                       + spaceBonus
                       + (reliefKind && pressureKnown
                           ? PressureReliefWeight * pressure * escapeReliefScale * (1f - ReliefUncertaintyDiscount * uncertainty)
@@ -936,6 +943,14 @@ public sealed class ReceptionPlanner
         out Vector2 targetXZ)
     {
         Vector2 opponentGoalXZ = new(obs.AttackingDirectionX * _pitch.HalfLength, 0f);
+
+        // Batch 4.2: a OneTwo wall-pass receiver opens his body straight toward ReturnXZ so his
+        // first touch or one-touch layoff is aligned with the return lane before the ball arrives.
+        if (obs.Combination.IsReceiver && obs.Combination.Kind == CombinationKind.OneTwo)
+        {
+            targetXZ = obs.Combination.ReturnXZ;
+            return ReceptionNextAction.Pass;
+        }
 
         if (terms.ShootingChance01 >= ShotChanceThreshold)
         {
