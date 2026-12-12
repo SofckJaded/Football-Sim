@@ -192,7 +192,8 @@ public sealed class HumanControlReader
             }
         }
 
-        // Keyboard Feint (X): X + direction (A/D = feint, S = cut-back, W+Shift = knock-on) or neutral X auto-feint.
+        // Keyboard Feint (X): X + Shift + forward = knock-on, X + forward (no Shift) = auto-feint,
+        // X + side = feint opposite & cut to side, X + back = cut-back, neutral X = auto-feint.
         if (feintJustPressed && !_suppressShootUntilRelease && !_suppressCrossUntilRelease)
         {
             if (moveVec.LengthSquared() > 0.04f)
@@ -202,10 +203,17 @@ public sealed class HumanControlReader
                     ? System.Numerics.Vector2.Normalize(human.LastSelfFacingXZ)
                     : dir;
                 float dot = System.Numerics.Vector2.Dot(refFwd, dir);
-                if (sprintHeld && dot > 0.65f)
-                    human.QueueDribbleMove(DribbleKind.KnockOn, dir);
+                if (dot >= 0.65f)
+                {
+                    if (sprintHeld)
+                        human.QueueDribbleMove(DribbleKind.KnockOn, dir);
+                    else
+                        human.QueueAutoFeint();
+                }
                 else
+                {
                     QueueDirectionalSkillMove(human, dir, moveVec, isKeyboardDirectionalSteer: true);
+                }
             }
             else
             {
@@ -255,11 +263,17 @@ public sealed class HumanControlReader
         }
         else
         {
-            // FIFA Right Stick flick: flick right -> drop shoulder right (BodyFeintRight), exit into Left Stick or left.
+            // FIFA Right Stick flick: flick right -> drop shoulder right (BodyFeintRight).
+            // Only override the default opposite-side exit when Left Stick is actively steered >= ~28 deg
+            // off the current travel line; holding forward leaves exitDir zero so the feint cuts opposite.
             DribbleKind kind = cross >= 0f ? DribbleKind.BodyFeintRight : DribbleKind.BodyFeintLeft;
-            System.Numerics.Vector2 exitDir = moveStick.LengthSquared() > 0.09f
-                ? System.Numerics.Vector2.Normalize(moveStick)
-                : System.Numerics.Vector2.Zero;
+            System.Numerics.Vector2 exitDir = System.Numerics.Vector2.Zero;
+            if (moveStick.LengthSquared() > 0.09f)
+            {
+                System.Numerics.Vector2 normMove = System.Numerics.Vector2.Normalize(moveStick);
+                if (System.Numerics.Vector2.Dot(normMove, refForward) < 0.88f)
+                    exitDir = normMove;
+            }
             human.QueueDribbleMove(kind, exitDir);
         }
     }

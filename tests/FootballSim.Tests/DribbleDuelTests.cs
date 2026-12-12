@@ -355,4 +355,77 @@ public sealed class DribbleDuelTests
         Assert.True(cmd.DesiredFacingDirectionXZ.X > 0.9f,
             $"human off-ball jockey must face the ball (+X), got ({cmd.DesiredFacingDirectionXZ.X:F2},{cmd.DesiredFacingDirectionXZ.Y:F2})");
     }
+
+    [Fact]
+    public void TackleSpill_ClearsControlLock_SoBystanderCanClaimLooseBallImmediately()
+    {
+        // First give carrier a fresh dribble touch to arm _controlLockSeconds, then trigger a contested spill,
+        // and verify a third player standing on the spilled ball can collect it on the very next tick.
+        var carrier = MakePlayer(
+            7, TeamId.Home, TacticalRole.Winger, Vector3.Zero, new Vector2(1f, 0f),
+            velocity: new Vector3(1.5f, 0f, 0f),
+            attributes: new PlayerAttributes { Dribbling01 = 0.80f, Strength01 = 0.78f, Balance01 = 0.80f });
+        var tackler = MakePlayer(
+            14, TeamId.Away, TacticalRole.CenterBack, new Vector3(0.95f, 0f, 0f), new Vector2(-1f, 0f),
+            velocity: new Vector3(-2.5f, 0f, 0f),
+            attributes: new PlayerAttributes { Tackling01 = 0.78f, Strength01 = 0.78f, Balance01 = 0.80f });
+        var scavenger = MakePlayer(
+            18, TeamId.Away, TacticalRole.CentralMidfielder, new Vector3(10f, 0f, 10f), new Vector2(-1f, 0f));
+
+        bool verifiedSpillPickup = false;
+        for (ulong seed = 1; seed <= 80; seed++)
+        {
+            carrier.Position = Vector3.Zero;
+            carrier.Velocity = new Vector3(1.5f, 0f, 0f);
+            carrier.Balance01 = 1f;
+            carrier.KickRecoveryTimer = 0f;
+            carrier.DribbleTouchTimer = 0f;
+            carrier.LastCommand = FootballerCommand.Idle with { DesiredMoveDirectionXZ = new Vector2(1f, 0f) };
+
+            tackler.Position = new Vector3(0.95f, 0f, 0f);
+            tackler.Velocity = new Vector3(-2.5f, 0f, 0f);
+            tackler.Balance01 = 1f;
+            tackler.TackleRecoveryTimer = 0f;
+            tackler.KickRecoveryTimer = 0f;
+            tackler.LastCommand = FootballerCommand.Idle;
+
+            scavenger.Position = new Vector3(10f, 0f, 10f);
+            scavenger.LastCommand = FootballerCommand.Idle;
+
+            var ball = new BallState
+            {
+                Position = new Vector3(0.42f, BallGeometry.DefaultRadius, 0f),
+                Velocity = new Vector3(1.5f, 0f, 0f),
+                LastTouchedByTeam = TeamId.Home,
+                LastTouchedByPlayerId = carrier.Id
+            };
+
+            var exec = new FootballerExecutionSystem(Pitch);
+            // Tick 1: carrier plain touch arms _controlLockSeconds = 0.15 s for player #7.
+            exec.UpdateLocomotionAndContacts(new[] { carrier, tackler, scavenger }, ball, new SeededRandom(seed), Dt, tick: 1);
+
+            // Tick 2: tackler executes standing tackle -> search for a Spill seed.
+            tackler.LastCommand = FootballerCommand.Idle with
+            {
+                DesiredFacingDirectionXZ = new Vector2(-1f, 0f),
+                RequestTackle = true
+            };
+            exec.UpdateLocomotionAndContacts(new[] { carrier, tackler, scavenger }, ball, new SeededRandom(seed + 1000), Dt, tick: 2);
+            if (tackler.LastExecutionDiagnostic != "TackleSpill") continue;
+
+            // Tick 3 (still inside old 0.15 s control lock window): place scavenger right on the loose ball
+            // with a plain touch (no tackle/kick) — he must collect it immediately because Spill cleared the lock.
+            tackler.LastCommand = FootballerCommand.Idle;
+            scavenger.Position = new Vector3(ball.Position.X - 0.15f, 0f, ball.Position.Z);
+            scavenger.FacingXZ = new Vector2(1f, 0f);
+            scavenger.LastCommand = FootballerCommand.Idle with { DesiredMoveDirectionXZ = new Vector2(1f, 0f) };
+
+            exec.UpdateLocomotionAndContacts(new[] { carrier, tackler, scavenger }, ball, new SeededRandom(seed + 2000), Dt, tick: 3);
+            Assert.Equal(scavenger.Id, ball.LastTouchedByPlayerId);
+            verifiedSpillPickup = true;
+            break;
+        }
+
+        Assert.True(verifiedSpillPickup, "Must find a Spill seed and verify immediate plain-touch pickup after clearing control lock");
+    }
 }

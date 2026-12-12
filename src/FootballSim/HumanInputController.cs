@@ -690,9 +690,16 @@ public sealed class HumanInputController : IFootballerController
                 DribbleKind kind = _bufferedDribbleMove;
                 Vector2 exitDir = _bufferedDribbleExitDirXZ;
                 if (_bufferedAutoFeint)
+                {
                     ResolveAutoFeint(observation, selfXZ, moveDir, out kind, out exitDir);
+                }
                 else if (exitDir.LengthSquared() < 1e-4f && moveDir.LengthSquared() > 0.04f)
-                    exitDir = Vector2.Normalize(moveDir);
+                {
+                    Vector2 normMove = Vector2.Normalize(moveDir);
+                    bool isBodyFeint = kind is DribbleKind.BodyFeintLeft or DribbleKind.BodyFeintRight;
+                    if (!isBodyFeint || Vector2.Dot(normMove, LastSelfFacingXZ) < 0.88f)
+                        exitDir = normMove;
+                }
 
                 dribbleIntent = new DribbleIntent(kind, exitDir);
                 _bufferedDribbleMove = DribbleKind.None;

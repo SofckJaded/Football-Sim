@@ -271,6 +271,27 @@ public sealed class FeintPhysicsTests
             $"BodyFeint Sell must drop centre of gravity (feintY={feintPose.BodyOffset.Y:F3} vs plainY={plainPose.BodyOffset.Y:F3})");
         Assert.True(feintPose.TorsoRotation.X > plainPose.TorsoRotation.X + 0.08f,
             $"BodyFeintRight Sell must roll torso toward +side (feintRoll={feintPose.TorsoRotation.X:F3} vs plainRoll={plainPose.TorsoRotation.X:F3})");
+        Assert.True(feintPose.TorsoRotation.Y < plainPose.TorsoRotation.Y - 0.08f,
+            $"BodyFeintRight Sell must twist torso right (-TorsoYaw) toward dropped shoulder (feintYaw={feintPose.TorsoRotation.Y:F3} vs plainYaw={plainPose.TorsoRotation.Y:F3})");
+
+        // Moving off-ball defensive jockey must not stack on-ball ShieldCrouch (-0.14 m) on top of JockeyCrouch.
+        var jockeyDef = MakePlayer(2, TeamId.Away, TacticalRole.FullBack, Vector3.Zero, new Vector2(-1f, 0f),
+            velocity: new Vector3(0f, 0f, 2.5f));
+        jockeyDef.LastCommand = FootballerCommand.Idle with { ShieldBall = true };
+        var jockeySolver = new PlayerDynamicsSolver(jockeyDef.Id, isGoalkeeper: false);
+        for (int tick = 1; tick <= 20; tick++)
+        {
+            var jIn = new PlayerDynamicsInput
+            {
+                Player = jockeyDef,
+                VisualPosition = jockeyDef.Position,
+                BallPosition = ball.Position,
+                ControlsBall = false
+            };
+            jockeySolver.Step(in jIn, Dt);
+        }
+        Assert.True(jockeySolver.Pose.BodyOffset.Y > -0.14f,
+            $"Moving off-ball jockey must not double-crouch with ShieldStance (Y={jockeySolver.Pose.BodyOffset.Y:F3})");
 
         // Missed-tackle stumble pose.
         var defender = MakePlayer(4, TeamId.Away, TacticalRole.CenterBack, Vector3.Zero, new Vector2(-1f, 0f));

@@ -638,7 +638,6 @@ public sealed class CandidateGenerator : IAiStateResettable
     /// </summary>
     public const float CombinationRankBonus = 0.35f;
 
-    /// <summary>Shortest pass a one-two can be built from, in metres (below this it is a touch, not a pass).</summary>
     /// <summary>Shortest pass a routine one-two can be built from, in metres.</summary>
     internal const float OneTwoMinPassMeters = 5f;
 
@@ -1538,6 +1537,7 @@ public sealed class CandidateGenerator : IAiStateResettable
         bool penetrativeReady = _timeOnBall >= passTriggerSeconds * PenetrativeReleaseScale;
         if (!tempoReady && !penetrativeReady && !oneTwoReceiverReady) return;
         bool penetrativeOnly = !tempoReady;
+        bool oneTwoLayoffOnly = !tempoReady && !penetrativeReady && oneTwoReceiverReady;
 
         RankPassTargets(obs, ballXZ, offsideLineProjX, humanCalled, underHeavyPressure);
 
@@ -1564,6 +1564,7 @@ public sealed class CandidateGenerator : IAiStateResettable
             : MinViableCompletion01;
         for (int index = 0; index < _passTargetCount; index++)
         {
+            if (oneTwoLayoffOnly && _passTargetIds[index] != obs.Combination.ContinuationTargetId) continue;
             if (!TryGetVisibleEntity(obs, _passTargetIds[index], out PerceivedEntity mate)) continue;
             AddPassesToMate(
                 obs, mate, ballXZ, selfXZ, offsideLineProjX, humanCalled, groundCompletionFloor,
@@ -2002,27 +2003,9 @@ public sealed class CandidateGenerator : IAiStateResettable
             // Batch 4.3: for human-initiated give-and-go contracts (DynamicReturnLead), lead the human's
             // live perceived position + velocity rather than freezing pre-pass ReturnXZ, preserving full
             // directional freedom on the human's return run.
-            Vector2 returnTargetXZ = obs.Combination.ReturnXZ;
-            if (obs.Combination.DynamicReturnLead)
-            {
-                Vector2 mateXZ = new(mate.EstimatedPosition.X, mate.EstimatedPosition.Z);
-                Vector2 mateVelXZ = new(mate.EstimatedVelocity.X, mate.EstimatedVelocity.Z);
-                float mateSpeed = mateVelXZ.Length();
-                float distToMate = Vector2.Distance(ballXZ, mateXZ);
-                float estFlight = Math.Clamp(distToMate / OneTwoReturnPassSpeedMetersPerSecond, 0.25f, 1.0f);
-                if (mateSpeed > 1.2f)
-                {
-                    Vector2 leadDir = mateVelXZ / mateSpeed;
-                    float leadDist = Math.Clamp(mateSpeed * (estFlight + 0.12f), 2.5f, 9.0f);
-                    Vector2 dynamicPoint = mateXZ + leadDir * leadDist;
-                    float maxReturnProj = ShallowActionSearch.MaxOneTwoReturnProjection(offsideLineProjX, _pitch.HalfLength);
-                    if (dynamicPoint.X * obs.AttackingDirectionX > maxReturnProj)
-                        dynamicPoint.X = obs.AttackingDirectionX * maxReturnProj;
-                    returnTargetXZ = new Vector2(
-                        Math.Clamp(dynamicPoint.X, -_pitch.HalfLength + 2.5f, _pitch.HalfLength - 2.5f),
-                        Math.Clamp(dynamicPoint.Y, -_pitch.HalfWidth + 2.0f, _pitch.HalfWidth - 2.0f));
-                }
-            }
+            Vector2 returnTargetXZ = obs.Combination.DynamicReturnLead
+                ? ComputeDynamicOneTwoReturnTarget(obs, mate, ballXZ, offsideLineProjX)
+                : obs.Combination.ReturnXZ;
 
             ReachEstimate liveReach = TimeToReachModel.ToPoint(
                 ReachKinematics.FromEntity(mate),
@@ -5343,13 +5326,8 @@ public sealed class CandidateGenerator : IAiStateResettable
     }
 
     /// <summary>
-    /// Action: take the nearest opponent on. A genuinely different act from the open-space carry — it
-    /// aims past the defender toward his goal — so it is its own candidate with its own key. On the
-    /// documented scale it is a carry with a lower retention: the defender can win the ball.
-    /// </summary>
-    /// <summary>
     /// Batch 3.2: zone-scaled dribble preference multiplier. Own third suppresses risky carrying/feinting
-    /// (0.25x); middle third balances midfield ball progression (0.55x); attacking third unlocks wide and
+    /// (0.25x); middle third balances midfield ball progression (0.48x); attacking third unlocks wide and
     /// central 1v1 isolation (0.85x).
     /// </summary>
     private static float ZoneDribblePreferenceWeight(float projX)
@@ -5359,6 +5337,10 @@ public sealed class CandidateGenerator : IAiStateResettable
         return 0.85f;
     }
 
+    /// <summary>
+    /// Action: take the nearest opponent on using physical dribble moves (feint, knock-on, cut-back, or
+    /// close control) priced on <see cref="ActionValueScale.ExpectedValue"/> from belief-only scouting.
+    /// </summary>
     private void AddDribbleCandidate(
         in FootballerObservation obs,
         Vector2 selfXZ,

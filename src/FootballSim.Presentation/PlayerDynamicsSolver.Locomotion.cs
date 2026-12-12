@@ -273,15 +273,17 @@ public sealed partial class PlayerDynamicsSolver
         float fatigue01 = SpringMath.SmoothStep01(
             (StaminaFatigueOnset01 - stamina01) / StaminaFatigueOnset01);
 
-        // A defender moving backwards or shuffling sideways is a different gait: shorter stride, lower
-        // hips, upright torso. Blend it instead of branching hard so a cut from a sprint to a backpedal
-        // never pops the stance.
-        bool jockeying = _velocityForward < -0.5f ||
+        // A defender moving backwards or shuffling sideways (or holding off-ball ShieldBall to jockey)
+        // uses the jockey gait: shorter stride, lower hips, upright torso — never stacked on top of the
+        // planted on-ball Shield stance.
+        bool defensiveJockey = !input.ControlsBall && input.Player.LastCommand.ShieldBall && _speedXZ > 0.25f;
+        bool jockeying = defensiveJockey ||
+                         _velocityForward < -0.5f ||
                          MathF.Abs(_velocityRight) > MathF.Abs(_velocityForward);
         _jockeyBlend = SpringMath.ExpApproach(
             _jockeyBlend, jockeying ? 1f : 0f, JockeyBlendHalfLifeSeconds, _dt);
 
-        bool shielding = input.Player.LastCommand.ShieldBall;
+        bool shielding = input.Player.LastCommand.ShieldBall && !defensiveJockey;
 
         AddBreathing(fatigue01, ref targets);
         AddLeanAndBank(in input, _jockeyBlend, ref targets);
@@ -507,6 +509,8 @@ public sealed partial class PlayerDynamicsSolver
         targets.TorsoPitch -= DribbleTorsoPitchRadians;
 
         if (!_pendingCollection) return;
+        // Let AddDribbleMoveAndStumblePoses own the stronger exit-flick impulse without double-snapping.
+        if (input.Player.FeintPhase == DribbleFeintPhase.Exit) return;
 
         bool rightFoot = input.Player.Attributes.PreferredFoot == Footedness.Right;
         float side = rightFoot ? 1f : -1f;
@@ -551,7 +555,8 @@ public sealed partial class PlayerDynamicsSolver
                 targets.SquashY -= 0.04f;
                 targets.TorsoRoll += FeintSellRollRadians * side;
                 targets.LeanRoll += FeintSellRollRadians * 0.45f * side;
-                targets.TorsoYaw += FeintSellYawRadians * side;
+                // TorsoYaw is + left / - right; twist toward the sold shoulder (right for +side).
+                targets.TorsoYaw -= FeintSellYawRadians * side;
                 // Plant outside boot to telegraph the dummy clearly from the broadcast camera.
                 if (side > 0f)
                     targets.RightFootSwing += 0.14f;

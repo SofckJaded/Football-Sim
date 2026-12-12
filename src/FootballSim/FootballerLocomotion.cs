@@ -820,7 +820,7 @@ public sealed class FootballerExecutionSystem
                 // (so fake-right + hold forward still bursts cleanly into the opposite exit lane, while
                 // steering left or right during Sell lets a human pick the exact exit or hesitation).
                 Vector2 liveExit = p.FeintExitDirXZ;
-                if (cmd.DribbleIntent.ExitDirectionXZ.LengthSquared() > 1e-4f)
+                if (cmd.DribbleIntent.IsOneShotMove && cmd.DribbleIntent.ExitDirectionXZ.LengthSquared() > 1e-4f)
                 {
                     liveExit = Vector2.Normalize(cmd.DribbleIntent.ExitDirectionXZ);
                 }
@@ -1524,6 +1524,12 @@ public sealed class FootballerExecutionSystem
 
         carrier.Balance01 = MathF.Max(0.25f, carrier.Balance01 - 0.18f);
         carrier.KickRecoveryTimer = 0.14f;
+
+        // Clear any prior control/tackle lock so the spilled loose ball is immediately contestable.
+        _controlLockSeconds = 0f;
+        _controlLockPlayerId = -1;
+        _tackleShieldSeconds = 0f;
+        _tackleShieldPlayerId = -1;
 
         EmitContact(tackler, BallContactKind.Tackle, ball, isSpill: true);
     }

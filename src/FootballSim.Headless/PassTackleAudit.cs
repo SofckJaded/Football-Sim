@@ -119,7 +119,6 @@ internal static class PassTackleAudit
         int prevFeintOwnerId = -1;
         DribbleKind prevFeintKind = DribbleKind.None;
         bool activeTakeOnSpell = false;
-        int activeTakeOnCarrierId = -1;
         int activeTakeOnStartTick = -1;
         TeamId activeTakeOnTeam = default;
 
@@ -282,7 +281,6 @@ internal static class PassTackleAudit
                         prevFeintOwnerId = liveCid;
                         prevFeintKind = liveCarrier.ActiveDribbleMove;
                         activeTakeOnSpell = true;
-                        activeTakeOnCarrierId = liveCid;
                         activeTakeOnStartTick = tick;
                         activeTakeOnTeam = liveCarrier.Team;
                     }

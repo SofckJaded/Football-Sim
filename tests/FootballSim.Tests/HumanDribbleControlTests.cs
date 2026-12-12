@@ -3,6 +3,7 @@ using System.Numerics;
 using FootballSim.Core;
 using FootballSim.Input;
 using FootballSim.Locomotion;
+using FootballSim.Physics;
 using Xunit;
 
 namespace FootballSim.Tests;
@@ -172,5 +173,73 @@ public sealed class HumanDribbleControlTests
         human.CloseControlHeld = false;
         human.MoveStickXZ = new Vector2(-1f, 0f); // pushing away from opponent at +1.8 m
         Assert.Equal(ReceptionTouchKind.EscapePressure, human.Decide(pressuredIncoming, Dt).ReceptionIntent.TouchKind);
+    }
+
+    [Fact]
+    public void BodyFeintQueuedWithForwardStick_PreservesDefaultOppositeExit_AndCloseControlDuringSellDoesNotOverwrite()
+    {
+        var human = new HumanInputController(7)
+        {
+            MoveStickXZ = new Vector2(1f, 0f) // holding straight forward (+X)
+        };
+
+        FootballerObservation onBall = BuildObservation(
+            selfId: 7,
+            selfXZ: Vector2.Zero,
+            ballXZ: new Vector2(0.40f, 0f),
+            ballVelXZ: new Vector2(4f, 0f),
+            BallControlState.Controlled,
+            lastTouchPlayerId: 7,
+            lastTouchTeam: TeamId.Home);
+
+        // Prime facing (+X), then queue BodyFeintRight with no explicit exit (simulating RS right while LS held forward).
+        _ = human.Decide(onBall, Dt);
+        human.QueueDribbleMove(DribbleKind.BodyFeintRight, Vector2.Zero);
+
+        FootballerCommand cmd = human.Decide(onBall, Dt);
+        Assert.Equal(DribbleKind.BodyFeintRight, cmd.DribbleIntent.Kind);
+        Assert.Equal(Vector2.Zero, cmd.DribbleIntent.ExitDirectionXZ);
+
+        // Step physics with CloseControl held during Sell: exit must still break left (-Z), not straight forward.
+        var carrier = new FootballerState
+        {
+            Id = 7,
+            Team = TeamId.Home,
+            ShirtNumber = 7,
+            Role = TacticalRole.Winger,
+            Position = Vector3.Zero,
+            Velocity = new Vector3(4f, 0f, 0f),
+            FacingXZ = new Vector2(1f, 0f),
+            Attributes = new PlayerAttributes { Dribbling01 = 0.88f, AgilityTurnRate = 10.5f },
+            Tendencies = new PlayerTendencies(),
+            LastCommand = cmd
+        };
+        var ball = new BallState
+        {
+            Position = new Vector3(0.42f, 0.11f, 0f),
+            Velocity = new Vector3(4f, 0f, 0f),
+            LastTouchedByTeam = TeamId.Home,
+            LastTouchedByPlayerId = 7
+        };
+        var exec = new FootballerExecutionSystem(new PitchDimensions());
+        var solver = new Physics.BallPhysicsSolver(null, new PitchDimensions());
+
+        for (int tick = 1; tick <= 30; tick++)
+        {
+            if (tick >= 2)
+            {
+                carrier.LastCommand = FootballerCommand.Idle with
+                {
+                    DesiredMoveDirectionXZ = new Vector2(1f, 0f),
+                    DesiredFacingDirectionXZ = new Vector2(1f, 0f),
+                    DribbleIntent = new DribbleIntent(DribbleKind.CloseControl, new Vector2(1f, 0f))
+                };
+            }
+            exec.UpdateLocomotionAndContacts(new[] { carrier }, ball, new SeededRandom((ulong)tick), Dt, tick: tick);
+            solver.Step(ball, Dt);
+        }
+
+        Assert.True(ball.Position.Z < -0.35f,
+            $"BodyFeintRight with LS forward + CloseControl during Sell must still exit left (-Z), got Z={ball.Position.Z:F2}");
     }
 }
