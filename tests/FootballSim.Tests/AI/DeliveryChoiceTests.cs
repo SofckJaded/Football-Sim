@@ -178,6 +178,63 @@ public sealed class DeliveryChoiceTests
             $"the unadvertised cutback ({cutback.UtilityScore:F2}) must beat carrying into the byline ({carry.UtilityScore:F2})");
     }
 
+    /// <summary>
+    /// ai85 regression: an in-box striker already standing at his advertised box-presence target (2.0 s lead)
+    /// must receive a crisp-floor cutback rather than a 1.00 max-power rocket or a false mistiming penalty.
+    /// </summary>
+    [Fact]
+    public void ACutback_ToStationaryInBoxAdvert_UsesCrispPowerWithoutMistimingPenalty()
+    {
+        var region = new Vector2(41.5f, 6f);
+        var comms = Announce(RunnerId, region, meetTick: 620, radius: 4.5f);
+        var generator = new CandidateGenerator(Pitch, comms) { TimeOnBall = 0.8f };
+        FootballerObservation obs = Carrier(
+            new Vector2(46.4f, 16f),
+            new Vector2(46f, 16f),
+            new PerceivedEntity(RunnerId, TeamId.Home, TacticalRole.Striker,
+                new Vector3(region.X, 0f, region.Y), Vector3.Zero, 0.95f) { Capability = CapabilityEstimate.Generic },
+            Opponent(KeeperId, TacticalRole.Goalkeeper, 50f, 0f),
+            Opponent(26, TacticalRole.CenterBack, 44f, -2f),
+            Opponent(28, TacticalRole.FullBack, 48f, 16f),
+            Opponent(29, TacticalRole.FullBack, 47f, 24f));
+
+        generator.GenerateOnBallCandidates(obs, new Vector3(Pitch.HalfLength, 0f, 0f), offsideLineProjX: 44f);
+
+        UtilityCandidate cutback = Candidate(generator, "Cutback");
+        Assert.True(cutback.Command.KickPower01 < 0.80f,
+            $"stationary in-box cutback must use crisp power (< 0.80), got {cutback.Command.KickPower01:F2}");
+        Assert.True(cutback.Terms.Probability01 >= 0.70f,
+            $"stationary in-box cutback must not incur a false mistiming penalty, got p={cutback.Terms.Probability01:F2}");
+    }
+
+    /// <summary>
+    /// ai85 regression: matching AddCrossCandidate, the unadvertised cutback fallback must skip a teammate
+    /// who is actively advertising a non-cutback run (e.g. CheckShort) elsewhere.
+    /// </summary>
+    [Fact]
+    public void ACutback_UnadvertisedFallback_SkipsTeammateWithActiveNonCutbackAdvert()
+    {
+        var comms = new MatchCommunicationContext();
+        var checkShort = new RunPath(
+            RunKind.CheckShort,
+            StartXZ: new Vector2(38f, 4f),
+            MeetXZ: new Vector2(26f, 4f),
+            MeetRadiusMeters: 5f,
+            StartTick: 400,
+            MeetTick: 560,
+            ExpiresTick: 620,
+            HoldUntilTick: 400,
+            HoldXZ: new Vector2(38f, 4f),
+            Confidence01: 0.85f);
+        comms.Runs.Publish(TeamId.Home, RunnerId, new RunIntent(checkShort, TacticalJob.NearOutlet, 400), 400);
+
+        var generator = new CandidateGenerator(Pitch, comms) { TimeOnBall = 0.8f };
+        generator.GenerateOnBallCandidates(AtTheByline(), new Vector3(Pitch.HalfLength, 0f, 0f), offsideLineProjX: 44f);
+
+        for (int i = 0; i < generator.CandidateCount; i++)
+            Assert.NotEqual("Cutback", generator.Candidates[i].Key.TargetTag);
+    }
+
     // ---- the driven ball is a candidate, and it is the ball the arrival asks for ---------------------
 
     /// <summary>

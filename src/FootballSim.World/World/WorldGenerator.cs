@@ -45,9 +45,10 @@ public sealed record WorldGenerationOptions
 /// generated value:
 /// <list type="number">
 /// <item>Leagues are created from the pack in tier order (no randomness).</item>
-/// <item>Manager tactical presets are pre-planned per tier: the six presets cycled and then shuffled with
-/// a per-tier fork of <see cref="WorldRandomStream.WorldGeneration"/>, which guarantees every preset is
-/// represented in every division.</item>
+/// <item>Manager tactical presets are pre-planned per tier with a per-tier fork of
+/// <see cref="WorldRandomStream.WorldGeneration"/>: 18-club divisions keep exact 3-per-preset representation
+/// while assigning proactive styles to the higher-reputation top half (with club slot 0 pinned to
+/// <c>PossessionControl</c> in tiers 1–2) and reactive/low-block styles to the lower half.</item>
 /// <item>Clubs are iterated in the pack's stable (tier, then id) order and given ids 1..N. Each club forks
 /// its own stream from <see cref="WorldRandomStream.WorldGeneration"/> by club id, then draws: coaching
 /// quality, medical quality, youth quality, cash balance, weekly wage budget, transfer budget, the
@@ -229,9 +230,10 @@ public static class WorldGenerator
     }
 
     /// <summary>
-    /// Pre-plans one tactical preset index per club. Every tier cycles the six presets and then shuffles
-    /// the tier's list with a per-tier fork, so each division ends up with exactly three clubs per preset
-    /// — the plan's "varied tactical styles, each style represented" requirement.
+    /// Pre-plans one tactical preset index per club. Every 18-club division keeps exact three-per-preset
+    /// representation while assigning proactive styles to the higher-reputation top half (pinning slot 0 to
+    /// <see cref="PresetPossessionControl"/> in tiers 1–2) and reactive styles to the lower half; other sizes
+    /// cycle and shuffle uniformly.
     /// </summary>
     private static int[] PlanManagerTacticalPresets(WorldState state, WorldPack pack)
     {

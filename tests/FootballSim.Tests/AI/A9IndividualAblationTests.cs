@@ -421,8 +421,8 @@ public sealed class A9IndividualAblationTests
     [Fact]
     public void TheCommitmentSwitch_ChangesDecisionsInARealFixture()
     {
-        // AUD-04 (audit 2026-11-22) & ai79 re-baseline: BuildUpThreeVersusTwo keeps the play central away from
-        // the touchline boundary so both builds stay in active decision cycles over 1200 ticks.
+        // AUD-04 (audit 2026-11-22) & ai85 re-baseline: WideOverload keeps both builds in active multi-choice
+        // decision cycles over 1200 ticks so commitment cleanly reduces action changes.
         MatchScenario onFixture = ScenarioLibrary.WideOverload();
         MatchScenario offFixture = ScenarioLibrary.WideOverload();
         ScenarioRunResult on = ScenarioRunner.Run(onFixture, 1200, traceDecisions: true);

@@ -617,6 +617,196 @@ public sealed class CombinationCoordinatorTests
         Assert.False(HasCandidate(offGenerator, InitiatorId, CandidateGenerator.RunPassTag));
     }
 
+    [Fact]
+    public void CombinationReceiver_DoesNotAbandonWhileInitiatorStillHoldsFirstBall_AndDropsEarlyCarryBonus()
+    {
+        var comms = new MatchCommunicationContext();
+        Assert.True(PublishOneTwo(comms.Combinations, tick: 300, arrivalTick: 410));
+
+        // At tick 318 (after communication delay), initiator still controls the ball while preparing the pass.
+        // Receiver must NOT abandon the contract prematurely.
+        FootballerObservation baseObs = ReceiverObservation(tick: 318,
+            combination: ContextOf(comms, ReceiverId, 318));
+        FootballerObservation holdingInitiatorObs = new()
+        {
+            SelfId = baseObs.SelfId,
+            SelfTeam = baseObs.SelfTeam,
+            SelfRole = baseObs.SelfRole,
+            SelfPosition = baseObs.SelfPosition,
+            SelfVelocity = baseObs.SelfVelocity,
+            SelfFacingXZ = baseObs.SelfFacingXZ,
+            Stamina01 = baseObs.Stamina01,
+            AvailableToKick = false,
+            ControlQuality01 = 0f,
+            PerceivedBallPosition = new Vector3(-4.6f, 0f, 0f),
+            PerceivedBallVelocity = Vector3.Zero,
+            PossessingTeam = Home,
+            BallLastTouchedByPlayerId = InitiatorId,
+            BallLastTouchedByTeam = Home,
+            BallControlState = BallControlState.Controlled,
+            BallControllingPlayerId = InitiatorId,
+            TacticalAnchorPosition = baseObs.TacticalAnchorPosition,
+            AttackingDirectionX = baseObs.AttackingDirectionX,
+            MatchTimeSeconds = baseObs.MatchTimeSeconds,
+            CurrentMatchPhase = baseObs.CurrentMatchPhase,
+            IsSetPieceTaker = false,
+            Tick = 318,
+            VisiblePlayers = baseObs.VisiblePlayers,
+            TeamProfile = baseObs.TeamProfile,
+            SelfTendencies = baseObs.SelfTendencies,
+            SelfAttributes = baseObs.SelfAttributes,
+            Combination = baseObs.Combination
+        };
+
+        var gen = new CandidateGenerator(Pitch, comms, new AiRuntimeConfig());
+        gen.GenerateOffBallCandidates(holdingInitiatorObs, OppGoal(), OwnGoal(),
+            myInterceptXZ: new Vector2(5f, 8f), isPrimaryBallResponder: false, offsideLineProjX: OffsideLine);
+
+        Assert.Equal(0, comms.Combinations.CountOfEnd(CombinationEndReason.AbandonedByReceiver));
+        Assert.True(comms.Combinations.TryGetContext(Home, ReceiverId, 318, out CombinationContext stillLive));
+        Assert.True(stillLive.IsActive);
+
+        // When receiver gets the ball early (_timeOnBall < CarryEarlySeconds), CarryEarlyBonus must be suppressed
+        // relative to an identical uncontracted receiver.
+        FootballerObservation contractedBallObs = ReceiverObservation(tick: 325, combination: stillLive);
+        FootballerObservation uncontractedBallObs = ReceiverObservation(tick: 325, combination: CombinationContext.None);
+
+        var contractedGen = new CandidateGenerator(Pitch, comms, new AiRuntimeConfig()) { TimeOnBall = 0.2f };
+        var uncontractedGen = new CandidateGenerator(Pitch, new MatchCommunicationContext(), new AiRuntimeConfig()) { TimeOnBall = 0.2f };
+        contractedGen.GenerateOnBallCandidates(contractedBallObs, OppGoal(), OffsideLine);
+        uncontractedGen.GenerateOnBallCandidates(uncontractedBallObs, OppGoal(), OffsideLine);
+
+        UtilityCandidate contractedCarry = Assert.Single(contractedGen.Candidates, c => c.Key.Kind == CandidateKind.Carry);
+        UtilityCandidate uncontractedCarry = Assert.Single(uncontractedGen.Candidates, c => c.Key.Kind == CandidateKind.Carry);
+        Assert.Equal(ActionValueScale.CarryEarlyBonus,
+            uncontractedCarry.UtilityScore - contractedCarry.UtilityScore, precision: 4);
+    }
+
+    [Fact]
+    public void CombinationInitiation_RespectsTacticalIQAndCohesionGating_WithHiddenGemBypass()
+    {
+        var ai = AiRuntimeConfig.Default;
+        var offAi = new AiRuntimeConfig { EnableCombinations = false };
+
+        FootballerObservation MakeCarrier(float iq, float cohesion01) => new()
+        {
+            SelfId = InitiatorId,
+            SelfTeam = Home,
+            SelfRole = TacticalRole.CentralMidfielder,
+            SelfPosition = new Vector3(-5f, 0f, 0f),
+            SelfVelocity = Vector3.Zero,
+            SelfFacingXZ = new Vector2(1f, 0f),
+            Stamina01 = 1f,
+            AvailableToKick = true,
+            ControlQuality01 = 1f,
+            PerceivedBallPosition = new Vector3(-4.6f, 0f, 0f),
+            PerceivedBallVelocity = Vector3.Zero,
+            PossessingTeam = Home,
+            BallLastTouchedByPlayerId = InitiatorId,
+            BallLastTouchedByTeam = Home,
+            BallControlState = BallControlState.Controlled,
+            BallControllingPlayerId = InitiatorId,
+            TacticalAnchorPosition = new Vector3(-5f, 0f, 0f),
+            AttackingDirectionX = 1f,
+            MatchTimeSeconds = TimeOf(MatchTick),
+            CurrentMatchPhase = MatchPhase.FirstHalf,
+            IsSetPieceTaker = false,
+            Tick = MatchTick,
+            VisiblePlayers = new List<PerceivedEntity>
+            {
+                Mate(ReceiverId, new Vector3(5f, 0f, 8f), TacticalRole.CentralMidfielder),
+                Opponent(PresserId, new Vector3(-7.5f, 0f, 0.5f)),
+                Opponent(SecondDefenderId, new Vector3(7f, 0f, 11.5f))
+            },
+            TeamProfile = TeamTacticalProfile.Direct.WithTacticalCohesion(cohesion01),
+            SelfTendencies = new PlayerTendencies(),
+            SelfAttributes = new PlayerAttributes { TacticalIQ01 = iq }
+        };
+
+        // Low IQ + low cohesion: no search and no combination initiation bonus.
+        FootballerObservation lowObs = MakeCarrier(iq: 0.50f, cohesion01: 0.28f);
+        var lowOn = new CandidateGenerator(Pitch, new MatchCommunicationContext(ai), ai) { TimeOnBall = 1f };
+        var lowOff = new CandidateGenerator(Pitch, new MatchCommunicationContext(offAi), offAi) { TimeOnBall = 1f };
+        lowOn.GenerateOnBallCandidates(lowObs, OppGoal(), OffsideLine);
+        lowOff.GenerateOnBallCandidates(lowObs, OppGoal(), OffsideLine);
+        Assert.Equal(0, lowOn.Work.SearchFirstActions);
+        Assert.Equal(PassScore(lowOff, ReceiverId, "ToFeet"), PassScore(lowOn, ReceiverId, "ToFeet"), precision: 4);
+
+        // Ordinary IQ (0.65 >= 0.60) on low-cohesion amateur club (0.28 < 0.45): still gated off.
+        FootballerObservation midLowCoh = MakeCarrier(iq: 0.65f, cohesion01: 0.28f);
+        var midGen = new CandidateGenerator(Pitch, new MatchCommunicationContext(ai), ai) { TimeOnBall = 1f };
+        midGen.GenerateOnBallCandidates(midLowCoh, OppGoal(), OffsideLine);
+        Assert.Equal(0, midGen.Work.SearchFirstActions);
+
+        // High-IQ hidden gem (>= 0.72) on the same low-cohesion club: bypass unlocks combination search & preference.
+        FootballerObservation gemObs = MakeCarrier(iq: 0.76f, cohesion01: 0.28f);
+        var gemOn = new CandidateGenerator(Pitch, new MatchCommunicationContext(ai), ai) { TimeOnBall = 1f };
+        var gemOff = new CandidateGenerator(Pitch, new MatchCommunicationContext(offAi), offAi) { TimeOnBall = 1f };
+        gemOn.GenerateOnBallCandidates(gemObs, OppGoal(), OffsideLine);
+        gemOff.GenerateOnBallCandidates(gemObs, OppGoal(), OffsideLine);
+        Assert.True(gemOn.Work.SearchFirstActions > 0,
+            "High-IQ hidden gem (>= 0.72) must unlock combination search even on a low-cohesion amateur club.");
+        Assert.True(PassScore(gemOn, ReceiverId, "ToFeet") > PassScore(gemOff, ReceiverId, "ToFeet"),
+            "High-IQ hidden gem must earn combination initiation preference on a low-cohesion club.");
+    }
+
+    [Fact]
+    public void ProlongedSoloCarry_TapersOutsideBoxRange_AndRemainsUntouchedEarlyOrInsideBox()
+    {
+        FootballerObservation CarrierAt(float x) => new()
+        {
+            SelfId = InitiatorId,
+            SelfTeam = Home,
+            SelfRole = TacticalRole.CentralMidfielder,
+            SelfPosition = new Vector3(x, 0f, 0f),
+            SelfVelocity = Vector3.Zero,
+            SelfFacingXZ = new Vector2(1f, 0f),
+            Stamina01 = 1f,
+            AvailableToKick = true,
+            ControlQuality01 = 1f,
+            PerceivedBallPosition = new Vector3(x + 0.4f, 0f, 0f),
+            PerceivedBallVelocity = Vector3.Zero,
+            PossessingTeam = Home,
+            BallLastTouchedByPlayerId = InitiatorId,
+            BallLastTouchedByTeam = Home,
+            BallControlState = BallControlState.Controlled,
+            BallControllingPlayerId = InitiatorId,
+            TacticalAnchorPosition = new Vector3(x, 0f, 0f),
+            AttackingDirectionX = 1f,
+            MatchTimeSeconds = TimeOf(MatchTick),
+            CurrentMatchPhase = MatchPhase.FirstHalf,
+            IsSetPieceTaker = false,
+            Tick = MatchTick,
+            VisiblePlayers = new List<PerceivedEntity>
+            {
+                Opponent(PresserId, new Vector3(x + 18f, 0f, 12f))
+            },
+            TeamProfile = TeamTacticalProfile.PossessionControl,
+            SelfTendencies = new PlayerTendencies(),
+            SelfAttributes = new PlayerAttributes()
+        };
+
+        // Outside 17 m of goal (x = 0 => 52.5 m from goal): no taper at 1.25 s, full -0.20 taper at 2.75 s.
+        FootballerObservation midfield = CarrierAt(0f);
+        var settledMid = new CandidateGenerator(Pitch) { TimeOnBall = 1.25f };
+        var prolongedMid = new CandidateGenerator(Pitch) { TimeOnBall = 2.75f };
+        settledMid.GenerateOnBallCandidates(midfield, OppGoal(), offsideLineProjX: 45f);
+        prolongedMid.GenerateOnBallCandidates(midfield, OppGoal(), offsideLineProjX: 45f);
+        UtilityCandidate settledCarry = Assert.Single(settledMid.Candidates, c => c.Key.Kind == CandidateKind.Carry);
+        UtilityCandidate prolongedCarry = Assert.Single(prolongedMid.Candidates, c => c.Key.Kind == CandidateKind.Carry);
+        Assert.Equal(0.20f, settledCarry.UtilityScore - prolongedCarry.UtilityScore, precision: 3);
+
+        // Inside 17 m of goal (x = 40 => 12.5 m from goal): box-entry drive is never tapered.
+        FootballerObservation inBox = CarrierAt(40f);
+        var settledBox = new CandidateGenerator(Pitch) { TimeOnBall = 1.25f };
+        var prolongedBox = new CandidateGenerator(Pitch) { TimeOnBall = 2.75f };
+        settledBox.GenerateOnBallCandidates(inBox, OppGoal(), offsideLineProjX: 45f);
+        prolongedBox.GenerateOnBallCandidates(inBox, OppGoal(), offsideLineProjX: 45f);
+        UtilityCandidate settledBoxCarry = Assert.Single(settledBox.Candidates, c => c.Key.Kind == CandidateKind.Carry);
+        UtilityCandidate prolongedBoxCarry = Assert.Single(prolongedBox.Candidates, c => c.Key.Kind == CandidateKind.Carry);
+        Assert.Equal(settledBoxCarry.UtilityScore, prolongedBoxCarry.UtilityScore, precision: 4);
+    }
+
     // ---------------------------------------------------------------------------------------------
     // Fixtures and helpers.
     // ---------------------------------------------------------------------------------------------

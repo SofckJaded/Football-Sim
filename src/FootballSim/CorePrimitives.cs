@@ -906,9 +906,9 @@ public enum TeamId
 /// <item><b>85</b> (2026-12-11): Final-Third Box Valuation, Cutbacks &amp; Wide Deliveries —
 /// fixed <c>ReceptionValueModel.Evaluate</c> counting the opposing goalkeeper as an outfield shot-lane blocker
 /// (<c>excludeGoalkeeper: true</c>, restoring honest box <c>ShootingChance01</c> after <c>ShotLaneWeight</c>
-/// 0.40 → 0.72), passed live box-arrival <c>PassArrivalPromise</c> into <c>AddCrossCandidate</c>, and upgraded
-/// <c>AddCutbackCandidate</c> with expanded advert kinds, open central cutback-zone fallback, crisp/paced
-/// ball speed, and goal-approach preference.</item>
+/// 0.40 → 0.72), and upgraded <c>AddCutbackCandidate</c> with expanded advert kinds, open central cutback-zone
+/// fallback (respecting active run adverts), crisp/paced live-reach timing with roll-out guard, and
+/// goal-approach preference.</item>
 /// </list>
 /// </summary>
 public static class SimulationVersion

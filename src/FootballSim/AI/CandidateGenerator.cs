@@ -4532,6 +4532,10 @@ public sealed class CandidateGenerator : IAiStateResettable
                 if (mate.Team != obs.SelfTeam || mate.PlayerId == obs.SelfId) continue;
                 if (mate.Role == TacticalRole.Goalkeeper) continue;
 
+                // Mirror AddCrossCandidate: do not play a feet cutback to a teammate actively advertising a run elsewhere.
+                if (_communication.Runs.TryGetAdvertisement(obs.SelfTeam, mate.PlayerId, obs.Tick, out _))
+                    continue;
+
                 Vector2 mateXZ = new(mate.EstimatedPosition.X, mate.EstimatedPosition.Z);
                 float mateProj = mateXZ.X * obs.AttackingDirectionX;
                 if (mateProj < CutbackMinRegionProjX || mateProj > selfProj - 2.0f) continue;
@@ -4560,21 +4564,34 @@ public sealed class CandidateGenerator : IAiStateResettable
         if (hasAdvert)
         {
             float arriveInSeconds = bestAdvert.TicksUntilMeeting(obs.Tick) * SimConstants.FixedDeltaTime;
+            float reachHorizon = MathF.Max(TimeToReachModel.DefaultHorizonSeconds, arriveInSeconds + 0.25f);
             ReachEstimate liveReach = TimeToReachModel.ToPoint(
-                ReachKinematics.FromEntity(target), bestRegion, MathF.Max(arriveInSeconds, 1.5f));
-            float effectiveArrive = liveReach.Reachable
-                ? MathF.Max(0.25f, MathF.Min(arriveInSeconds, liveReach.Seconds))
-                : arriveInSeconds;
-            // ai85: use crisp-when-on-time / 6.0 m/s paced floor (matching TryBuildRunPassOption) so a
-            // 1.5-2.0 s box-presence advert is struck crisply across the box instead of as a blocked roller.
+                ReachKinematics.FromEntity(target), bestRegion, reachHorizon);
+            if (!liveReach.Reachable)
+            {
+                Reject(bestMateId, RejectionUnplannable);
+                return;
+            }
+
+            float targetArrive = liveReach.Seconds;
+            float dist = Vector2.Distance(ballXZ, bestRegion);
+            float crispFloor = _passPlanner.MinCrispPower01(dist);
+            bool hasCrispFlight = _passPlanner.TryGetFlightTime(crispFloor, dist, out float crispFlight);
+
+            // ai85: use crisp-when-on-time / 6.0 m/s paced floor (matching TryBuildRunPassOption), clamping
+            // plannedArrive >= crispFlight whenever crispFloor is active so an already-in-box target never
+            // forces PlanGroundPassToRegion to bisect upward to Power01 = 1.00 or incur a mistiming penalty.
             ChoosePromisedRunPower(
-                ballXZ, bestRegion, effectiveArrive, bestAdvert.MeetRadiusMeters,
+                ballXZ, bestRegion, targetArrive, bestAdvert.MeetRadiusMeters,
                 out float cutbackMinPower, out float cutbackMinArrivalSpeed);
+            float plannedArrive = cutbackMinPower > 0f && hasCrispFlight
+                ? MathF.Max(targetArrive, crispFlight)
+                : MathF.Max(0.25f, targetArrive);
             plan = _passPlanner.PlanGroundPassToRegion(
-                ballXZ, bestRegion, effectiveArrive, cutbackMinPower, cutbackMinArrivalSpeed);
+                ballXZ, bestRegion, plannedArrive, cutbackMinPower, cutbackMinArrivalSpeed);
             if (!plan.Feasible)
             {
-                plan = _passPlanner.PlanGroundPassToRegion(ballXZ, bestRegion, effectiveArrive);
+                plan = _passPlanner.PlanGroundPassToRegion(ballXZ, bestRegion, plannedArrive);
             }
             if (!plan.Feasible)
             {
@@ -4583,8 +4600,13 @@ public sealed class CandidateGenerator : IAiStateResettable
             }
 
             promise = new PassArrivalPromise(
-                bestRegion, effectiveArrive, bestAdvert.MeetRadiusMeters, bestAdvert.Promise01(obs.Tick),
-                ContestArrivalSeconds: effectiveArrive);
+                bestRegion, plannedArrive, bestAdvert.MeetRadiusMeters, bestAdvert.Promise01(obs.Tick),
+                ContestArrivalSeconds: MathF.Max(0.01f, targetArrive));
+            if (RolledPastPromiseMeters(plan, ballXZ, promise) > EffectivePromiseCatchRadiusMeters(plan.DistanceMeters))
+            {
+                Reject(bestMateId, RejectionRolledPastPromise);
+                return;
+            }
         }
         else
         {
