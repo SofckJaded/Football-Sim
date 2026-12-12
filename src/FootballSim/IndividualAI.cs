@@ -345,12 +345,13 @@ public sealed class TacticalUtilityAiController : IFootballerController, IAiStat
         CandidateKey cognitiveBestKey = CandidateKey.None;
         float cognitiveBestScore = float.NegativeInfinity;
 
-        // ai79 1.5 / ai80: if the carrier is holding a Carry or Shield commitment while an opponent enters
-        // immediate contact reach, drop the hold bonus and allow a higher-scoring release (Pass, Shot,
-        // Clearance) to break switch hysteresis immediately instead of getting tackled mid-shield.
+        // ai79 1.5 / ai80 / Batch 3.2: never strip commitment mid-1v1 Dribble (TakeOnDefender) or while
+        // shielding a single trailing defender; still break Carry immediately on imminent contact and
+        // break Shield immediately when surrounded (>= 2 close opponents).
         bool breakCarryHold = onBall &&
-                              _committedKey.Kind is CandidateKind.Carry or CandidateKind.Shield &&
-                              _generator.CarrierUnderImminentContact;
+                              _generator.CarrierUnderImminentContact &&
+                              (_committedKey.Kind == CandidateKind.Carry ||
+                               (_committedKey.Kind == CandidateKind.Shield && _generator.CarrierSurrounded));
 
         foreach (var cand in _generator.Candidates)
         {

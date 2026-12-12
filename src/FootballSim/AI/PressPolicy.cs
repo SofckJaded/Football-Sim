@@ -266,6 +266,64 @@ public static class PressPolicy
         1.30f,
         1.58f);
 
+    /// <summary>
+    /// Batch 3.3 (ai86): belief-only defensive tackle patience gate. Because a missed lunge now carries
+    /// a 0.38 s stumble recovery, defenders jockey and wait for a real trigger (loose/heavy touch, tight
+    /// front-cone access, cover behind with front/side angle, high aggression, or urgent own-box defence)
+    /// instead of lunging blindly from behind an isolated carrier.
+    /// </summary>
+    public static bool ShouldCommitTackle(
+        in FootballerObservation obs,
+        in PressSituation situation,
+        Vector2 selfXZ,
+        Vector2 ballXZ,
+        float distToBallNow,
+        PitchDimensions pitch)
+    {
+        float reach = obs.SelfAttributes.ReachRadius;
+        float triggerRange = reach * TackleTriggerMultiplier(obs.SelfTendencies.PressingAggression01);
+        if (distToBallNow > triggerRange)
+            return false;
+
+        // Loose or in-flight balls have no controlling carrier to beat the defender: claim crisply.
+        if (!situation.HasCarrier)
+            return true;
+
+        float ballProjX = ballXZ.X * obs.AttackingDirectionX;
+        bool urgentOwnBox = ballProjX < -30f;
+
+        Vector2 toBallDir = SimMath.SafeNormalize(ballXZ - selfXZ, obs.SelfFacingXZ);
+        float facingDot = Vector2.Dot(SimMath.SafeNormalize(obs.SelfFacingXZ, toBallDir), toBallDir);
+        float distBallToCarrier = Vector2.Distance(ballXZ, situation.CarrierXZ);
+
+        // Estimate carrier travel/shield axis strictly from perceived velocity + attack direction.
+        Vector2 carrierAxis = situation.CarrierVelocityXZ.LengthSquared() > 0.36f
+            ? Vector2.Normalize(situation.CarrierVelocityXZ)
+            : new Vector2(-obs.AttackingDirectionX, 0f);
+        Vector2 dirCarrierToSelf = SimMath.SafeNormalize(selfXZ - situation.CarrierXZ, -carrierAxis);
+        float approachDot = Vector2.Dot(carrierAxis, dirCarrierToSelf);
+
+        // Never blind-lunge from directly behind (> 130 deg) without cover outside the own box.
+        if (approachDot < -0.64f && !situation.HasCoverBehind && !urgentOwnBox)
+            return false;
+
+        // Trigger 1: exposed/heavy touch or tight front-cone reach.
+        if (distBallToCarrier > 0.65f || (distToBallNow <= reach * 1.15f && facingDot > 0.55f))
+            return true;
+
+        // Trigger 2: cover behind and front/side approach (never blind rear clip).
+        if (situation.HasCoverBehind && approachDot >= -0.45f && facingDot > 0.25f)
+            return true;
+
+        // Trigger 3: high pressing aggression, trap presser, or desperate own-box defence.
+        if (urgentOwnBox ||
+            obs.Trap.IsPresser ||
+            (obs.SelfTendencies.PressingAggression01 > 0.72f && approachDot >= -0.50f))
+            return true;
+
+        return false;
+    }
+
     /// <summary>How far a jockeying second defender keeps from the carrier, in metres.</summary>
     public const float SupportDelayStandoffMeters = 3.8f;
 
@@ -576,10 +634,7 @@ public static class PressPolicy
 
             if (balanceHolds && worthEngaging && carrierDistance <= SupportEngageMeters)
             {
-                float reach = obs.SelfAttributes.ReachRadius *
-                              TackleTriggerMultiplier(obs.SelfTendencies.PressingAggression01);
-                float ballDistance = Vector2.Distance(
-                    selfXZ, new Vector2(obs.PerceivedBallPosition.X, obs.PerceivedBallPosition.Z));
+                float ballDistance = Vector2.Distance(selfXZ, ballXZ);
 
                 Vector2 target = PressTarget(
                     obs, situation, pitch, SupportStandoffMeters, support: true);
@@ -589,7 +644,7 @@ public static class PressPolicy
                     0.995f + 0.10f * situation.Urgency01 + 0.05f * situation.BypassRisk01,
                     0f, IsPrimary: true)
                 {
-                    WantsTackle = ballDistance <= reach
+                    WantsTackle = ShouldCommitTackle(obs, situation, selfXZ, ballXZ, ballDistance, pitch)
                 };
                 return 1;
             }

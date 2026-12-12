@@ -1089,6 +1089,12 @@ public sealed class CandidateGenerator : IAiStateResettable
     /// </summary>
     public bool CarrierUnderImminentContact { get; private set; }
 
+    /// <summary>
+    /// True when at least two opponents crowd inside 2.6 m of the carrier (Batch 3): surrounded carriers
+    /// drop hold-up/shield commitment immediately, whereas a lone trailing defender does not abort a shield.
+    /// </summary>
+    public bool CarrierSurrounded { get; private set; }
+
     /// <summary>Seconds the current player has been on the ball; set by the controller each decision.</summary>
     public float TimeOnBall { set => _timeOnBall = value; }
 
@@ -1113,6 +1119,7 @@ public sealed class CandidateGenerator : IAiStateResettable
         _switchPreferencesApplied = 0;
         _lastSwitchOpportunity = default;
         CarrierUnderImminentContact = false;
+        CarrierSurrounded = false;
     }
 
     /// <summary>
@@ -1257,6 +1264,7 @@ public sealed class CandidateGenerator : IAiStateResettable
                                    opponentArrivalSeconds < EmergencyPassArrivalSeconds);
         CarrierUnderImminentContact = nearestOppDist <= 2.25f ||
                                       (opponentArrivalSeconds >= 0f && opponentArrivalSeconds <= 0.45f);
+        CarrierSurrounded = CountOpponentsWithin(obs, selfXZ, 2.6f) >= 2;
 
         AddShotCandidate(obs, distToGoal, oppGoalCenter);
         AddPassCandidates(obs, ballXZ, selfXZ, offsideLineProjX, underHeavyPressure);
@@ -4711,7 +4719,8 @@ public sealed class CandidateGenerator : IAiStateResettable
         float Utility,
         float Space,
         bool Sprint,
-        ValueTerms Terms);
+        ValueTerms Terms,
+        bool UseCloseControl = false);
 
     /// <summary>
     /// Chooses the carry direction: forward first, then the ring of directions around it, holding the
@@ -4853,14 +4862,18 @@ public sealed class CandidateGenerator : IAiStateResettable
             }
         }
 
-        float contactRisk = ActionValueScale.CarryContactRiskCost * closeness;
+        int closeOppCount28 = CountOpponentsWithin(obs, selfXZ, 2.8f);
+        float carryRiskScale = closeOppCount28 >= 2
+            ? ActionValueScale.CarryContactRiskCost
+            : ActionValueScale.CarrySingleDefenderContactRiskCost;
+        float contactRisk = carryRiskScale * closeness;
         float bestCorridorClearance = EvaluateCarryCorridorClearance(obs, selfXZ, bestDir);
         float blockedPathPenalty = bestCorridorClearance < 0.5f
             ? ActionValueScale.CarryBlockedPathPenalty * (1f - bestCorridorClearance * 2f)
             : 0f;
 
-        // ai80: a sharp (>= 60 deg) pivot under close pressure (< 3.0 m) takes ~0.25-0.35 s to execute
-        // and cannot erase contact risk by merely pointing into open sideways grass.
+        // ai80 / Batch 3: a sharp (>= 60 deg) pivot under close pressure (< 3.0 m) costs time, but agile
+        // high-Dribbling carriers pivoting with CloseControl against a single presser pay a smaller tax.
         if (nearestOppDist < 3.0f)
         {
             Vector2 selfVelXZ = new(obs.SelfVelocity.X, obs.SelfVelocity.Z);
@@ -4872,7 +4885,10 @@ public sealed class CandidateGenerator : IAiStateResettable
             {
                 float prox01 = Math.Clamp((3.0f - nearestOppDist) / 1.5f, 0f, 1f);
                 float turnSeverity01 = Math.Clamp((0.50f - turnDot) / 0.80f, 0f, 1f);
-                blockedPathPenalty += 0.20f * prox01 * turnSeverity01;
+                float skillPivotScale = closeOppCount28 <= 1
+                    ? Math.Clamp(1.0f - 0.45f * Math.Clamp((obs.SelfAttributes.Dribbling01 - 0.65f) / 0.30f, 0f, 1f), 0.55f, 1.0f)
+                    : 1.0f;
+                blockedPathPenalty += 0.20f * prox01 * turnSeverity01 * skillPivotScale;
             }
         }
 
@@ -4965,10 +4981,12 @@ public sealed class CandidateGenerator : IAiStateResettable
                           // A9.6a / ai79 1.3: carrying into a closing or blocking defender costs value.
                           - contactRisk
                           - blockedPathPenalty;
-        // Preferences: forward progress (the same one a pass carries) and this player's dribbling.
+        // Preferences: forward progress (the same one a pass carries) and zone-scaled dribbling tendency.
+        float myProjX = selfXZ.X * obs.AttackingDirectionX;
+        float zoneDribbleScale = ZoneDribblePreferenceWeight(myProjX);
         float carryPreference = ActionValueScale.ProgressBonus
                                 * Math.Clamp((carryTarget.X - selfXZ.X) * obs.AttackingDirectionX / 20f, -1f, 1f);
-        carryPreference += (obs.SelfTendencies.DribblePreference01 - PlayerTendencyBaselines.DribblePreference) * 0.45f;
+        carryPreference += (obs.SelfTendencies.DribblePreference01 - PlayerTendencyBaselines.DribblePreference) * zoneDribbleScale;
         // ai84: outside clear box-entry range, a prolonged solo carry (> 1.25 s) tapers modestly so fast/high-dribble
         // carriers lift their head to combine or switch instead of dribbling 40 m solo into traffic (0 for <= 1.25 s).
         if (_timeOnBall > 1.25f && distanceToGoalNow > 17f)
@@ -4993,9 +5011,17 @@ public sealed class CandidateGenerator : IAiStateResettable
         bool sprint = bestSpace > SprintGateSpaceThreshold01 &&
                       nearestOppDist > SprintGateContactFloorMeters &&
                       !IsCarryPathBlocked(obs, selfXZ, bestDir);
+        bool useCloseControl = !sprint &&
+                               nearestOppDist >= 1.5f &&
+                               nearestOppDist <= 3.4f &&
+                               closeOppCount28 <= 1 &&
+                               obs.SelfAttributes.Dribbling01 >= 0.68f &&
+                               myProjX > -18f;
 
         return new CarryChoice(
-            bestDir, carryTarget, utility, bestSpace, sprint, new ValueTerms(1f, carryGain, 0f, carryPreference));
+            bestDir, carryTarget, utility, bestSpace, sprint,
+            new ValueTerms(1f, carryGain, 0f, carryPreference),
+            useCloseControl);
     }
 
     /// <summary>
@@ -5106,9 +5132,15 @@ public sealed class CandidateGenerator : IAiStateResettable
     /// <summary>Action: carry the ball into the chosen space.</summary>
     private void AddCarryCandidate(in CarryChoice carry, float nearestOppDist)
     {
+        bool shield = nearestOppDist < 1.85f && !carry.UseCloseControl;
         var command = new FootballerCommand(
-            carry.Direction, carry.Direction, carry.Sprint, nearestOppDist < 2.0f,
-            false, false, false, Vector3.Zero, KickIntentType.None, Vector3.UnitX, 0f, 0f);
+            carry.Direction, carry.Direction, carry.Sprint, shield,
+            false, false, false, Vector3.Zero, KickIntentType.None, Vector3.UnitX, 0f, 0f)
+        {
+            DribbleIntent = carry.UseCloseControl
+                ? new DribbleIntent(DribbleKind.CloseControl, carry.Direction)
+                : DribbleIntent.None
+        };
 
         _lastCandidates.Add(new UtilityCandidate("DriveWithBall", carry.Utility, command)
         {
@@ -5123,6 +5155,18 @@ public sealed class CandidateGenerator : IAiStateResettable
     /// aims past the defender toward his goal — so it is its own candidate with its own key. On the
     /// documented scale it is a carry with a lower retention: the defender can win the ball.
     /// </summary>
+    /// <summary>
+    /// Batch 3.2: zone-scaled dribble preference multiplier. Own third suppresses risky carrying/feinting
+    /// (0.25x); middle third balances midfield ball progression (0.55x); attacking third unlocks wide and
+    /// central 1v1 isolation (0.85x).
+    /// </summary>
+    private static float ZoneDribblePreferenceWeight(float projX)
+    {
+        if (projX < -18f) return 0.25f;
+        if (projX <= 18f) return 0.48f;
+        return 0.85f;
+    }
+
     private void AddDribbleCandidate(
         in FootballerObservation obs,
         Vector2 selfXZ,
@@ -5134,50 +5178,206 @@ public sealed class CandidateGenerator : IAiStateResettable
     {
         if (nearestOppDist < 0.8f || nearestOppDist > DribbleRadiusMeters) return;
 
-        Vector2 pastTarget = nearestOppXZ
-            + SimMath.SafeNormalize(goalXZ - nearestOppXZ, new Vector2(obs.AttackingDirectionX, 0f)) * DribbleBeyondMeters;
-        if (!IsInsidePitch(pastTarget, CarryLineMargin)) return;
+        if (!TryFindNearestOpponentEntity(obs, selfXZ, out PerceivedEntity primaryOpp, out float primaryDist))
+            return;
+
+        Vector2 oppXZ = new(primaryOpp.EstimatedPosition.X, primaryOpp.EstimatedPosition.Z);
+        Vector2 oppVelXZ = new(primaryOpp.EstimatedVelocity.X, primaryOpp.EstimatedVelocity.Z);
+        Vector2 toGoal = SimMath.SafeNormalize(goalXZ - oppXZ, new Vector2(obs.AttackingDirectionX, 0f));
+        Vector2 pastTarget = oppXZ + toGoal * DribbleBeyondMeters;
+        if (!IsInsidePitch(pastTarget, CarryLineMargin))
+        {
+            Vector2 insideNudge = new(obs.AttackingDirectionX * 0.5f, -MathF.Sign(selfXZ.Y == 0f ? 1f : selfXZ.Y) * 0.86f);
+            pastTarget = selfXZ + SimMath.SafeNormalize(insideNudge, new Vector2(obs.AttackingDirectionX, 0f)) * 3.0f;
+            if (!IsInsidePitch(pastTarget, CarryLineMargin)) return;
+        }
 
         Vector2 direction = SimMath.SafeNormalize(pastTarget - selfXZ, carry.Direction);
-        // If "past him" is where the ordinary carry already goes, there is no second action to offer.
-        if (Vector2.Dot(direction, carry.Direction) > DribbleDistinctDirectionDot) return;
+        float myProjX = selfXZ.X * obs.AttackingDirectionX;
 
-        float score = ScoreCarryDirection(obs, selfXZ, direction, out float space);
-        if (score < 0f) return;
+        Vector2 toOpp = SimMath.SafeNormalize(oppXZ - selfXZ, direction);
+        Vector2 rightOfOpp = new(-toOpp.Y, toOpp.X);
+        // Attack ~37 deg past the defender's hip (not 57 deg sideways) so a winning feint or knock-on
+        // bursts past the defender toward goal instead of drifting laterally in front of him.
+        Vector2 leftExitDir = SimMath.SafeNormalize(toOpp * 0.80f - rightOfOpp * 0.60f, direction);
+        Vector2 rightExitDir = SimMath.SafeNormalize(toOpp * 0.80f + rightOfOpp * 0.60f, direction);
+        float leftScore = ScoreCarryDirection(obs, selfXZ, leftExitDir, out float leftSpace);
+        float rightScore = ScoreCarryDirection(obs, selfXZ, rightExitDir, out float rightSpace);
 
-        // ai80: scale TakeOnDefender risk with real contact threat so it cannot bypass Carry's pressure
-        // penalty and walk into a tackler when an outlet pass is available.
-        float takeOnCloseness = (opponentArrivalSeconds >= 0f &&
-                                 opponentArrivalSeconds < ActionValueScale.ContactRiskArrivalSeconds)
-            ? Math.Clamp(
-                (ActionValueScale.ContactRiskArrivalSeconds - opponentArrivalSeconds) /
-                (ActionValueScale.ContactRiskArrivalSeconds - ActionValueScale.ContactRiskFullArrivalSeconds),
-                0f, 1f)
+        bool inCloseOneVOne = primaryDist >= 1.3f && primaryDist <= 4.6f && Vector2.Dot(toOpp, toGoal) > -0.25f;
+        if (!inCloseOneVOne && Vector2.Dot(direction, carry.Direction) > DribbleDistinctDirectionDot)
+            return;
+
+        float straightScore = ScoreCarryDirection(obs, selfXZ, direction, out float straightSpace);
+        Vector2 bestExitDir = direction;
+        float space = straightSpace;
+        float bestExitScore = straightScore;
+        bool chosenRightExit = rightScore >= leftScore;
+        if (inCloseOneVOne)
+        {
+            float sideBestScore = chosenRightExit ? rightScore : leftScore;
+            if (sideBestScore > bestExitScore)
+            {
+                bestExitScore = sideBestScore;
+                bestExitDir = chosenRightExit ? rightExitDir : leftExitDir;
+                space = chosenRightExit ? rightSpace : leftSpace;
+                pastTarget = selfXZ + bestExitDir * MathF.Min(DribbleBeyondMeters + 1.2f, 4.5f);
+            }
+        }
+        if (bestExitScore < 0f && !inCloseOneVOne) return;
+
+        // Count goal-side cover defenders within 5.0 m of the primary defender (doubled up => pass).
+        int coverCount = 0;
+        for (int i = 0; i < obs.VisiblePlayers.Count; i++)
+        {
+            PerceivedEntity other = obs.VisiblePlayers[i];
+            if (other.Team == obs.SelfTeam || other.PlayerId == primaryOpp.PlayerId || other.Role == TacticalRole.Goalkeeper)
+                continue;
+            Vector2 otherXZ = new(other.EstimatedPosition.X, other.EstimatedPosition.Z);
+            if (Vector2.Distance(otherXZ, oppXZ) > 5.0f) continue;
+            if (Vector2.Dot(otherXZ - selfXZ, toGoal) >= Vector2.Dot(oppXZ - selfXZ, toGoal) - 1.0f)
+                coverCount++;
+        }
+
+        // Belief-only pBeat (0.18..0.85): scouted Capability matchup, momentum vulnerability, cover count.
+        CapabilityEstimate oppCap = primaryOpp.Capability;
+        float skillDelta = (obs.SelfAttributes.Dribbling01 - oppCap.Tackling01) * 0.70f
+                           + (obs.SelfAttributes.MaxSprintSpeed - oppCap.MaxSprintSpeed) * 0.04f
+                           + (obs.SelfAttributes.AgilityTurnRate - oppCap.AgilityTurnRate) * 0.025f;
+
+        Vector2 dirOppToSelf = SimMath.SafeNormalize(selfXZ - oppXZ, -toOpp);
+        float closingSpeed = Vector2.Dot(oppVelXZ, dirOppToSelf);
+        float oppSpeed = oppVelXZ.Length();
+        float momentumAdj = 0f;
+        if (closingSpeed > 4.0f)
+            momentumAdj = Math.Clamp(0.10f + (closingSpeed - 4.0f) * 0.025f, 0.10f, 0.15f);
+        else if (closingSpeed < 1.2f && oppSpeed < 2.5f)
+            momentumAdj = -0.08f;
+
+        float closeStaticPenalty = primaryDist < 1.75f && closingSpeed < 3.0f
+            ? Math.Clamp((1.75f - primaryDist) * 0.18f, 0f, 0.14f)
             : 0f;
-        if (nearestOppDist < 2.0f)
-            takeOnCloseness = MathF.Max(takeOnCloseness, Math.Clamp((2.0f - nearestOppDist) / 1.0f, 0f, 1f));
-        float takeOnContactPenalty = 0.35f * takeOnCloseness;
 
-        float utility = ActionValueScale.TakeOnBaseValue
-                        + ActionValueScale.TakeOnSpaceBonus * space
-                        - ActionValueScale.TakeOnRiskCost
-                        - takeOnContactPenalty;
-        float takeOnPreference = (obs.SelfTendencies.DribblePreference01 - PlayerTendencyBaselines.DribblePreference) * 0.45f;
-        // A7.2: man-on — the caller saw somebody already on him, so committing to beat that man is worse.
+        float pBeat = Math.Clamp(
+            0.58f + skillDelta + momentumAdj - coverCount * ActionValueScale.TakeOnCoverPenalty - closeStaticPenalty,
+            0.18f, 0.85f);
+
+        float attackingThird01 = Math.Clamp((myProjX - 10f) / 26f, 0f, 1f);
+        float wideIsolation01 = Math.Clamp((MathF.Abs(selfXZ.Y) - 10f) / 16f, 0f, 1f);
+        float zoneReward = ActionValueScale.TakeOnZoneRewardMax *
+                           Math.Clamp(attackingThird01 * 0.80f + attackingThird01 * wideIsolation01 * 0.25f, 0f, 1f);
+
+        float beatGain = ActionValueScale.TakeOnRetentionBase
+                         + ActionValueScale.TakeOnBeatSpaceGain * Math.Clamp(space, 0f, 1f)
+                         + zoneReward;
+        float lossCost = ActionValueScale.LossCost(myProjX);
+
+        float zoneDribbleScale = ZoneDribblePreferenceWeight(myProjX);
+        float takeOnPreference = (obs.SelfTendencies.DribblePreference01 - PlayerTendencyBaselines.DribblePreference) * zoneDribbleScale;
         if (obs.Calls.Kind == TeamCallKind.ManOn)
             takeOnPreference -= ActionValueScale.CallTakeOnPenalty;
-        utility += takeOnPreference;
+
+        float utility = ActionValueScale.ExpectedValue(pBeat, beatGain, lossCost) + takeOnPreference;
+
+        float touchlineMargin = _pitch.HalfWidth - MathF.Abs(selfXZ.Y);
+        float bylineMargin = _pitch.HalfLength - myProjX;
+        bool wideOrFast = MathF.Abs(selfXZ.Y) >= 10f || obs.SelfAttributes.MaxSprintSpeed >= 8.5f;
+        bool openGrassForKnockOn = wideOrFast &&
+                                   primaryDist >= 1.8f &&
+                                   space >= 0.72f &&
+                                   coverCount == 0 &&
+                                   HasOpenGrassBeyond(obs, selfXZ, bestExitDir, 8.0f);
+
+        DribbleIntent dribbleIntent;
+        bool sprintOnMove = false;
+        if (openGrassForKnockOn)
+        {
+            dribbleIntent = new DribbleIntent(DribbleKind.KnockOn, bestExitDir);
+            sprintOnMove = true;
+        }
+        else if ((touchlineMargin <= 3.5f || bylineMargin <= 4.0f) &&
+                 primaryDist >= 1.4f && primaryDist <= 3.8f &&
+                 closingSpeed > 1.5f)
+        {
+            Vector2 cutBackDir = SimMath.SafeNormalize(
+                new Vector2(-obs.AttackingDirectionX * 0.70f, -MathF.Sign(selfXZ.Y == 0f ? 1f : selfXZ.Y) * 0.70f),
+                -toOpp);
+            dribbleIntent = new DribbleIntent(DribbleKind.CutBack, cutBackDir);
+            bestExitDir = cutBackDir;
+        }
+        else if (coverCount == 0 && primaryDist >= 1.4f && primaryDist <= 4.2f)
+        {
+            DribbleKind feintKind = chosenRightExit ? DribbleKind.BodyFeintLeft : DribbleKind.BodyFeintRight;
+            dribbleIntent = new DribbleIntent(feintKind, bestExitDir);
+            // StepPlayerLocomotion already checks speed during Sell (0.78x); sprinting lets the carrier
+            // explode out of the exit lane and leave a beaten/jockeying defender behind.
+            sprintOnMove = space >= 0.45f;
+        }
+        else
+        {
+            dribbleIntent = new DribbleIntent(DribbleKind.CloseControl, bestExitDir);
+        }
 
         var command = new FootballerCommand(
-            direction, direction, false, nearestOppDist < 1.6f,
-            false, false, false, Vector3.Zero, KickIntentType.None, Vector3.UnitX, 0f, 0f);
+            bestExitDir, bestExitDir, sprintOnMove, false,
+            false, false, false, Vector3.Zero, KickIntentType.None, Vector3.UnitX, 0f, 0f)
+        {
+            DribbleIntent = dribbleIntent
+        };
 
         _lastCandidates.Add(new UtilityCandidate("TakeOnDefender", utility, command)
         {
             TargetXZ = new Vector3(pastTarget.X, 0f, pastTarget.Y),
             Key = new CandidateKey(CandidateKind.Dribble, TargetTag: "beat"),
-            Terms = new ValueTerms(1f, utility - takeOnPreference, 0f, takeOnPreference)
+            Terms = new ValueTerms(pBeat, beatGain, lossCost, takeOnPreference)
         });
+    }
+
+    private static bool TryFindNearestOpponentEntity(
+        in FootballerObservation obs,
+        Vector2 selfXZ,
+        out PerceivedEntity nearest,
+        out float nearestDist)
+    {
+        nearest = default;
+        nearestDist = float.MaxValue;
+        bool found = false;
+        for (int i = 0; i < obs.VisiblePlayers.Count; i++)
+        {
+            PerceivedEntity p = obs.VisiblePlayers[i];
+            if (p.Team == obs.SelfTeam) continue;
+            float d = Vector2.Distance(selfXZ, new Vector2(p.EstimatedPosition.X, p.EstimatedPosition.Z));
+            if (d < nearestDist)
+            {
+                nearestDist = d;
+                nearest = p;
+                found = true;
+            }
+        }
+        return found;
+    }
+
+    private bool HasOpenGrassBeyond(
+        in FootballerObservation obs,
+        Vector2 selfXZ,
+        Vector2 dir,
+        float requiredMeters)
+    {
+        Vector2 endPoint = selfXZ + dir * requiredMeters;
+        if (!IsInsidePitch(endPoint, 2.0f)) return false;
+
+        Vector2 perp = new(-dir.Y, dir.X);
+        for (int i = 0; i < obs.VisiblePlayers.Count; i++)
+        {
+            PerceivedEntity p = obs.VisiblePlayers[i];
+            if (p.Team == obs.SelfTeam) continue;
+            Vector2 rel = new(p.EstimatedPosition.X - selfXZ.X, p.EstimatedPosition.Z - selfXZ.Y);
+            float along = Vector2.Dot(rel, dir);
+            if (along < 3.5f || along > requiredMeters + 2.0f) continue;
+            if (MathF.Abs(Vector2.Dot(rel, perp)) < 3.2f)
+                return false;
+        }
+        return true;
     }
 
     /// <summary>
@@ -5200,9 +5400,19 @@ public sealed class CandidateGenerator : IAiStateResettable
 
         float crowding = 1f - nearestOppDist / ShieldRadiusMeters;
         float patience = 1f - Math.Clamp(_timeOnBall / ShieldMaxTimeOnBall, 0f, 1f);
+
+        // Batch 3.2: back-to-goal / hold-up lift when a single defender is behind the carrier's body.
+        Vector2 dirToOpp = SimMath.SafeNormalize(nearestOppXZ - selfXZ, -obs.SelfFacingXZ);
+        float approachDot = Vector2.Dot(SimMath.SafeNormalize(obs.SelfFacingXZ, new Vector2(obs.AttackingDirectionX, 0f)), dirToOpp);
+        bool singleRearDefender = approachDot < -0.25f && !CarrierSurrounded;
+        float rearHoldUpBonus = singleRearDefender
+            ? ActionValueScale.ShieldRearHoldUpBonus + ActionValueScale.ShieldRearCrowdingBonus * crowding
+            : 0f;
+
         float utility = ActionValueScale.ShieldBaseValue
                         + ActionValueScale.ShieldCrowdingBonus * crowding
-                        + ActionValueScale.ShieldPatienceBonus * patience;
+                        + ActionValueScale.ShieldPatienceBonus * patience
+                        + rearHoldUpBonus;
         // A7.2: "man on" is exactly the event shielding exists for — the caller's shout raises it.
         float callPreference = obs.Calls.Kind == TeamCallKind.ManOn ? ActionValueScale.CallShieldBonus : 0f;
 
@@ -5897,7 +6107,7 @@ public sealed class CandidateGenerator : IAiStateResettable
                 if (emitContainDelay)
                 {
                     var containCmd = new FootballerCommand(
-                        containMoveDir, dirToBall, containSprint, false,
+                        containMoveDir, dirToBall, containSprint, !containSprint,
                         false, false, false, Vector3.Zero,
                         KickIntentType.None, Vector3.UnitX, 0f, 0f);
 
@@ -5912,14 +6122,18 @@ public sealed class CandidateGenerator : IAiStateResettable
 
                 Vector2 toBallDirect = chasePoint - selfXZ;
                 Vector2 pressDir = toBallDirect.LengthSquared() > 1e-4f ? Vector2.Normalize(toBallDirect) : dirToBall;
-                // Audit F18 + ai67: pressing aggression moves the commitment range inside execution's 1.60x tackle reach.
-                float tackleTriggerMultiplier = PressPolicy.TackleTriggerMultiplier(obs.SelfTendencies.PressingAggression01);
+                // Audit F18 + ai67 + Batch 3.3: patience-gated standing tackle inside execution's 1.60x reach.
                 bool attemptTackle = _tackleCooldown <= 0f &&
-                                     distToBallNow <= obs.SelfAttributes.ReachRadius * tackleTriggerMultiplier;
+                                     PressPolicy.ShouldCommitTackle(obs, press, selfXZ, ballXZ, distToBallNow, _pitch);
                 if (attemptTackle) _tackleCooldown = TackleCooldownSeconds;
 
+                bool jockeyStance = press.HasCarrier &&
+                                    !attemptTackle &&
+                                    distToBallNow <= 3.0f &&
+                                    Vector2.Dot(selfXZ - press.CarrierXZ, ownGoalSide) > 0f &&
+                                    press.CarrierVelocityXZ.Length() < 4.5f;
                 var pressCmd = new FootballerCommand(
-                    pressDir, dirToBall, true, false,
+                    pressDir, dirToBall, !jockeyStance, jockeyStance,
                     attemptTackle, false, false, Vector3.Zero,
                     KickIntentType.None, Vector3.UnitX, 0f, 0f);
 
@@ -6385,8 +6599,9 @@ public sealed class CandidateGenerator : IAiStateResettable
                                        TryGetVisibleEntity(obs, candidate.TargetPlayerId, out Vector2 shooterXZ, out _)
                 ? SimMath.SafeNormalize(shooterXZ - selfXZ, faceDir)
                 : faceDir;
+            bool useJockey = candidate.Action == PressAction.Delay && !urgent;
             var command = new FootballerCommand(
-                moveDir, candidateFaceDir, urgent, false, attemptTackle, false, false, Vector3.Zero,
+                moveDir, candidateFaceDir, urgent, useJockey, attemptTackle, false, false, Vector3.Zero,
                 KickIntentType.None, Vector3.UnitX, 0f, 0f);
 
             _lastCandidates.Add(new UtilityCandidate(

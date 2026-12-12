@@ -262,6 +262,12 @@ public static class ActionValueScale
     public const float CarryContactRiskCost = 0.62f;
 
     /// <summary>
+    /// Reduced single-defender carry contact risk (Batch 3, ai86) now that standing tackles are a
+    /// 3-outcome duel rather than an automatic 100% steal.
+    /// </summary>
+    public const float CarrySingleDefenderContactRiskCost = 0.44f;
+
+    /// <summary>
     /// Additional turnover-risk deduction when even the best available carry direction still has an opponent
     /// blocking its immediate 3.5 m × 1.65 m corridor (ai79 1.3).
     /// </summary>
@@ -298,6 +304,15 @@ public static class ActionValueScale
     /// <summary>Added to a shield by how close the opponent is.</summary>
     public const float ShieldCrowdingBonus = 0.22f;
 
+    /// <summary>
+    /// Hold-up bonus when shielding with the body between the ball and a single trailing defender
+    /// (<c>approachDot &lt; -0.25</c>), enabling target-forward and CM back-to-goal hold-up play (Batch 3).
+    /// </summary>
+    public const float ShieldRearHoldUpBonus = 0.18f;
+
+    /// <summary>Extra crowding leverage when holding off a single trailing defender from behind (Batch 3).</summary>
+    public const float ShieldRearCrowdingBonus = 0.06f;
+
     /// <summary>Added to a shield by how early it happens in the player's touch.</summary>
     public const float ShieldPatienceBonus = 0.10f;
 
@@ -315,6 +330,18 @@ public static class ActionValueScale
 
     /// <summary>Charged to a take-on for the chance of being tackled.</summary>
     public const float TakeOnRiskCost = 0.12f;
+
+    /// <summary>Base retention value of beating an isolated defender on a 1v1 take-on (Batch 3, EV scale).</summary>
+    public const float TakeOnRetentionBase = 1.10f;
+
+    /// <summary>Added gain for open space beyond the beaten defender (Batch 3, EV scale).</summary>
+    public const float TakeOnBeatSpaceGain = 0.40f;
+
+    /// <summary>Maximum attacking-third / wide-channel 1v1 isolation reward (Batch 3, EV scale).</summary>
+    public const float TakeOnZoneRewardMax = 0.48f;
+
+    /// <summary>Beat-probability reduction per extra goal-side cover defender within 5.0 m (Batch 3).</summary>
+    public const float TakeOnCoverPenalty = 0.24f;
 
     /// <summary>
     /// What scoring is worth in possession units. Higher than any reception because a goal ends the
