@@ -349,8 +349,10 @@ public sealed class HumanInputController : IFootballerController
         if (attempt.Executed || attempt.PlayerId != LockedPlayerId || !attempt.WantedContact)
             return;
 
-        // A whistle or a keeper's held ball is a new situation; do not resurrect the input into it.
-        if (attempt.Reason is ContactRejectionReason.RestartTriggered or ContactRejectionReason.BallHeld)
+        // A whistle, a keeper's held ball, or a missed tackle lunge is a resolved situation; do not retry it.
+        if (attempt.Reason is ContactRejectionReason.RestartTriggered
+            or ContactRejectionReason.BallHeld
+            or ContactRejectionReason.TackleMissed)
             return;
 
         if (attempt.WantedKick && _bufferedKick == KickIntentType.None)
@@ -449,6 +451,10 @@ public sealed class HumanInputController : IFootballerController
                          observation.BallLastTouchedByPlayerId == observation.SelfId) &&
                         distToBall <= strikeReach &&
                         observation.AvailableToKick;
+
+        // Defensive jockey stance: holding Shield off the ball squares the human toward the ball/carrier.
+        if (ShieldHeld && !HasBallAtFeet)
+            faceDir = SimMath.SafeNormalize(ballXZ - selfXZ, faceDir);
 
         // Off-ball Call for Pass when teammate has possession
         if (_bufferedKick is KickIntentType.GroundPass or KickIntentType.LoftedPass or KickIntentType.ThroughPass or KickIntentType.LobbedThroughPass &&

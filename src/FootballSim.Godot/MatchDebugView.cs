@@ -820,6 +820,7 @@ public partial class MatchDebugView : Node3D
                 ContactRejectionReason.LostArbitration => "CONTESTED",
                 ContactRejectionReason.BallHeld => "HELD",
                 ContactRejectionReason.RestartTriggered => "RESTART",
+                ContactRejectionReason.TackleMissed => "MISSED_TACKLE",
                 _ => null
             };
             if (reason is not null) TagTouch(attempt.PlayerId, reason, tick);

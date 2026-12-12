@@ -1104,6 +1104,12 @@ public readonly record struct BallContactEvent(
     public bool IsParry { get; init; }
 
     /// <summary>
+    /// True for a <see cref="BallContactKind.Tackle"/> that spilled/deflected the ball loose rather
+    /// than winning clean control into the tackler's stride.
+    /// </summary>
+    public bool IsSpill { get; init; }
+
+    /// <summary>
     /// The restart that put the ball back into play, when this touch *is* that restart's first play
     /// (audit F14). It lets the rules engine apply the Law 11 restart exemptions (no offside from a
     /// throw-in, goal kick or corner) and the no-direct-goal rule for indirect restarts, which a bare
@@ -1199,7 +1205,9 @@ public enum ContactRejectionReason
     /// <summary>The ball is held by a goalkeeper and only the holder may release it.</summary>
     BallHeld,
     /// <summary>A foul triggered a restart, so the pending contact was cancelled.</summary>
-    RestartTriggered
+    RestartTriggered,
+    /// <summary>An in-reach standing tackle lost the 1v1 duel against a controlled carrier and missed the lunge.</summary>
+    TackleMissed
 }
 
 /// <summary>

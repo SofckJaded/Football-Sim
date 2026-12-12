@@ -108,6 +108,13 @@ public sealed class BallPossessionTracker
                 break;
 
             case BallContactKind.Tackle:
+                _lastPlayTeam = contact.Team;
+                if (contact.IsSpill)
+                    SetLoose();
+                else
+                    Set(BallControlState.Controlled, contact.Team, contact.PlayerId, null);
+                break;
+
             case BallContactKind.Collection:
                 _lastPlayTeam = contact.Team;
                 Set(BallControlState.Controlled, contact.Team, contact.PlayerId, null);

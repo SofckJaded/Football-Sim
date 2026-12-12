@@ -22,7 +22,9 @@ public readonly record struct CapabilityEstimate(
     float Acceleration,
     float AgilityTurnRate,
     float ReachRadius,
-    float Confidence01)
+    float Confidence01,
+    float Tackling01 = 0.80f,
+    float Dribbling01 = 0.80f)
 {
     /// <summary>
     /// The conservative default used when nobody has scouted this player: the neutral
@@ -35,7 +37,9 @@ public readonly record struct CapabilityEstimate(
         Acceleration: 6.8f,
         AgilityTurnRate: 9.5f,
         ReachRadius: 0.75f,
-        Confidence01: 0f);
+        Confidence01: 0f,
+        Tackling01: 0.80f,
+        Dribbling01: 0.80f);
 
     /// <summary>True when this came from a scouting report rather than the generic assumption.</summary>
     public bool IsScouted => Confidence01 > 0f;
@@ -84,6 +88,9 @@ public sealed class ScoutingReport
     /// <summary>Reach is reported to this resolution, in metres.</summary>
     public const float ReachBand = 0.05f;
 
+    /// <summary>Duel skills (<c>Tackling01</c>, <c>Dribbling01</c>) are reported to this resolution (0..1).</summary>
+    public const float SkillBand = 0.05f;
+
     /// <summary>How much a scouted value is trusted. Scouting is useful, not omniscient.</summary>
     public const float ScoutingConfidence01 = 0.8f;
 
@@ -106,7 +113,9 @@ public sealed class ScoutingReport
                 Quantise(attributes.Acceleration, AccelerationBand),
                 Quantise(attributes.AgilityTurnRate, TurnRateBand),
                 Quantise(attributes.ReachRadius, ReachBand),
-                ScoutingConfidence01);
+                ScoutingConfidence01,
+                Math.Clamp(Quantise(attributes.Tackling01, SkillBand), 0f, 1f),
+                Math.Clamp(Quantise(attributes.Dribbling01, SkillBand), 0f, 1f));
         }
         return report;
     }

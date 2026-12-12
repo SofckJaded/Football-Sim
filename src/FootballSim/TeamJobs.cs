@@ -449,7 +449,9 @@ public sealed class TeamJobCoordinator : IAiStateResettable
         float awayLineCallShiftMeters = 0f,
         int? humanPlayerId = null,
         int? homeTrapScreenId = null,
-        int? awayTrapScreenId = null)
+        int? awayTrapScreenId = null,
+        int? homeTrapCoverId = null,
+        int? awayTrapCoverId = null)
     {
         _observedTick = tick;
 
@@ -474,9 +476,9 @@ public sealed class TeamJobCoordinator : IAiStateResettable
         }
 
         AssignTeam(TeamId.Home, players, ball, possession, possessingTeam, homeResponderId, homeDirX, tick,
-            homeProfile, homeOpponents, homeFormation, homeContext, homeLineCallShiftMeters, humanPlayerId, homeTrapScreenId);
+            homeProfile, homeOpponents, homeFormation, homeContext, homeLineCallShiftMeters, humanPlayerId, homeTrapScreenId, homeTrapCoverId);
         AssignTeam(TeamId.Away, players, ball, possession, possessingTeam, awayResponderId, -homeDirX, tick,
-            awayProfile, awayOpponents, awayFormation, awayContext, awayLineCallShiftMeters, humanPlayerId, awayTrapScreenId);
+            awayProfile, awayOpponents, awayFormation, awayContext, awayLineCallShiftMeters, humanPlayerId, awayTrapScreenId, awayTrapCoverId);
     }
 
     private void AssignTeam(
@@ -494,7 +496,8 @@ public sealed class TeamJobCoordinator : IAiStateResettable
         TeamContext? context,
         float lineCallShiftMeters = 0f,
         int? humanPlayerId = null,
-        int? trapScreenId = null)
+        int? trapScreenId = null,
+        int? trapCoverId = null)
     {
         Vector2 ballXZ = new(ball.Position.X, ball.Position.Z);
 
@@ -644,7 +647,8 @@ public sealed class TeamJobCoordinator : IAiStateResettable
             if (_assignments.TryGetValue(player.Id, out TeamJobAssignment existing) &&
                 existing.Job != TacticalJob.Shape &&
                 IsResponderJob(existing.Job) == false &&
-                tick - _assignedAtTick.GetValueOrDefault(player.Id, int.MinValue) < MinimumHoldTicks &&
+                (tick - _assignedAtTick.GetValueOrDefault(player.Id, int.MinValue) < MinimumHoldTicks ||
+                 (existing.Job == TacticalJob.CoverDefender && player.Id == trapCoverId)) &&
                 JobMatchesPhase(existing.Job, inPossession) &&
                 counts.GetValueOrDefault(existing.Job) < JobCapacity(existing.Job) &&
                 Vector2.Distance(
@@ -791,7 +795,7 @@ public sealed class TeamJobCoordinator : IAiStateResettable
         // normal jobs so the responsibility can claim a player the incumbent pass kept on the line: the
         // line has to slide, and that is the point of the mechanism.
         MaintainCoverage(team, players, formation, ballXZ, attackDirX, tick, inPossession,
-            effectiveCoverPresserId, counts, taken, available);
+            effectiveCoverPresserId, counts, taken, available, trapScreenId, trapCoverId);
 
         float offsideLineProj = ComputeOffsideLineProj(opponents, ball, attackDirX);
         float referenceProj = referenceXZ.X * attackDirX;
@@ -997,6 +1001,7 @@ public sealed class TeamJobCoordinator : IAiStateResettable
             AssignUniqueJob(available, counts, taken, TacticalJob.CoverDefender, opponents, referenceXZ, attackDirX, offsideLineProj, tick,
                 player =>
                 {
+                    if (player.Id == trapScreenId) return null;
                     if (player.Role == TacticalRole.CenterBack)
                     {
                         // A CB only takes CoverDefender when the cover point sits AT the back line (own-third/box
@@ -1185,7 +1190,9 @@ public sealed class TeamJobCoordinator : IAiStateResettable
         int? responderId,
         Dictionary<TacticalJob, int> counts,
         HashSet<int> taken,
-        List<FootballerState> available)
+        List<FootballerState> available,
+        int? trapScreenId = null,
+        int? trapCoverId = null)
     {
         CoverageRequest request = _coverage[team];
 
@@ -1268,7 +1275,7 @@ public sealed class TeamJobCoordinator : IAiStateResettable
         // Nearby bids, then the deterministic winner (best score, ties by lower player id).
         request.Open(gap.SourcePlayerId, gap.Region, tick, $"Protect #{gap.SourcePlayerId}'s vacated gap");
         CoverageRequestsOpened++;
-        CollectBids(team, players, formation, gap, attackDirX, responderId, request);
+        CollectBids(team, players, formation, gap, attackDirX, responderId, request, trapScreenId, trapCoverId);
 
         int winner = request.SelectWinner();
         FootballerState? protector = winner > 0 ? Find(players, winner) : null;
@@ -1425,7 +1432,9 @@ public sealed class TeamJobCoordinator : IAiStateResettable
         Vacancy gap,
         float attackDirX,
         int? responderId,
-        CoverageRequest request)
+        CoverageRequest request,
+        int? trapScreenId = null,
+        int? trapCoverId = null)
     {
         Vector2 regionXZ = new(gap.Region.X, gap.Region.Z);
         bool isWideVacancy = MathF.Abs(regionXZ.Y) > 12.0f;
@@ -1435,6 +1444,7 @@ public sealed class TeamJobCoordinator : IAiStateResettable
         {
             if (player.Team != team || !player.IsActiveOnPitch) continue;
             if (player.Id == gap.SourcePlayerId || player.Id == responderId) continue;
+            if (player.Id == trapCoverId || player.Id == trapScreenId) continue;
 
             if (player.Role is not (TacticalRole.CenterBack or TacticalRole.FullBack or TacticalRole.DefensiveMidfielder))
                 continue;

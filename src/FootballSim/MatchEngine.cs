@@ -781,12 +781,20 @@ public sealed class MatchSimulationEngine
                 homeBand, awayBand,
                 _tacticalCoordinator.HomeFormation, _tacticalCoordinator.AwayFormation);
 
-            int? homeTrapScreenId = _communication.Traps.TryGetLive(TeamId.Home, CurrentTick, out TrapContract liveHomeTrap)
-                ? liveHomeTrap.ScreenId
-                : null;
-            int? awayTrapScreenId = _communication.Traps.TryGetLive(TeamId.Away, CurrentTick, out TrapContract liveAwayTrap)
-                ? liveAwayTrap.ScreenId
-                : null;
+            int? homeTrapScreenId = null;
+            int? homeTrapCoverId = null;
+            if (_communication.Traps.TryGetLive(TeamId.Home, CurrentTick, out TrapContract liveHomeTrap))
+            {
+                homeTrapScreenId = liveHomeTrap.ScreenId;
+                homeTrapCoverId = liveHomeTrap.CoverId;
+            }
+            int? awayTrapScreenId = null;
+            int? awayTrapCoverId = null;
+            if (_communication.Traps.TryGetLive(TeamId.Away, CurrentTick, out TrapContract liveAwayTrap))
+            {
+                awayTrapScreenId = liveAwayTrap.ScreenId;
+                awayTrapCoverId = liveAwayTrap.CoverId;
+            }
 
             _teamJobs.Update(
                 _players, Ball, possession, possessingTeam,
@@ -797,7 +805,8 @@ public sealed class MatchSimulationEngine
                 _tacticalCoordinator.HomeFormation, _tacticalCoordinator.AwayFormation,
                 _tacticalCoordinator.HomeContext, _tacticalCoordinator.AwayContext,
                 homeLineCallShift, awayLineCallShift, humanPlayerId,
-                homeTrapScreenId, awayTrapScreenId);
+                homeTrapScreenId, awayTrapScreenId,
+                homeTrapCoverId, awayTrapCoverId);
 
             int? homeEffectivePresser = homeHumanPressing ? humanPlayerId : _ballResponderElection.GetResponder(TeamId.Home);
             int? awayEffectivePresser = awayHumanPressing ? humanPlayerId : _ballResponderElection.GetResponder(TeamId.Away);

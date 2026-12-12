@@ -87,8 +87,17 @@ public static class BallContactRules
     /// <summary>A tackling opponent suffers only 20% of the shielding penalty — a real tackle still contests a moving shielded carrier.</summary>
     public const float ShieldTacklePenaltyFactor = 0.20f;
 
-    /// <summary>Movement speed while shielding: the player uses their body instead of running.</summary>
+    /// <summary>Movement speed while shielding on the ball: the player uses their body instead of running.</summary>
     public const float ShieldSpeedFactor = 0.72f;
+
+    /// <summary>Movement speed while jockeying off the ball (defensive stance): agile lateral mirror.</summary>
+    public const float JockeySpeedFactor = 0.80f;
+
+    /// <summary>Turn-rate multiplier during off-ball defensive jockeying.</summary>
+    public const float JockeyTurnRateMultiplier = 1.30f;
+
+    /// <summary>Braking and lateral-acceleration multiplier during off-ball defensive jockeying.</summary>
+    public const float JockeyLateralAccelMultiplier = 1.20f;
 
     /// <summary>
     /// Top-speed factor while the ball is at the player's feet in open space. A dribbler is slightly
@@ -448,6 +457,22 @@ public sealed class FootballerExecutionSystem
             p.Stamina01 = MathF.Min(1.0f, p.Stamina01 + recoverRate * dt);
         }
 
+        Vector2 toBallXZ = new(ball.Position.X - p.Position.X, ball.Position.Z - p.Position.Z);
+        Vector2 ballVelXZ = new(ball.Velocity.X, ball.Velocity.Z);
+        float distToBallXZ = toBallXZ.Length();
+        float ballSpeedXZ = ballVelXZ.Length();
+
+        bool carryingBall = !ball.HeldByPlayerId.HasValue &&
+                            ball.LastTouchedByPlayerId == p.Id &&
+                            distToBallXZ <= p.Attributes.ReachRadius * 1.8f;
+        bool isReceivingFriendlyPass = cmd.ReceptionIntent.IsPlanned ||
+                                       (receptionAssist is { ControlState: BallControlState.InFlightPass } assistCtx &&
+                                        assistCtx.IntendedReceiverId == p.Id);
+        bool isDefensiveJockey = cmd.ShieldBall &&
+                                 !carryingBall &&
+                                 !isReceivingFriendlyPass &&
+                                 p.TackleRecoveryTimer <= 0f;
+
         Vector2 desiredFace = cmd.DesiredFacingDirectionXZ.LengthSquared() > 1e-4f
             ? Vector2.Normalize(cmd.DesiredFacingDirectionXZ)
             : (cmd.DesiredMoveDirectionXZ.LengthSquared() > 1e-4f
@@ -458,18 +483,14 @@ public sealed class FootballerExecutionSystem
         float targetAngle = MathF.Atan2(desiredFace.Y, desiredFace.X);
         float angleDiff = WrapAngle(targetAngle - currentAngle);
         float speedRatio = new Vector2(p.Velocity.X, p.Velocity.Z).Length() / p.Attributes.MaxSprintSpeed;
-        float maxTurn = (p.Attributes.AgilityTurnRate * 1.25f) * (1.0f - 0.25f * speedRatio) * dt;
+        float jockeyTurnMultiplier = isDefensiveJockey ? BallContactRules.JockeyTurnRateMultiplier : 1.0f;
+        float maxTurn = (p.Attributes.AgilityTurnRate * 1.25f * jockeyTurnMultiplier) * (1.0f - 0.25f * speedRatio) * dt;
         float newAngle = currentAngle + Math.Clamp(angleDiff, -maxTurn, maxTurn);
         p.FacingXZ = new Vector2(MathF.Cos(newAngle), MathF.Sin(newAngle));
 
         Vector2 moveInput = cmd.DesiredMoveDirectionXZ;
         if (moveInput.LengthSquared() > 1f)
             moveInput = Vector2.Normalize(moveInput);
-
-        Vector2 toBallXZ = new(ball.Position.X - p.Position.X, ball.Position.Z - p.Position.Z);
-        Vector2 ballVelXZ = new(ball.Velocity.X, ball.Velocity.Z);
-        float distToBallXZ = toBallXZ.Length();
-        float ballSpeedXZ = ballVelXZ.Length();
 
         float fatigueFactor = 0.68f + 0.32f * p.Stamina01;
         float baseMaxSpeed = sprinting
@@ -479,9 +500,6 @@ public sealed class FootballerExecutionSystem
         // Carrying the ball costs a little top speed, but only when an opponent is close enough to
         // contest it: a carrier in open space must still be able to break away (a blanket slow-down
         // made every attack stall in midfield), while a pressed carrier can be caught.
-        bool carryingBall = !ball.HeldByPlayerId.HasValue &&
-                            ball.LastTouchedByPlayerId == p.Id &&
-                            distToBallXZ <= p.Attributes.ReachRadius * 1.8f;
         if (carryingBall)
         {
             float dribbling01 = p.Attributes.Dribbling01;
@@ -490,10 +508,11 @@ public sealed class FootballerExecutionSystem
                 : (0.93f + 0.05f * dribbling01);
         }
 
-        // Audit F18: shielding is a real protective stance — the carrier is slower while using their
-        // body to keep the ball away from an opponent.
+        // Audit F18 & Batch 1.3: shielding on the ball slows the carrier to protect possession with the
+        // body; holding Shield off the ball enters the defensive jockey stance (0.80x speed, sharper
+        // facing turn and lateral/braking agility).
         if (cmd.ShieldBall)
-            baseMaxSpeed *= BallContactRules.ShieldSpeedFactor;
+            baseMaxSpeed *= isDefensiveJockey ? BallContactRules.JockeySpeedFactor : BallContactRules.ShieldSpeedFactor;
 
         if (p.TackleRecoveryTimer > 0f)
             baseMaxSpeed *= 0.55f;
@@ -594,7 +613,13 @@ public sealed class FootballerExecutionSystem
         float deltaLen = deltaV.Length();
 
         bool isBraking = Vector2.Dot(targetVelXZ, currentVelXZ) < 0f || targetVelXZ.LengthSquared() < currentVelXZ.LengthSquared();
-        float maxAccel = (isBraking ? p.Attributes.Acceleration * 1.45f : p.Attributes.Acceleration * 1.15f) * p.Balance01;
+        bool isLateralChange = currentVelXZ.LengthSquared() > 0.25f && targetVelXZ.LengthSquared() > 0.25f &&
+                               Vector2.Dot(Vector2.Normalize(targetVelXZ), Vector2.Normalize(currentVelXZ)) < 0.70f;
+        float jockeyAccelMultiplier = isDefensiveJockey && (isBraking || isLateralChange)
+            ? BallContactRules.JockeyLateralAccelMultiplier
+            : 1.0f;
+        float maxAccel = (isBraking ? p.Attributes.Acceleration * 1.45f : p.Attributes.Acceleration * 1.15f)
+                         * jockeyAccelMultiplier * p.Balance01;
         if (deltaLen > maxAccel * dt && deltaLen > 1e-5f)
             currentVelXZ += (deltaV / deltaLen) * (maxAccel * dt);
         else
@@ -769,6 +794,9 @@ public sealed class FootballerExecutionSystem
         FootballerState? bestChallenger = null;
         bool bestIsReflexShotBlock = false;
         float bestChallengeScore = float.MinValue;
+        FootballerState? bestNonTackleFallback = null;
+        bool bestNonTackleIsReflexShotBlock = false;
+        float bestNonTackleScore = float.MinValue;
 
         // Audit F18: shielding is authoritative now. The holder protecting the ball with their body
         // wins more contests, and opponents contesting a shielded ball lose part of their challenge
@@ -981,6 +1009,13 @@ public sealed class FootballerExecutionSystem
                 bestChallenger = p;
                 bestIsReflexShotBlock = isReflexShotBlock;
             }
+
+            if (!p.LastCommand.RequestTackle && challengeScore > bestNonTackleScore)
+            {
+                bestNonTackleScore = challengeScore;
+                bestNonTackleFallback = p;
+                bestNonTackleIsReflexShotBlock = isReflexShotBlock;
+            }
         }
 
         if (bestChallenger == null)
@@ -989,6 +1024,154 @@ public sealed class FootballerExecutionSystem
         bool restartTriggered = false;
         if (bestChallenger.LastCommand.RequestTackle)
         {
+            FootballerState? controlledCarrier = FindControlledOpponentCarrier(players, bestChallenger, ball);
+            float rearClipSeverityScale = 1.0f;
+
+            if (controlledCarrier is not null)
+            {
+                Vector2 carrierXZ = new(controlledCarrier.Position.X, controlledCarrier.Position.Z);
+                Vector2 tacklerXZ = new(bestChallenger.Position.X, bestChallenger.Position.Z);
+                Vector2 ballPosXZ = new(ball.Position.X, ball.Position.Z);
+
+                Vector2 dirFromCarrierToTackler = SimMath.SafeNormalize(
+                    tacklerXZ - carrierXZ,
+                    -controlledCarrier.FacingXZ);
+                Vector2 dirFromCarrierToBall = SimMath.SafeNormalize(
+                    ballPosXZ - carrierXZ,
+                    controlledCarrier.FacingXZ);
+
+                // Approach relative to carrier facing (for rear-clip foul severity) and relative to
+                // the ball's actual side of the carrier's body (a tackler standing on the ball side is
+                // not reaching through the carrier's back even if the ball sits behind the carrier).
+                float facingApproachDot = Vector2.Dot(controlledCarrier.FacingXZ, dirFromCarrierToTackler);
+                float ballSideDot = Vector2.Dot(dirFromCarrierToBall, dirFromCarrierToTackler);
+                bool tacklerCloserToBall = Vector2.DistanceSquared(tacklerXZ, ballPosXZ)
+                                           <= Vector2.DistanceSquared(carrierXZ, ballPosXZ);
+                float effectiveApproachDot = tacklerCloserToBall
+                    ? MathF.Max(ballSideDot, 0.35f)
+                    : ballSideDot;
+
+                // Approach penalty calibrated to the 0..1 duel scale: front/ball-side has no penalty,
+                // side-on loses a moderate margin, and reaching from behind the carrier's body is hard
+                // (and nearly impossible to win cleanly if the carrier is actively shielding).
+                float approachPenalty = effectiveApproachDot >= 0.25f
+                    ? 0.00f
+                    : (effectiveApproachDot >= -0.35f ? 0.07f : 0.17f);
+                if (facingApproachDot < -0.35f && effectiveApproachDot < 0f)
+                    rearClipSeverityScale = 1.45f;
+
+                float shieldBonus = 0f;
+                if (controlledCarrier.LastCommand.ShieldBall)
+                {
+                    float carrierSpeed = new Vector2(controlledCarrier.Velocity.X, controlledCarrier.Velocity.Z).Length();
+                    float stanceScale = 1.0f - 0.55f * Math.Clamp((carrierSpeed - 2.0f) / 2.0f, 0f, 1f);
+                    float directionalShield = effectiveApproachDot < -0.15f
+                        ? 0.22f
+                        : (effectiveApproachDot < 0.25f ? 0.08f : 0.02f);
+                    float shieldSkillScale = 0.65f + 0.45f * controlledCarrier.Attributes.Dribbling01;
+                    shieldBonus = directionalShield * stanceScale * shieldSkillScale;
+                }
+
+                // A carrier sprinting straight without shielding leaves a longer dribble touch out front,
+                // and a completely stationary unshielded carrier offers no body protection against a
+                // defender stepping into reach.
+                float carrierPlanarSpeed = new Vector2(controlledCarrier.Velocity.X, controlledCarrier.Velocity.Z).Length();
+                float exposurePenalty = 0f;
+                if (!controlledCarrier.LastCommand.ShieldBall)
+                {
+                    if (controlledCarrier.LastCommand.Sprint && effectiveApproachDot >= -0.20f)
+                        exposurePenalty = 0.10f;
+                    else if (carrierPlanarSpeed < 0.8f)
+                        exposurePenalty = 0.14f;
+                }
+
+                float agilityNorm = Math.Clamp((controlledCarrier.Attributes.AgilityTurnRate - 7.2f) / 4.0f, 0f, 1f);
+                float tacklerEffectiveBalance = bestChallenger.Balance01 * bestChallenger.Attributes.Balance01;
+                float carrierEffectiveBalance = controlledCarrier.Balance01 * controlledCarrier.Attributes.Balance01;
+                float tacklerPower = 0.50f * bestChallenger.Attributes.Tackling01
+                                     + 0.15f * bestChallenger.ControlQuality01
+                                     + 0.20f * tacklerEffectiveBalance
+                                     + 0.15f * bestChallenger.Attributes.Strength01
+                                     + 0.08f
+                                     - approachPenalty;
+                float carrierResistance = 0.45f * controlledCarrier.Attributes.Dribbling01
+                                          + 0.15f * controlledCarrier.Attributes.FirstTouch01
+                                          + 0.15f * carrierEffectiveBalance
+                                          + 0.15f * controlledCarrier.Attributes.Strength01
+                                          + 0.10f * agilityNorm
+                                          + shieldBonus
+                                          - exposurePenalty;
+                float margin = tacklerPower - carrierResistance + rng.NextRange(-0.13f, 0.13f);
+
+                if (margin < -0.06f)
+                {
+                    // Outcome 3: Missed Lunge — carrier keeps control cleanly; tackler pays a 0.38 s lunge recovery.
+                    float tacklerSpeed = bestChallenger.Velocity.Length();
+                    if (facingApproachDot < -0.35f &&
+                        effectiveApproachDot < 0f &&
+                        tacklerSpeed > 5.5f &&
+                        Vector3.Distance(bestChallenger.Position, controlledCarrier.Position) < 1.35f)
+                    {
+                        float tackleTechniqueScale = 1.20f - 0.25f * bestChallenger.Attributes.Tackling01;
+                        float severity = (tacklerSpeed / 8.5f)
+                                         * (1.05f - bestChallenger.ControlQuality01)
+                                         * tackleTechniqueScale
+                                         * rearClipSeverityScale;
+                        if (onTackleContactCallback?.Invoke(bestChallenger.Id, controlledCarrier.Id, controlledCarrier.Position, severity) == true)
+                        {
+                            ResolveProvisionalAttempts(ContactRejectionReason.RestartTriggered);
+                            return;
+                        }
+                    }
+
+                    bestChallenger.TackleRecoveryTimer = 0.38f;
+                    bestChallenger.Balance01 = MathF.Max(0.25f, bestChallenger.Balance01 - 0.35f);
+                    bestChallenger.LastExecutionDiagnostic = "TackleMissed";
+                    MarkAttemptRejected(bestChallenger.Id, ContactRejectionReason.TackleMissed);
+
+                    if (bestNonTackleFallback is not null && bestNonTackleFallback.Id != bestChallenger.Id)
+                    {
+                        if (bestNonTackleIsReflexShotBlock)
+                            ExecuteReflexShotBlock(bestNonTackleFallback, ball, homeAttackDirX);
+                        else
+                            ExecuteBallContact(bestNonTackleFallback, players, ball, rng);
+                        MarkAttemptExecuted(bestNonTackleFallback.Id);
+                    }
+                    else
+                    {
+                        ResolveProvisionalAttempts(ContactRejectionReason.LostArbitration);
+                    }
+                    return;
+                }
+
+                if (margin < 0.06f)
+                {
+                    // Outcome 2: Spill / Deflection — ball pops loose laterally; both players take a brief balance drop.
+                    float tacklerSpeed = bestChallenger.Velocity.Length();
+                    if (facingApproachDot < -0.35f &&
+                        effectiveApproachDot < 0f &&
+                        tacklerSpeed > 5.5f &&
+                        Vector3.Distance(bestChallenger.Position, controlledCarrier.Position) < 1.35f)
+                    {
+                        float tackleTechniqueScale = 1.20f - 0.25f * bestChallenger.Attributes.Tackling01;
+                        float severity = (tacklerSpeed / 8.5f)
+                                         * (1.05f - bestChallenger.ControlQuality01)
+                                         * tackleTechniqueScale
+                                         * rearClipSeverityScale;
+                        if (onTackleContactCallback?.Invoke(bestChallenger.Id, controlledCarrier.Id, controlledCarrier.Position, severity) == true)
+                        {
+                            ResolveProvisionalAttempts(ContactRejectionReason.RestartTriggered);
+                            return;
+                        }
+                    }
+
+                    ExecuteTackleSpill(bestChallenger, controlledCarrier, ball, rng);
+                    MarkAttemptExecuted(bestChallenger.Id);
+                    return;
+                }
+            }
+
+            // Outcome 1 (Clean Tackle Win) or loose-ball tackle claim.
             // A tackle is a short commitment, not a 0.4 s freeze. It used to slow the winner to 30 %
             // for 0.38 s and block their touch for the whole window, so the player who had just won
             // the ball walked away from it and the dispossessed player (recovering at 0.45 s) simply
@@ -1002,11 +1185,11 @@ public sealed class FootballerExecutionSystem
                 if (distToOther < 1.35f && ballDistOther < 1.50f)
                 {
                     // Stun the dispossessed ball carrier so they don't immediately steal the ball back
-                    other.KickRecoveryTimer = 0.55f;
+                    other.KickRecoveryTimer = 0.48f;
                     other.Balance01 = MathF.Max(0.25f, other.Balance01 - 0.40f);
                     float speed = bestChallenger.Velocity.Length();
                     float tackleTechniqueScale = 1.20f - 0.25f * bestChallenger.Attributes.Tackling01;
-                    float severity = (speed / 8.5f) * (1.05f - bestChallenger.ControlQuality01) * tackleTechniqueScale;
+                    float severity = (speed / 8.5f) * (1.05f - bestChallenger.ControlQuality01) * tackleTechniqueScale * rearClipSeverityScale;
                     restartTriggered |= onTackleContactCallback?.Invoke(bestChallenger.Id, other.Id, other.Position, severity) == true;
                 }
             }
@@ -1025,6 +1208,65 @@ public sealed class FootballerExecutionSystem
         else
             ExecuteBallContact(bestChallenger, players, ball, rng);
         MarkAttemptExecuted(bestChallenger.Id);
+    }
+
+    private void ExecuteTackleSpill(
+        FootballerState tackler,
+        FootballerState carrier,
+        BallState ball,
+        SeededRandom rng)
+    {
+        Vector2 tacklerXZ = new(tackler.Position.X, tackler.Position.Z);
+        Vector2 ballXZ = new(ball.Position.X, ball.Position.Z);
+        Vector2 tackleDir = SimMath.SafeNormalize(ballXZ - tacklerXZ, tackler.FacingXZ);
+        Vector2 lateral = new(-tackleDir.Y, tackleDir.X);
+        float sideSign = rng.NextFloat() < 0.5f ? -1f : 1f;
+        Vector2 spillDir = SimMath.SafeNormalize(tackleDir * 0.45f + lateral * (sideSign * 0.89f), lateral);
+
+        float spillSpeed = rng.NextRange(3.5f, 6.2f);
+        float spillY = rng.NextRange(0.3f, 0.8f);
+        ball.Velocity = new Vector3(spillDir.X * spillSpeed, spillY, spillDir.Y * spillSpeed);
+        ball.AngularVelocity = new Vector3(spillDir.Y * 5f, 0f, -spillDir.X * 5f);
+        ball.LastTouchedByPlayerId = tackler.Id;
+        ball.LastTouchedByTeam = tackler.Team;
+
+        tackler.Balance01 = MathF.Max(0.25f, tackler.Balance01 - 0.18f);
+        tackler.KickRecoveryTimer = 0.14f;
+        tackler.TackleRecoveryTimer = 0.20f;
+        tackler.LastExecutionDiagnostic = "TackleSpill";
+
+        carrier.Balance01 = MathF.Max(0.25f, carrier.Balance01 - 0.18f);
+        carrier.KickRecoveryTimer = 0.14f;
+
+        EmitContact(tackler, BallContactKind.Tackle, ball, isSpill: true);
+    }
+
+    /// <summary>
+    /// Returns the opposing ball carrier currently controlling the ball at their feet, or null when
+    /// the ball is loose, in flight from a kick, or already controlled by the tackler's team.
+    /// </summary>
+    private static FootballerState? FindControlledOpponentCarrier(
+        IReadOnlyList<FootballerState> players,
+        FootballerState tackler,
+        BallState ball)
+    {
+        if (ball.HeldByPlayerId.HasValue) return null;
+        if (ball.LastPlay.Kind == BallContactKind.Kick && ball.LastPlay.Intent != KickIntentType.None) return null;
+        if (ball.LastTouchedByPlayerId is not int ownerId || ball.LastTouchedByTeam == tackler.Team) return null;
+
+        FootballerState? carrier = FindActivePlayer(players, ownerId);
+        if (carrier is null || carrier.Team == tackler.Team) return null;
+
+        float carrierReach = BallContactRules.ReachRadius(
+            carrier.Attributes.ReachRadius,
+            carrier.Role == TacticalRole.Goalkeeper,
+            carrier.IsDiving,
+            requestingTackle: false,
+            receivingOrDribbling: true);
+        float distCarrierToBall = Vector2.Distance(
+            new Vector2(carrier.Position.X, carrier.Position.Z),
+            new Vector2(ball.Position.X, ball.Position.Z));
+        return distCarrierToBall <= carrierReach ? carrier : null;
     }
 
     private void ExecuteReflexShotBlock(FootballerState player, BallState ball, float homeAttackDirX)
@@ -1121,6 +1363,16 @@ public sealed class FootballerExecutionSystem
             {
                 ContactAttempts[i] = attempt with { Reason = ContactRejectionReason.LostArbitration };
             }
+        }
+    }
+
+    private void MarkAttemptRejected(int playerId, ContactRejectionReason reason)
+    {
+        for (int i = 0; i < ContactAttempts.Count; i++)
+        {
+            BallContactAttempt attempt = ContactAttempts[i];
+            if (attempt.PlayerId == playerId && !attempt.Executed && attempt.Reason == ContactRejectionReason.None)
+                ContactAttempts[i] = attempt with { Reason = reason };
         }
     }
 
@@ -1730,7 +1982,8 @@ public sealed class FootballerExecutionSystem
         KickIntentType intent = KickIntentType.None,
         int? intendedReceiverId = null,
         bool isParry = false,
-        bool punchedClearance = false)
+        bool punchedClearance = false,
+        bool isSpill = false)
     {
         // A6.6: the ball's play history moves with its last touch, so a law that distinguishes a
         // deliberate kick from a deflection (the keeper's back-pass restriction) reads the same fact the
@@ -1744,7 +1997,8 @@ public sealed class FootballerExecutionSystem
         {
             Intent = intent,
             IntendedReceiverId = intendedReceiverId,
-            IsParry = isParry
+            IsParry = isParry,
+            IsSpill = isSpill
         });
     }
 
