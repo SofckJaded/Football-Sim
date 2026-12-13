@@ -205,19 +205,19 @@ public sealed partial class PlayerDynamicsSolver
 
     // --- Feint / close-control / missed-tackle stumble tuning (Batch 2.4) --------------------
     /// <summary>Shoulder-drop crouch during a body-feint sell phase, in metres.</summary>
-    private const float FeintSellCrouchMeters = 0.09f;
+    private const float FeintSellCrouchMeters = 0.13f;
 
-    /// <summary>Torso roll during a body-feint sell phase, in radians (+/-14 deg).</summary>
-    private static readonly float FeintSellRollRadians = SpringMath.DegToRad(14f);
+    /// <summary>Torso roll during a body-feint sell phase, in radians (+/-22 deg).</summary>
+    private static readonly float FeintSellRollRadians = SpringMath.DegToRad(22f);
 
-    /// <summary>Waist twist during a body-feint sell phase, in radians (+/-18 deg).</summary>
-    private static readonly float FeintSellYawRadians = SpringMath.DegToRad(18f);
+    /// <summary>Waist twist during a body-feint sell phase, in radians (+/-26 deg).</summary>
+    private static readonly float FeintSellYawRadians = SpringMath.DegToRad(26f);
 
     /// <summary>Explosive forward pitch during a feint exit burst, in radians.</summary>
-    private static readonly float FeintExitLeanRadians = SpringMath.DegToRad(11f);
+    private static readonly float FeintExitLeanRadians = SpringMath.DegToRad(16f);
 
     /// <summary>Counter-bank roll into the exit lane during a body-feint exit, in radians.</summary>
-    private static readonly float FeintExitCounterRollRadians = SpringMath.DegToRad(10f);
+    private static readonly float FeintExitCounterRollRadians = SpringMath.DegToRad(16f);
 
     /// <summary>Tighter technical-dribble crouch during held CloseControl, in metres.</summary>
     private const float CloseControlCrouchMeters = 0.04f;
@@ -559,9 +559,9 @@ public sealed partial class PlayerDynamicsSolver
                 targets.TorsoYaw -= FeintSellYawRadians * side;
                 // Plant outside boot to telegraph the dummy clearly from the broadcast camera.
                 if (side > 0f)
-                    targets.RightFootSwing += 0.14f;
+                    targets.RightFootSwing += 0.22f;
                 else
-                    targets.LeftFootSwing += 0.14f;
+                    targets.LeftFootSwing += 0.22f;
             }
             else if (p.ActiveDribbleMove == DribbleKind.CutBack)
             {
@@ -586,8 +586,8 @@ public sealed partial class PlayerDynamicsSolver
                     ? -side
                     : (p.Attributes.PreferredFoot == Footedness.Right ? 1f : -1f);
                 targets.KickFootSide = kickSide;
-                SnapKickFoot(DribbleFlickSwingMeters * 1.45f, DribbleFlickLiftMeters * 1.35f);
-                SnapTorsoYaw(DribbleFlickYawRadians * 1.35f * kickSide);
+                SnapKickFoot(DribbleFlickSwingMeters * 1.75f, DribbleFlickLiftMeters * 1.55f);
+                SnapTorsoYaw(DribbleFlickYawRadians * 1.65f * kickSide);
             }
         }
         else if (p.ActiveDribbleMove == DribbleKind.CloseControl && input.ControlsBall)

@@ -230,11 +230,12 @@ public sealed partial class FootballerExecutionSystem
         {
             if (p.ActiveDribbleMove is DribbleKind.BodyFeintLeft or DribbleKind.BodyFeintRight)
             {
-                // Drop shoulder and check stride into the sell angle without building heavy wrong-way
-                // momentum, keeping the carrier coiled to explode into the exit lane.
+                // Drop shoulder and check stride into the sell angle while leaving the ball coasting
+                // on its track — enough lateral lean to sell the dummy without building heavy wrong-way
+                // momentum that would blunt the opposite-lane explosion.
                 moveInput = moveInput.LengthSquared() > 1e-4f
-                    ? SimMath.SafeNormalize(moveInput * 0.80f + p.FeintSellDirXZ * 0.20f, p.FeintSellDirXZ)
-                    : p.FeintSellDirXZ * 0.55f;
+                    ? SimMath.SafeNormalize(moveInput * 0.62f + p.FeintSellDirXZ * 0.38f, p.FeintSellDirXZ)
+                    : p.FeintSellDirXZ * 0.60f;
             }
             else if (p.ActiveDribbleMove == DribbleKind.CutBack)
             {
@@ -273,7 +274,7 @@ public sealed partial class FootballerExecutionSystem
             baseMaxSpeed *= BallContactRules.CloseControlSpeedFactor;
 
         if (p.FeintPhase == DribbleFeintPhase.Sell)
-            baseMaxSpeed *= p.ActiveDribbleMove == DribbleKind.CutBack ? 0.35f : 0.78f;
+            baseMaxSpeed *= p.ActiveDribbleMove == DribbleKind.CutBack ? 0.35f : 0.70f;
         else if (p.FeintPhase == DribbleFeintPhase.Exit && p.ActiveDribbleMove != DribbleKind.KnockOn)
             baseMaxSpeed *= 1.06f;
 
@@ -396,7 +397,7 @@ public sealed partial class FootballerExecutionSystem
             ? BallContactRules.JockeyLateralAccelMultiplier
             : 1.0f;
         float feintAccelMultiplier = p.FeintPhase == DribbleFeintPhase.Exit
-            ? 1.45f
+            ? 1.95f
             : (p.FeintPhase == DribbleFeintPhase.Sell && p.ActiveDribbleMove == DribbleKind.CutBack ? 1.35f : 1.0f);
         float maxAccel = (isBraking ? p.Attributes.Acceleration * 1.45f : p.Attributes.Acceleration * 1.15f)
                          * jockeyAccelMultiplier * feintAccelMultiplier * p.Balance01;
@@ -474,9 +475,11 @@ public sealed partial class FootballerExecutionSystem
         if (p.FeintPhase != DribbleFeintPhase.None)
         {
             // Cancel cleanly if the carrier lost the ball, entered recovery, or issued a deliberate kick.
-            // During Exit (and KnockOn), allow the ball to sit slightly ahead of boots (up to 2.6-3.2 m)
-            // as long as nobody else touched it, so the carrier finishes accelerating onto their own touch.
-            bool stillOwnsMove = p.FeintPhase == DribbleFeintPhase.Exit || p.ActiveDribbleMove == DribbleKind.KnockOn
+            // During Exit, KnockOn, or a coasting BodyFeint Sell, allow the ball to sit slightly ahead
+            // of boots (up to 2.6-3.2 m) as long as nobody else touched it, so high-speed feints do not
+            // abort mid-Sell and carriers finish accelerating onto their own touch.
+            bool stillOwnsMove = p.FeintPhase == DribbleFeintPhase.Exit ||
+                                 p.ActiveDribbleMove is DribbleKind.KnockOn or DribbleKind.BodyFeintLeft or DribbleKind.BodyFeintRight
                 ? hasActiveExitClaim
                 : carryingBall;
             if (p.TackleRecoveryTimer > 0f ||
@@ -575,7 +578,7 @@ public sealed partial class FootballerExecutionSystem
                 p.FeintSellDirXZ = sellDir;
                 p.FeintExitDirXZ = requestedExit.LengthSquared() > 1e-4f ? requestedExit : defaultExit;
                 p.DribbleMoveCooldownTimer = BallContactRules.DribbleMoveCooldownSeconds;
-                p.PendingDribbleMoveTouch = true;
+                p.PendingDribbleMoveTouch = false;
                 break;
             }
             case DribbleKind.CutBack:
@@ -598,7 +601,7 @@ public sealed partial class FootballerExecutionSystem
                 Vector2 exitDir = requestedExit.LengthSquared() > 1e-4f ? requestedExit : baseForward;
                 p.ActiveDribbleMove = DribbleKind.KnockOn;
                 p.FeintPhase = DribbleFeintPhase.Exit;
-                p.FeintPhaseTimer = 0.22f;
+                p.FeintPhaseTimer = 0.28f;
                 p.FeintSideSign = 0f;
                 p.FeintSellDirXZ = exitDir;
                 p.FeintExitDirXZ = exitDir;

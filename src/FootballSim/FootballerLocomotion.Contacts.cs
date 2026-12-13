@@ -230,6 +230,10 @@ public sealed partial class FootballerExecutionSystem
                                         p.LastCommand.RequestTackle ||
                                         keeperMayHandle ||
                                         p.PendingDribbleMoveTouch;
+            bool isBodyFeintSell = p.FeintPhase == DribbleFeintPhase.Sell &&
+                                   p.ActiveDribbleMove is DribbleKind.BodyFeintLeft or DribbleKind.BodyFeintRight;
+            if (!isReflexShotBlock && !wantsImmediateStrike && isBodyFeintSell && ball.LastTouchedByPlayerId == p.Id)
+                continue;
             if (!isReflexShotBlock && !wantsImmediateStrike && p.DribbleTouchTimer > 0f && ball.LastTouchedByPlayerId == p.Id)
                 continue;
 
@@ -313,7 +317,7 @@ public sealed partial class FootballerExecutionSystem
                 // (and nearly impossible to win cleanly if the carrier is actively shielding).
                 float approachPenalty = effectiveApproachDot >= 0.25f
                     ? 0.00f
-                    : (effectiveApproachDot >= -0.35f ? 0.07f : 0.17f);
+                    : (effectiveApproachDot >= -0.35f ? 0.07f : 0.12f);
                 if (facingApproachDot < -0.35f && effectiveApproachDot < 0f)
                     rearClipSeverityScale = 1.45f;
 
@@ -323,8 +327,8 @@ public sealed partial class FootballerExecutionSystem
                     float carrierSpeed = new Vector2(controlledCarrier.Velocity.X, controlledCarrier.Velocity.Z).Length();
                     float stanceScale = 1.0f - 0.55f * Math.Clamp((carrierSpeed - 2.0f) / 2.0f, 0f, 1f);
                     float directionalShield = effectiveApproachDot < -0.15f
-                        ? 0.22f
-                        : (effectiveApproachDot < 0.25f ? 0.08f : 0.02f);
+                        ? 0.13f
+                        : (effectiveApproachDot < 0.25f ? 0.07f : 0.02f);
                     float shieldSkillScale = 0.65f + 0.45f * controlledCarrier.Attributes.Dribbling01;
                     shieldBonus = directionalShield * stanceScale * shieldSkillScale;
                 }

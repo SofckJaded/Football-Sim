@@ -469,12 +469,12 @@ public sealed partial class FootballerExecutionSystem
             {
                 if (player.PendingDribbleMoveTouch)
                 {
-                    // Push briskly ahead relative to actual velocity along the exit lane and cap against
-                    // the carrier's own sprint ceiling so knock-ons never outrun the dribbler past 3 m.
+                    // Push briskly ahead relative to actual velocity along the exit lane so the ball
+                    // opens 1.7-2.3 m of running room while staying inside recoverable control distance.
                     float pushSpeed = Math.Clamp(
-                        exitForwardSpeed + 2.80f + 0.90f * dribbling01,
-                        5.2f,
-                        carrierTopSpeed * 1.08f);
+                        exitForwardSpeed + 3.40f + 1.10f * dribbling01,
+                        6.0f,
+                        carrierTopSpeed * 1.32f);
                     // Trim push speed slightly when heading close to a pitch boundary so knock-ons stay playable.
                     float distToX = _pitch.HalfLength - MathF.Abs(ballXZ.X + moveExitDir.X * 2.0f);
                     float distToZ = _pitch.HalfWidth - MathF.Abs(ballXZ.Y + moveExitDir.Y * 2.0f);
@@ -486,7 +486,7 @@ public sealed partial class FootballerExecutionSystem
                     ball.Velocity = new Vector3(knockVel.X, MathF.Min(ball.Velocity.Y * 0.10f, 0.18f), knockVel.Y);
                     Vector2 leadNudge = ClampVectorLength((playerXZ + moveExitDir * 0.65f) - ballXZ, 0.25f);
                     ball.Position = new Vector3(ballXZ.X + leadNudge.X, MathF.Min(ball.Position.Y, 0.15f), ballXZ.Y + leadNudge.Y);
-                    player.DribbleTouchTimer = 0.22f;
+                    player.DribbleTouchTimer = 0.28f;
                     player.PendingDribbleMoveTouch = false;
                     player.LastExecutionDiagnostic = "KnockOn";
                     controlDirXZ = moveExitDir;
@@ -532,36 +532,26 @@ public sealed partial class FootballerExecutionSystem
                 // BodyFeintLeft / BodyFeintRight
                 if (player.FeintPhase == DribbleFeintPhase.Sell)
                 {
-                    Vector2 sellDir = player.FeintSellDirXZ.LengthSquared() > 1e-4f
-                        ? Vector2.Normalize(player.FeintSellDirXZ)
-                        : controlDirXZ;
-                    Vector2 sellSide = new(-sellDir.Y, sellDir.X);
-                    Vector2 sellSpot = playerXZ + sellDir * 0.36f + sellSide * (player.FeintSideSign * 0.18f);
-                    Vector2 toSellSpot = sellSpot - ballXZ;
-                    Vector2 sellVel = ClampVectorLength(playerVelXZ * 0.85f + ClampVectorLength(toSellSpot * 6.5f, 2.4f),
-                        playerVelXZ.Length() + 2.4f);
-                    ball.Velocity = new Vector3(sellVel.X, MathF.Min(ball.Velocity.Y * 0.10f, 0.16f), sellVel.Y);
-                    Vector2 correction = ClampVectorLength(toSellSpot, 0.14f);
-                    ball.Position = new Vector3(ballXZ.X + correction.X, MathF.Min(ball.Position.Y, 0.15f), ballXZ.Y + correction.Y);
+                    // True body feint: leave the ball coasting on its line while the body steps beside it.
                     player.DribbleTouchTimer = 0.04f;
                     player.PendingDribbleMoveTouch = false;
                     player.LastExecutionDiagnostic = "BodyFeintSell";
-                    controlDirXZ = sellDir;
+                    return;
                 }
                 else
                 {
                     if (player.PendingDribbleMoveTouch)
                     {
                         float exitSpeed = Math.Clamp(
-                            exitForwardSpeed + 2.1f + 0.9f * dribbling01,
-                            3.4f,
-                            MathF.Min(6.8f, carrierTopSpeed * 0.92f));
+                            exitForwardSpeed + 2.6f + 1.0f * dribbling01,
+                            4.2f,
+                            MathF.Min(7.6f, carrierTopSpeed * 0.98f));
                         Vector2 exitVel = moveExitDir * exitSpeed;
                         ball.Velocity = new Vector3(exitVel.X, MathF.Min(ball.Velocity.Y * 0.10f, 0.18f), exitVel.Y);
                         Vector2 exitSpot = playerXZ + moveExitDir * 0.48f;
                         Vector2 correction = ClampVectorLength(exitSpot - ballXZ, 0.20f);
                         ball.Position = new Vector3(ballXZ.X + correction.X, MathF.Min(ball.Position.Y, 0.15f), ballXZ.Y + correction.Y);
-                        player.DribbleTouchTimer = 0.10f;
+                        player.DribbleTouchTimer = 0.16f;
                         player.PendingDribbleMoveTouch = false;
                         player.LastExecutionDiagnostic = "BodyFeintExit";
                     }
@@ -569,6 +559,9 @@ public sealed partial class FootballerExecutionSystem
                     {
                         Vector2 exitSpot = playerXZ + moveExitDir * 0.42f;
                         Vector2 toExit = exitSpot - ballXZ;
+                        float alongExit = Vector2.Dot(toExit, moveExitDir);
+                        if (alongExit < 0f)
+                            toExit -= moveExitDir * alongExit;
                         Vector2 spring = ClampVectorLength(toExit * 6.5f, 2.8f);
                         Vector2 targetVel = ClampVectorLength(playerVelXZ + spring, playerVelXZ.Length() + 2.8f);
                         ball.Velocity = new Vector3(targetVel.X, MathF.Min(ball.Velocity.Y * 0.12f, 0.18f), targetVel.Y);
@@ -585,15 +578,24 @@ public sealed partial class FootballerExecutionSystem
         {
             // Dribble touch: a spring that keeps the ball inside a short carry distance. CloseControl
             // tightens the spring and lead so pivots stay glued to the carrier's boots.
+            // During a KnockOn burst, never yank a forward-rolling ball backward onto the feet.
+            Vector2 effectiveToSweetSpot = toSweetSpot;
+            if (player.KnockOnBurstTimer > 0f)
+            {
+                float forwardDelta = Vector2.Dot(effectiveToSweetSpot, controlDirXZ);
+                if (forwardDelta < 0f)
+                    effectiveToSweetSpot -= controlDirXZ * forwardDelta;
+            }
+
             float springGain = isCloseControlDribble ? 7.5f : 6.0f;
             float maxSpringSpeed = isCloseControlDribble ? 3.0f : 2.6f;
-            Vector2 spring = ClampVectorLength(toSweetSpot * springGain, maxSpringSpeed);
+            Vector2 spring = ClampVectorLength(effectiveToSweetSpot * springGain, maxSpringSpeed);
             Vector2 targetVel = ClampVectorLength(
                 playerVelXZ + spring, playerVelXZ.Length() + maxSpringSpeed);
 
             ball.Velocity = new Vector3(targetVel.X, MathF.Min(ball.Velocity.Y * 0.12f, 0.20f), targetVel.Y);
 
-            Vector2 correction = ClampVectorLength(toSweetSpot, 0.10f);
+            Vector2 correction = ClampVectorLength(effectiveToSweetSpot, 0.10f);
             ball.Position = new Vector3(ballXZ.X + correction.X, MathF.Min(ball.Position.Y, 0.15f), ballXZ.Y + correction.Y);
 
             player.DribbleTouchTimer = isCloseControlDribble ? 0.035f : 0.04f;
