@@ -6,6 +6,7 @@ using FootballSim.Core;
 using FootballSim.Locomotion;
 using FootballSim.Physics;
 using FootballSim.Presentation;
+using FootballSim.Tactics;
 using Xunit;
 
 namespace FootballSim.Tests;
@@ -312,5 +313,133 @@ public sealed class FeintPhysicsTests
         PlayerPose stumblePose = defSolver.Pose;
         Assert.True(stumblePose.BodyOffset.Y < -0.02f,
             $"Missed-tackle recovery should show a stumble crouch drop (Y={stumblePose.BodyOffset.Y:F3})");
+    }
+
+    [Fact]
+    public void ControlledCarrierBeyondOnBallReach_ChasesOwnTouch_InsteadOfRunningOffBallSupport()
+    {
+        var controller = new TacticalUtilityAiController(Pitch);
+        var obs = new FootballerObservation
+        {
+            SelfId = 8,
+            SelfTeam = TeamId.Home,
+            SelfRole = TacticalRole.CentralMidfielder,
+            SelfPosition = new Vector3(10f, 0f, 15f),
+            SelfVelocity = new Vector3(4.5f, 0f, 0f),
+            SelfFacingXZ = new Vector2(1f, 0f),
+            Stamina01 = 1f,
+            AvailableToKick = true,
+            ControlQuality01 = 0.8f,
+            // Ball sits 1.85 m ahead: outside onBall (ReachRadius * 1.35 ~= 1.03 m) but inside Controlled (3.0 m).
+            PerceivedBallPosition = new Vector3(11.85f, BallGeometry.DefaultRadius, 15f),
+            PerceivedBallVelocity = new Vector3(6.2f, 0f, 0f),
+            PossessingTeam = TeamId.Home,
+            BallLastTouchedByPlayerId = 8,
+            BallLastTouchedByTeam = TeamId.Home,
+            BallControlState = BallControlState.Controlled,
+            BallControllingPlayerId = 8,
+            // BallResponderElection returns null for a team with Controlled possession, so responder is false.
+            IsDesignatedBallResponder = false,
+            BallResponderPlayerId = null,
+            TacticalAnchorPosition = new Vector3(2f, 0f, 6f),
+            TacticalJob = TacticalJob.ThirdPlayerOption,
+            TacticalJobAnchor = new Vector3(20f, 0f, 2f),
+            AttackingDirectionX = 1f,
+            MatchTimeSeconds = 68f,
+            CurrentMatchPhase = MatchPhase.FirstHalf,
+            IsSetPieceTaker = false,
+            Tick = 1200,
+            VisiblePlayers = Array.Empty<PerceivedEntity>(),
+            TeamProfile = TeamTacticalProfile.PossessionControl,
+            SelfTendencies = PlayerTendencyProfile.ForRole(TacticalRole.CentralMidfielder),
+            SelfAttributes = new PlayerAttributes { ReachRadius = 0.76f }
+        };
+
+        FootballerCommand cmd = controller.Decide(obs, Dt);
+
+        Assert.Equal("ChaseOwnTouch", controller.LastSelected.ActionName);
+        Assert.Equal(CandidateKind.Carry, controller.LastSelected.Key.Kind);
+        Assert.True(cmd.Sprint, "Carrier chasing own touch beyond 0.85 m must sprint to recollect it");
+        Assert.True(cmd.DesiredMoveDirectionXZ.X > 0.90f,
+            $"Carrier must chase toward the ball (+X), not run off-ball support, got ({cmd.DesiredMoveDirectionXZ.X:F2},{cmd.DesiredMoveDirectionXZ.Y:F2})");
+    }
+
+    [Fact]
+    public void LowerTierKnockOnAndBodyFeint_StayWithinRecoverableControlDistance_WithoutDroppingLoose()
+    {
+        foreach (DribbleKind moveKind in new[] { DribbleKind.KnockOn, DribbleKind.BodyFeintRight })
+        {
+            var carrier = MakePlayer(
+                7, TeamId.Home, TacticalRole.Winger,
+                position: new Vector3(0f, 0f, 0f),
+                facing: new Vector2(1f, 0f),
+                velocity: new Vector3(6.2f, 0f, 0f),
+                attributes: new PlayerAttributes
+                {
+                    MaxSprintSpeed = 6.9f,
+                    Acceleration = 5.4f,
+                    AgilityTurnRate = 7.8f,
+                    ReachRadius = 0.70f,
+                    Dribbling01 = 0.52f,
+                    FirstTouch01 = 0.55f
+                });
+
+            var ball = new BallState
+            {
+                Position = new Vector3(0.42f, BallGeometry.DefaultRadius, 0f),
+                Velocity = new Vector3(6.2f, 0f, 0f),
+                LastTouchedByTeam = TeamId.Home,
+                LastTouchedByPlayerId = carrier.Id
+            };
+
+            var exec = new FootballerExecutionSystem(Pitch);
+            var solver = new BallPhysicsSolver(null, Pitch);
+            var tracker = new BallPossessionTracker();
+            tracker.Seed(new BallPossessionSnapshot(BallControlState.Controlled, TeamId.Home, carrier.Id, null));
+
+            Vector2 exitDir = moveKind == DribbleKind.KnockOn
+                ? new Vector2(1f, 0f)
+                : Vector2.Normalize(new Vector2(0.80f, -0.60f));
+
+            carrier.LastCommand = FootballerCommand.Idle with
+            {
+                DesiredMoveDirectionXZ = exitDir,
+                DesiredFacingDirectionXZ = exitDir,
+                Sprint = true,
+                DribbleIntent = new DribbleIntent(moveKind, exitDir)
+            };
+
+            float maxBallDist = 0f;
+            for (int tick = 1; tick <= 45; tick++)
+            {
+                if (tick >= 2)
+                {
+                    Vector2 toBall = new(ball.Position.X - carrier.Position.X, ball.Position.Z - carrier.Position.Z);
+                    Vector2 chaseDir = toBall.LengthSquared() > 1e-4f ? Vector2.Normalize(toBall) : exitDir;
+                    carrier.LastCommand = FootballerCommand.Idle with
+                    {
+                        DesiredMoveDirectionXZ = chaseDir,
+                        DesiredFacingDirectionXZ = chaseDir,
+                        Sprint = true,
+                        DribbleIntent = DribbleIntent.None
+                    };
+                }
+
+                exec.UpdateLocomotionAndContacts(new[] { carrier }, ball, new SeededRandom((ulong)tick), Dt, tick: tick);
+                solver.Step(ball, Dt);
+                tracker.Update(new[] { carrier }, ball, exec.ContactEvents, Dt);
+
+                float dist = Vector2.Distance(
+                    new Vector2(carrier.Position.X, carrier.Position.Z),
+                    new Vector2(ball.Position.X, ball.Position.Z));
+                maxBallDist = MathF.Max(maxBallDist, dist);
+
+                Assert.Equal(BallControlState.Controlled, tracker.Current.State);
+                Assert.Equal(carrier.Id, tracker.Current.ControllingPlayerId);
+            }
+
+            Assert.True(maxBallDist < 2.85f,
+                $"Lower-tier {moveKind} must stay inside 3.0 m control distance (got max {maxBallDist:F2} m)");
+        }
     }
 }

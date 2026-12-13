@@ -343,6 +343,9 @@ public partial class MatchDebugView : Node3D
             ResolveDelivery(passing, contact.Tick, contact.PlayerId);
         }
 
+        if (contact.Kind == BallContactKind.Tackle && contact.IsSpill)
+            TagTouch(contact.PlayerId, "SPILL", contact.Tick);
+
         if (contact.Kind != BallContactKind.Kick) return;
         if (!KickIntents.IsPass(contact.Intent) && contact.IntendedReceiverId is null) return;
         CreateDelivery(engine, contact);

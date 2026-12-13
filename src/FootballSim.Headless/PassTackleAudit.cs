@@ -113,6 +113,9 @@ internal static class PassTackleAudit
         int cutBackAttempts = 0;
         int knockOnAttempts = 0;
         int takeOnBeats = 0;
+        int unpromptedControlDrops = 0;
+        int carrierOffBallAbandonTicks = 0;
+        var unpromptedDropSamples = new List<string>(25);
         var dribbleMovesByRole = new Dictionary<TacticalRole, int>();
         var roleHoldTicksSum = new Dictionary<TacticalRole, long>();
         var roleHoldSpells = new Dictionary<TacticalRole, int>();
@@ -126,6 +129,7 @@ internal static class PassTackleAudit
         TacticalRole prevCarrierRole = default;
         int carrierHoldTicks = 0;
         string prevCarrierAction = "None";
+        string prevCarrierExecDiag = "None";
         float prevCarrierCommitRem = 0f;
 
         var tickContacts = new List<BallContactEvent>(8);
@@ -222,12 +226,16 @@ internal static class PassTackleAudit
                 {
                     prevCarrierAction = prevAi.LastSelected.ActionName;
                     prevCarrierCommitRem = prevAi.CommitmentRemainingSeconds;
+                    if (prevAi.LastSelected.Key.Kind is CandidateKind.Run or CandidateKind.Job or CandidateKind.Shape)
+                        carrierOffBallAbandonTicks++;
                 }
                 else
                 {
                     prevCarrierAction = "NonAI";
                     prevCarrierCommitRem = 0f;
                 }
+                FootballerState? preCarrier = FindPlayer(engine.Players, cid);
+                prevCarrierExecDiag = preCarrier?.LastExecutionDiagnostic ?? "None";
             }
             else
             {
@@ -235,6 +243,7 @@ internal static class PassTackleAudit
                 prevCarrierId = -1;
                 carrierHoldTicks = 0;
                 prevCarrierAction = "None";
+                prevCarrierExecDiag = "None";
                 prevCarrierCommitRem = 0f;
             }
 
@@ -377,6 +386,41 @@ internal static class PassTackleAudit
                 BallContactEvent ev = log[i];
                 if (ev.Tick < tick) break;
                 if (ev.Tick == tick) tickContacts.Add(ev);
+            }
+
+            if (prePoss.State == BallControlState.Controlled &&
+                prePoss.ControllingPlayerId is int droppedCarrierId &&
+                postPoss.State == BallControlState.Loose)
+            {
+                bool hadKickTackleOrSave = false;
+                for (int ci = 0; ci < tickContacts.Count; ci++)
+                {
+                    if (tickContacts[ci].Kind is BallContactKind.Kick or BallContactKind.Tackle or BallContactKind.Save)
+                    {
+                        hadKickTackleOrSave = true;
+                        break;
+                    }
+                }
+                if (!hadKickTackleOrSave)
+                {
+                    unpromptedControlDrops++;
+                    if (unpromptedDropSamples.Count < 25)
+                    {
+                        FootballerState? dropper = FindPlayer(engine.Players, droppedCarrierId);
+                        float dist = dropper is not null
+                            ? Vector2.Distance(new Vector2(dropper.Position.X, dropper.Position.Z),
+                                new Vector2(engine.Ball.Position.X, engine.Ball.Position.Z))
+                            : -1f;
+                        float ballSpd = new Vector2(engine.Ball.Velocity.X, engine.Ball.Velocity.Z).Length();
+                        string liveAct = engine.GetController(droppedCarrierId) is TacticalUtilityAiController dAi
+                            ? dAi.LastSelected.ActionName
+                            : "NonAI";
+                        unpromptedDropSamples.Add(
+                            $"  t={tick,5} #{droppedCarrierId,2}({dropper?.Role,-10}) hold={carrierHoldTicks,2}t " +
+                            $"dist={dist:F2}m ballSpd={ballSpd:F1}m/s prevExec={prevCarrierExecDiag,-22} " +
+                            $"prevAct={prevCarrierAction,-18} liveAct={liveAct,-18} move={dropper?.ActiveDribbleMove}/{dropper?.FeintPhase}");
+                    }
+                }
             }
 
             for (int i = tickContacts.Count - 1; i >= 0; i--)
@@ -689,6 +733,12 @@ internal static class PassTackleAudit
         Console.WriteLine();
         Console.WriteLine("--- DRIBBLE MOVES & ROLE HOLD TIME ---");
         Console.WriteLine($"Moves: BodyFeint={bodyFeintAttempts} | CutBack={cutBackAttempts} | KnockOn={knockOnAttempts} | CloseControlTicks={closeControlTicks} | TakeOnBeats={takeOnBeats}");
+        Console.WriteLine($"Control integrity: unpromptedDrops={unpromptedControlDrops} | carrierOffBallTicks={carrierOffBallAbandonTicks}");
+        if (unpromptedDropSamples.Count > 0)
+        {
+            Console.WriteLine("Sample unprompted control drops (Controlled -> Loose without kick/tackle/save):");
+            foreach (string s in unpromptedDropSamples) Console.WriteLine(s);
+        }
         if (dribbleMovesByRole.Count > 0)
         {
             Console.WriteLine("1v1 Moves by role: " + string.Join(", ",

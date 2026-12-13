@@ -244,6 +244,8 @@ public sealed class TacticalUtilityAiController : IFootballerController, IAiStat
         bool anotherControlsBall = obs.BallControlState is BallControlState.Controlled or BallControlState.KeeperHeld
                                    && obs.BallControllingPlayerId is int ballOwnerId
                                    && ballOwnerId != obs.SelfId;
+        bool selfControlsBall = obs.BallControlState == BallControlState.Controlled
+                                && obs.BallControllingPlayerId == obs.SelfId;
         bool onBall = !anotherControlsBall
                       && distToBall <= obs.SelfAttributes.ReachRadius * 1.35f
                       && obs.AvailableToKick
@@ -284,10 +286,15 @@ public sealed class TacticalUtilityAiController : IFootballerController, IAiStat
         // Audit F10: responder election is match-level (one per team, time-to-reach + hysteresis,
         // human not counted as a rival AI). The local estimate is only a fallback for a controller
         // built without a match (probes/tests).
-        bool isPrimaryBallResponder = (obs.IsDesignatedBallResponder ?? ComputeLocalResponder(obs, ballXZ, ballVelXZ))
+        // When this player still holds authoritative Controlled possession (e.g. chasing a knock-on,
+        // feint exit, or bouncy first touch between ReachRadius*1.35 and 3.0 m), BallResponderElection
+        // elects nobody for the possessing team; the carrier must chase their own touch rather than
+        // dropping into off-ball support runs.
+        bool isPrimaryBallResponder = (selfControlsBall ||
+                                       (obs.IsDesignatedBallResponder ?? ComputeLocalResponder(obs, ballXZ, ballVelXZ)))
                                       && !teammateHasControl;
 
-        if (onBall || (obs.BallLastTouchedByPlayerId == obs.SelfId && distToBall < 1.8f))
+        if (onBall || selfControlsBall || (obs.BallLastTouchedByPlayerId == obs.SelfId && distToBall < 1.8f))
             _timeOnBall += dt;
         else
             _timeOnBall = 0f;
@@ -303,7 +310,8 @@ public sealed class TacticalUtilityAiController : IFootballerController, IAiStat
         // movement plan onto the ball or an on-ball plan past the touch. It also clears the one-shot
         // discrete actions from every re-emitted command (Architecture Rule 4), so a cadence skip can never
         // re-issue a kick or tackle that execution refused.
-        if (!_scheduler.ShouldRecompute(obs.Tick, obs.SelfId, onBall) &&
+        if (!(selfControlsBall && !onBall) &&
+            !_scheduler.ShouldRecompute(obs.Tick, obs.SelfId, onBall) &&
             _executor.TryGetLiveCommand(obs.Tick, onBall, out FootballerCommand liveCommand))
         {
             return liveCommand;

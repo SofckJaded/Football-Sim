@@ -503,19 +503,20 @@ public sealed class AudFixCallOrderTests
     /// <para><b>2026-12-12 1v1 Dribble Duels, Physical Feints &amp; Tight Wall Passes re-capture (<c>ai86-rs1</c>):</b>
     /// 3-outcome standing-tackle duel (CleanWin / Spill / MissedLunge), rear-shielding leverage, off-ball defensive
     /// jockeying, belief-only scouted <c>Tackling01</c>/<c>Dribbling01</c> bands, physical <c>DribbleKind</c>
-    /// moves (<c>CloseControl</c>, <c>BodyFeint</c>, <c>CutBack</c>, <c>KnockOn</c>), EV-priced <c>TakeOnDefender</c>
-    /// with zone/role separation, <c>PressPolicy.ShouldCommitTackle</c> patience, and tight 3.5–12 m pressured
-    /// <c>OneTwo</c> wall passes move this match (1204/280 possession ticks, 400/128 controlled ticks, 10/3
-    /// attempted, 9/3 completed passes, 0/0 shots, 0/0 goals, 4/1 published/continued combinations), so the constant
+    /// moves (<c>CloseControl</c>, <c>BodyFeint</c>, <c>CutBack</c>, <c>KnockOn</c>) with carrier-chase retention
+    /// (<c>ChaseOwnTouch</c>) and velocity-capped move touches, EV-priced <c>TakeOnDefender</c> with validated
+    /// touchline cut-backs, <c>PressPolicy.ShouldCommitTackle</c> patience, and tight 3.5–12 m pressured
+    /// <c>OneTwo</c> wall passes move this match (699/801 possession ticks, 316/362 controlled ticks, 8/9
+    /// attempted, 6/8 completed passes, 0/0 shots, 0/0 goals, 9/1 published/continued combinations), so the constant
     /// is re-captured at <c>ai86-rs1</c>. The AUD-13c property is still pinned by the zero-delay tests above.</para>
     /// </summary>
     private const string ExpectedDefaultScenarioFingerprint =
-        "tick=1500|ball=-10.47559,20.548645|players=1:-41.525845,2.981877;2:-10.954945,21.204964;" +
-        "3:-7.9895253,-28.341465;4:-20.640062,7.2247505;5:-16.503155,-6.511744;6:-16.37529,-8.588383;" +
-        "7:14.200072,24.505589;8:-13.768977,13.817964;9:15.190765,-1.7875985;10:-6.693929,5.5815153;" +
-        "11:17.202051,-22.270542;12:48.472187,1.1890553;13:17.15358,17.176897;14:17.71475,-5.867592;" +
-        "15:15.984595,0.8430965;16:16.823477,-0.32744694;17:2.5368922,4.519125;18:3.9800751,19.002216;" +
-        "19:-6.760896,11.899926;20:8.031733,6.8283134;21:-8.564127,12.014278;22:4.8162293,-5.175674;|" +
-        "analytics=1204,280,400,128,10,3,9,3,0,0,0,0|calls=164,3786,157,0|" +
-        "combinations=4,1,0,0,2,0,1";
+        "tick=1500|ball=-12.0244665,17.344294|players=1:-42.19583,2.8812509;2:-17.449587,14.528619;" +
+        "3:-16.987574,-14.8119545;4:-27.63375,13.518207;5:-18.456524,-4.8514056;6:-14.349747,8.257376;" +
+        "7:-17.0673,19.321192;8:-25.660213,19.58845;9:-8.883075,6.2151594;10:-10.318363,16.500858;" +
+        "11:-8.572945,-11.567389;12:45.334038,1.5934168;13:17.000916,19.344688;14:16.905514,-6.2735295;" +
+        "15:12.615415,11.46847;16:13.910597,1.6245116;17:-2.4683237,8.06621;18:-12.79296,21.109846;" +
+        "19:-19.761013,24.68997;20:-12.097421,5.1476226;21:2.4347394,2.851228;22:2.7035518,-7.2823057;|" +
+        "analytics=699,801,316,362,8,9,6,8,0,0,0,0|calls=252,4791,244,0|" +
+        "combinations=9,1,0,0,2,0,3";
 }
