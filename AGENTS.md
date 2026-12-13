@@ -15,7 +15,7 @@ All 11 players per team use utility AI; if a human is locked to a player pre-mat
 
 This repository has 170k+ lines of C# and several large files. Follow these rules strictly:
 
-1. **One cohesive task per session.** Finish, verify, and stop cleanly—do not chain 3–8 tasks in one context window.
+1. **Scope sessions to cache sweet spots.** Keep tightly coupled tasks on the same files in one session while context stays under ~120k tokens; reset/start a fresh session when switching subsystems, crossing ~120k–150k (well below the 200k long-context tier), or after a pause that expires prompt cache.
 2. **Never read whole files over ~400 lines.** Search for the target symbol first, then read only the needed 50–150 line slice.
 3. **Skip `artifacts/` and `docs/` by default.** Do not search or read them unless the user explicitly asks.
 4. **Minimize command output.** Always pass `-v q --nologo` on `dotnet build`/`test`. During iteration, run a single test class via `--filter "FullyQualifiedName~<Name>"`; run the full Release suite once before finishing.

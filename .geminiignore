@@ -1,4 +1,4 @@
-# Cursor indexing & context exclusions
+# Gemini CLI / Gemini tool ignore rules (reduces search noise & token usage)
 artifacts/
 bin/
 obj/
