@@ -22,6 +22,7 @@ if "%~1"==""             goto play
 if /i "%~1"=="play"      goto play
 if /i "%~1"=="test"      goto test
 if /i "%~1"=="test-fast" goto test_fast
+if /i "%~1"=="test-filter" goto test_filter
 if /i "%~1"=="test-world" goto test_world
 if /i "%~1"=="test-all"  goto test_all
 if /i "%~1"=="check"     goto check
@@ -67,6 +68,21 @@ echo.
 echo   Running fast tests across the solution (Release, Category!=Slow) ...
 echo.
 dotnet test "%SLN%" -c Release --filter "Category!=Slow" --nologo -v q
+goto done
+
+rem ---------------------------------------------------------------------------
+:test_filter
+if "%~2"=="" (
+  echo.
+  echo   Usage: start.bat test-filter ^<Pattern^>
+  echo   Example: start.bat test-filter FeintPhysicsTests
+  set "RC=1"
+  goto done
+)
+echo.
+echo   Running filtered tests (Release, FullyQualifiedName~%~2) ...
+echo.
+dotnet test "%SLN%" -c Release --filter "FullyQualifiedName~%~2" --nologo -v q
 goto done
 
 rem ---------------------------------------------------------------------------
@@ -122,43 +138,43 @@ goto done
 rem ---------------------------------------------------------------------------
 :build
 echo.
-echo   Building the solution ...
+echo   Building the solution (Release) ...
 echo.
-dotnet build "%SLN%" --nologo -v q
+dotnet build "%SLN%" -c Release --nologo -v q
 goto done
 
 rem ---------------------------------------------------------------------------
 :match11
 echo.
-echo   Headless 11v11 match (Ctrl+C to stop) ...
+echo   Headless 11v11 match (Release, Ctrl+C to stop) ...
 echo.
-dotnet run --project src\FootballSim.Headless -- --match-11v11
+dotnet run --project src\FootballSim.Headless -c Release -- --match-11v11
 goto done
 
 rem ---------------------------------------------------------------------------
 :match5
 echo.
-echo   Headless 5v5 match (Ctrl+C to stop) ...
+echo   Headless 5v5 match (Release, Ctrl+C to stop) ...
 echo.
-dotnet run --project src\FootballSim.Headless -- --match-5v5
+dotnet run --project src\FootballSim.Headless -c Release -- --match-5v5
 goto done
 
 rem ---------------------------------------------------------------------------
 :lab
 echo.
-echo   Ball physics lab ...
+echo   Ball physics lab (Release) ...
 echo.
-dotnet run --project src\FootballSim.Headless -- --physics-lab
+dotnet run --project src\FootballSim.Headless -c Release -- --physics-lab
 goto done
 
 rem ---------------------------------------------------------------------------
 :probe
 echo.
-echo   Building and running the audit probe ...
+echo   Building and running the audit probe (Release) ...
 echo.
-dotnet build "%PROBE%" --nologo -v q
+dotnet build "%PROBE%" -c Release --nologo -v q
 if errorlevel 1 goto failed
-dotnet run --project "%PROBE%" --no-build > "artifacts\audit-probe-latest.json"
+dotnet run --project "%PROBE%" -c Release --no-build > "artifacts\audit-probe-latest.json"
 echo   Probe written to artifacts\audit-probe-latest.json
 goto done
 
@@ -167,19 +183,20 @@ rem ---------------------------------------------------------------------------
 echo.
 echo   Football Simulation launcher
 echo   ----------------------------
-echo     start.bat            build-free launch of the Godot game
-echo     start.bat play       same as above
-echo     start.bat check      build the solution, then run all tests (Release)
-echo     start.bat test       run FootballSim.Tests (Release)
-echo     start.bat test-fast  run fast tests across the solution (Category!=Slow)
-echo     start.bat test-world run FootballSim.World.Tests (Release)
-echo     start.bat test-all   run both test suites concurrently (Release)
-echo     start.bat verify     build + all tests + audit probe (Release)
-echo     start.bat build      build the solution only
-echo     start.bat match      headless 11v11 match
-echo     start.bat 5v5        headless 5v5 match
-echo     start.bat lab        ball physics lab (writes a CSV)
-echo     start.bat probe      audit probe (writes JSON)
+echo     start.bat                  build-free launch of the Godot game
+echo     start.bat play             same as above
+echo     start.bat check            build the solution, then run all tests (Release)
+echo     start.bat test             run FootballSim.Tests (Release)
+echo     start.bat test-fast        run fast tests across the solution (Category!=Slow)
+echo     start.bat test-filter ^<X^>  run tests matching FullyQualifiedName~X (Release)
+echo     start.bat test-world       run FootballSim.World.Tests (Release)
+echo     start.bat test-all         run both test suites concurrently (Release)
+echo     start.bat verify           build + all tests + audit probe (Release)
+echo     start.bat build            build the solution only (Release)
+echo     start.bat match            headless 11v11 match (Release)
+echo     start.bat 5v5              headless 5v5 match (Release)
+echo     start.bat lab              ball physics lab (Release, writes a CSV)
+echo     start.bat probe            audit probe (Release, writes JSON)
 echo.
 echo   Godot is found from %%GODOT_EXE%%, then this known path:
 echo     %GODOT_DEFAULT%

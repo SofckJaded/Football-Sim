@@ -1,0 +1,12 @@
+# Ripgrep / search tool ignore rules (reduces AI search noise & token usage)
+artifacts/
+bin/
+obj/
+.godot/
+src/FootballSim.Godot/.godot/
+TestResults/
+docs/AI_AERIAL_AND_SPACE_PASSING_AI81.md
+docs/AI_BEHAVIOUR_HISTORY.md
+docs/AI_SKILL_DIFFERENTIATION_AND_MATCH_VARIETY_PLAN.md
+docs/CAREER_OVERHAUL_PLAN.md
+docs/DRIBBLING_FEINTS_DUELS_AND_ONE_TWO_AI82.md

@@ -1,6 +1,0 @@
-=== 11v11 Headless Match in 23691 ms ===
-Simulation version: ai3-rs1 (seed 20260818)
-Status            : FULL TIME | phase FullTime | period SecondHalf
-Tick / Clock      : tick 326306 | clock 5400.0s of 5400s
-Final Score       : Home (Possession / Positional Play) 29 - 17 Away (Direct Counterattack)
-Possession Share  : Home 50.6% | Away 49.4%
