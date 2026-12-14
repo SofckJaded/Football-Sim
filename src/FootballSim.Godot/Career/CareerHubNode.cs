@@ -32,9 +32,6 @@ public partial class CareerHubNode : Control
     /// <summary>Simulated seconds per half when the career player's match is played in the 3D match scene.</summary>
     private const float CareerMatchHalfSeconds = 270f;
 
-    /// <summary>Simulated seconds per half for a short live bench cameo.</summary>
-    private const float CameoHalfSeconds = 60f;
-
     private static readonly string[] TabLabels =
     {
         "Overview",
@@ -260,14 +257,17 @@ public partial class CareerHubNode : Control
                           _session.HumanPlayer.IsAvailableForSelection;
         bool awaitingMatch = _lastEvent?.Kind == CareerEventKind.HumanMatchday;
 
+        BuildTrialMatchdayBanner();
+
         HBoxContainer actions = CareerUi.Row(_content, separation: 10);
         CareerUi.Button(actions, "Advance Week", AdvanceWeek, primary: true);
         CareerUi.Button(actions, "Sim Match", SimMatch, enabled: awaitingMatch && hasFixture);
         CareerUi.Button(actions, "Play Match", PlayMatchLive, enabled: awaitingMatch && hasFixture);
 
-        if (_session.HumanPlayer.ClubId.IsValid == false)
+        if (!_session.HumanPlayer.ClubId.IsValid)
         {
-            CareerUi.Button(_content, "Request Amateur Trial", RequestTrial, primary: true);
+            CareerUi.Spacer(_content);
+            BuildFreeAgentBoardSection();
         }
 
         CareerUi.Paragraph(
@@ -283,8 +283,9 @@ public partial class CareerHubNode : Control
     private string DescribeLastEvent() => _lastEvent switch
     {
         { Kind: CareerEventKind.HumanMatchday } result => $"Your matchday: {result.Fixture}.",
+        { Kind: CareerEventKind.TrialMatchday } result => $"Trial scrimmage scheduled at {result.TrialClubName}.",
         { Kind: CareerEventKind.InboxAction } result => $"An inbox message needs an answer: {result.Message?.Subject}.",
-        { Kind: CareerEventKind.NeedsClub } => "You are unattached: request an amateur trial.",
+        { Kind: CareerEventKind.NeedsClub } => "You are unattached: train solo, check the Free Agent Board, or advance.",
         { Kind: CareerEventKind.SeasonRolledOver } result =>
             $"Season {result.SeasonSummary?.Season} is complete — the world has rolled over into season " +
             $"{_session.Season}.",
@@ -313,8 +314,16 @@ public partial class CareerHubNode : Control
     private void BuildPlayer()
     {
         PlayerPublicView view = _session.GetPlayerPublicView();
+        WorldPlayer human = _session.HumanPlayer;
         CareerUi.Heading(_content, view.DisplayName);
         CareerUi.InfoRow(_content, "Age / foot", $"{view.Age}  ·  {view.PreferredFoot}");
+        CareerUi.InfoRow(
+            _content,
+            "Primary position",
+            PositionGraph.DisplayName(human.PrimaryPosition) +
+            (human.RetrainingTarget is { } activeTarget
+                ? $"  ·  Retraining: {activeTarget} ({human.FamiliarityOf(activeTarget):0}%)"
+                : string.Empty));
         CareerUi.InfoRow(
             _content,
             "Emergent role",
@@ -365,6 +374,25 @@ public partial class CareerHubNode : Control
             }
         }
 
+        CareerUi.Heading(_content, "CONTRACT & EARNINGS", 15);
+        BuildContractSummarySection();
+
+        CareerUi.Heading(_content, "POSITION FAMILIARITY", 15);
+        foreach (PlayerPosition pos in PositionGraph.All)
+        {
+            float familiarity = human.FamiliarityOf(pos);
+            bool isPrimary = pos == human.PrimaryPosition;
+            bool isTarget = human.RetrainingTarget == pos;
+            if (!isPrimary && !isTarget && familiarity < 1f) continue;
+
+            string tag = isPrimary ? " (Primary)" : isTarget ? " (Retraining)" : string.Empty;
+            CareerUi.InfoRow(
+                _content,
+                $"{pos}{tag}",
+                $"{FormatFamiliarityBar(familiarity)} {familiarity:0}%",
+                labelWidth: 160f);
+        }
+
         CareerUi.Heading(_content, "EMERGENT ROLE SUITABILITY", 15);
         foreach (RoleSuitability suitability in view.RoleSuitabilities)
         {
@@ -375,44 +403,7 @@ public partial class CareerHubNode : Control
                 labelWidth: 150f);
         }
 
-        CareerUi.Heading(_content, "CAREER HISTORY", 15);
-        if (_session.History.SeasonsPlayed == 0)
-        {
-            CareerUi.Paragraph(_content, "No completed seasons yet.", 13, CareerUi.MutedColor);
-            return;
-        }
-
-        GridContainer history = AddGrid(9);
-        foreach (string header in new[]
-                 {
-                     "Season", "Club", "Tier", "Apps", "Starts", "Goals", "Assists", "Rating", "Honours"
-                 })
-        {
-            history.AddChild(LabelCell(header, CareerUi.MutedColor));
-        }
-
-        foreach (CareerSeasonRecord season in _session.History.Seasons)
-        {
-            history.AddChild(LabelCell(season.Season.ToString()));
-            history.AddChild(LabelCell(season.ClubName));
-            history.AddChild(LabelCell(season.Tier.ToString()));
-            history.AddChild(LabelCell(season.Appearances.ToString()));
-            history.AddChild(LabelCell(season.Starts.ToString()));
-            history.AddChild(LabelCell(season.Goals.ToString()));
-            history.AddChild(LabelCell(season.Assists.ToString()));
-            history.AddChild(LabelCell(season.AverageRating > 0f ? $"{season.AverageRating:0.00}" : "—"));
-            history.AddChild(LabelCell(
-                season.Honours.Count == 0
-                    ? season.DivisionMovement
-                    : string.Join(", ", season.Honours) +
-                      (season.DivisionMovement.Length == 0 ? string.Empty : $" · {season.DivisionMovement}")));
-        }
-
-        CareerUi.Paragraph(
-            _content,
-            $"Career totals: {_session.History.TotalAppearances} apps, {_session.History.TotalGoals} goals, " +
-            $"{_session.History.TotalAssists} assists, {_session.History.CareerAverageRating:0.00} average rating.",
-            13, CareerUi.Accent);
+        BuildCareerHistorySection();
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -422,6 +413,8 @@ public partial class CareerHubNode : Control
     private void BuildTraining()
     {
         CareerUi.Heading(_content, "TRAINING");
+        BuildPositionRetrainingSection();
+        CareerUi.Heading(_content, "WEEKLY TRAINING FOCUS", 15);
         CareerUi.Paragraph(
             _content,
             $"Current focus: {_session.TrainingFocus}. One focus applies to the whole week; match minutes " +
@@ -459,6 +452,91 @@ public partial class CareerHubNode : Control
                 },
                 enabled: !active);
         }
+    }
+
+    private void BuildPositionRetrainingSection()
+    {
+        WorldPlayer human = _session.HumanPlayer;
+        CareerUi.Heading(_content, "POSITION & RETRAINING", 15);
+        CareerUi.InfoRow(_content, "Primary position", PositionGraph.DisplayName(human.PrimaryPosition));
+
+        IReadOnlyList<PlayerPosition> adjacent = PositionGraph.AdjacentOf(human.PrimaryPosition);
+        if (adjacent.Count == 0)
+        {
+            CareerUi.Paragraph(
+                _content,
+                "Goalkeepers cannot retrain into outfield positions.",
+                12, CareerUi.MutedColor);
+            return;
+        }
+
+        CareerUi.Paragraph(
+            _content,
+            "You can retrain into an adjacent position alongside your weekly training focus. " +
+            $"Reach {CareerSession.RetrainingMasteryThreshold:0}% familiarity to switch your primary position " +
+            "(your old position keeps its learned familiarity).",
+            12, CareerUi.MutedColor);
+
+        if (human.RetrainingTarget is { } activeTarget)
+        {
+            HBoxContainer activeRow = CareerUi.Row(_content, separation: 8);
+            CareerUi.Paragraph(
+                activeRow,
+                $"Active retraining: {PositionGraph.DisplayName(activeTarget)} ({human.FamiliarityOf(activeTarget):0}%)",
+                13, CareerUi.Accent);
+            CareerUi.Button(activeRow, "Stop Retraining", () =>
+            {
+                _session.SetRetrainingTarget(null);
+                _notice = "Position retraining stopped.";
+                Refresh();
+            });
+        }
+
+        foreach (PlayerPosition candidate in adjacent)
+        {
+            PlayerPosition captured = candidate;
+            float familiarity = human.FamiliarityOf(candidate);
+            bool isTarget = human.RetrainingTarget == candidate;
+            bool canConfirm = _session.CanConfirmPositionChange(candidate);
+
+            HBoxContainer row = CareerUi.Row(_content, separation: 8);
+            CareerUi.InfoRow(
+                row,
+                $"{candidate}  ({PositionGraph.FlankOf(candidate)})",
+                $"{FormatFamiliarityBar(familiarity)} {familiarity:0}%",
+                labelWidth: 140f);
+
+            CareerUi.Button(
+                row,
+                isTarget ? "Retraining" : $"Retrain {candidate}",
+                () =>
+                {
+                    _session.SetRetrainingTarget(captured);
+                    _notice = $"Now retraining toward {PositionGraph.DisplayName(captured)}.";
+                    Refresh();
+                },
+                enabled: !isTarget);
+
+            if (canConfirm)
+            {
+                CareerUi.Button(
+                    row,
+                    $"Switch Primary → {candidate}",
+                    () =>
+                    {
+                        _session.ConfirmPositionChange(captured);
+                        _notice = $"Primary position changed to {PositionGraph.DisplayName(captured)}.";
+                        Refresh();
+                    },
+                    primary: true);
+            }
+        }
+    }
+
+    private static string FormatFamiliarityBar(float familiarity)
+    {
+        int filled = Math.Clamp((int)MathF.Round(familiarity / 10f, MidpointRounding.AwayFromZero), 0, 10);
+        return new string('█', filled) + new string('░', 10 - filled);
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -597,10 +675,14 @@ public partial class CareerHubNode : Control
         CareerUi.Heading(_content, "SQUAD & CLUB");
         if (club is null)
         {
-            CareerUi.Paragraph(_content, "You are unattached: request an amateur trial from the Inbox.", 13,
+            CareerUi.Paragraph(_content, "You are currently unattached. Use the Free Agent Board below to apply for trials.", 13,
                 CareerUi.WarnColor);
+            BuildFreeAgentBoardSection();
             return;
         }
+
+        BuildContractedMobilitySection();
+        CareerUi.Spacer(_content);
 
         CareerUi.InfoRow(_content, "Club", $"{club.Name} ({club.ShortCode})");
         CareerUi.InfoRow(_content, "Division", _session.World.LeagueForTier(club.Tier).Name);
@@ -669,9 +751,9 @@ public partial class CareerHubNode : Control
             "before the career clock can advance.",
             13, CareerUi.MutedColor);
 
-        if (_session.HumanPlayer.ClubId.IsValid == false)
+        if (!_session.HumanPlayer.ClubId.IsValid)
         {
-            CareerUi.Button(_content, "Request Amateur Trial", RequestTrial, primary: true);
+            CareerUi.Button(_content, "Request Amateur Trial", RequestTrial, primary: true, enabled: !_session.HasPendingTrialMatch);
         }
 
         IReadOnlyList<CareerInboxMessage> messages = _session.Inbox.Messages;
@@ -715,10 +797,17 @@ public partial class CareerHubNode : Control
 
             if (selected.IsAwaitingResponse(_session.Season, _session.Date.Week))
             {
-                HBoxContainer actions = CareerUi.Row(_content, separation: 10);
-                int capturedId = selected.Id;
-                CareerUi.Button(actions, "Accept", () => AnswerOffer(capturedId, accept: true), primary: true);
-                CareerUi.Button(actions, "Decline", () => AnswerOffer(capturedId, accept: false));
+                if (selected is TransferOfferMessage or ContractRenewalMessage)
+                {
+                    BuildNegotiableOfferActions(selected);
+                }
+                else
+                {
+                    HBoxContainer actions = CareerUi.Row(_content, separation: 10);
+                    int capturedId = selected.Id;
+                    CareerUi.Button(actions, "Accept", () => AnswerOffer(capturedId, accept: true), primary: true);
+                    CareerUi.Button(actions, "Decline", () => AnswerOffer(capturedId, accept: false));
+                }
             }
 
             if (selected is CoachReportMessage report)
@@ -747,7 +836,7 @@ public partial class CareerHubNode : Control
             {
                 Autosave();
             }
-            else if (_lastEvent.Kind == CareerEventKind.HumanMatchday)
+            else if (_lastEvent.Kind is CareerEventKind.HumanMatchday or CareerEventKind.TrialMatchday)
             {
                 _tab = Tab.Overview;
             }
@@ -810,9 +899,9 @@ public partial class CareerHubNode : Control
     }
 
     /// <summary>
-    /// W7 bench-cameo flow: the human starts on the bench. He can let the match be simulated from the bench
-    /// (the quick sim models the substitution) or play a short live cameo with himself forced into the XI.
-    /// A true mid-match substitution inside a running engine is the W9 backlog item.
+    /// <summary>
+    /// Stage C5 bench flow: the human starts on the bench. He can either quick-sim the match from the hub
+    /// or enter the live 3D match on the bench (fast-simming to sub-in or watching from the touchline).
     /// </summary>
     private void ShowBenchPopup()
     {
@@ -826,27 +915,18 @@ public partial class CareerHubNode : Control
             : $"{ClubName(fixture.HomeClubId)} v {ClubName(fixture.AwayClubId)}";
         CareerUi.Paragraph(
             box,
-            $"The manager has left you out of the starting XI for {match}. You can watch the match be " +
-            "simulated from the bench (the substitute's appearance is still modelled), or take a short live " +
-            "cameo with yourself forced on.",
+            $"The manager has named you on the substitutes' bench for {match}. Enter the match to fast-sim " +
+            "until you're called off the bench (or watch from the touchline), or quick-sim the full fixture.",
             13, CareerUi.MutedColor);
 
-        CareerUi.Button(box, "Sim Match from the Bench", () =>
-        {
-            overlay.QueueFree();
-            _session.DiscardLiveMatch();
-            SimMatch();
-        }, primary: true);
-
-        CareerUi.Button(box, "Play Cameo (short live segment)", () =>
+        CareerUi.Button(box, "Start Match on the Bench", () =>
         {
             overlay.QueueFree();
             _session.DiscardLiveMatch();
             try
             {
-                WorldMatchSetup cameo = _session.PrepareHumanLiveMatchSetup(
-                    CameoHalfSeconds, forceHumanStarter: true);
-                GameSession.PendingCareerMatch = cameo;
+                WorldMatchSetup setup = _session.PrepareHumanLiveMatchSetup(CareerMatchHalfSeconds);
+                GameSession.PendingCareerMatch = setup;
                 GetTree().ChangeSceneToFile(GameSession.MatchScene);
             }
             catch (InvalidOperationException exception)
@@ -854,6 +934,13 @@ public partial class CareerHubNode : Control
                 _notice = exception.Message;
                 Refresh();
             }
+        }, primary: true);
+
+        CareerUi.Button(box, "Quick-Sim Match", () =>
+        {
+            overlay.QueueFree();
+            _session.DiscardLiveMatch();
+            SimMatch();
         });
 
         CareerUi.Button(box, "Back", () =>
@@ -924,7 +1011,7 @@ public partial class CareerHubNode : Control
             CareerInboxMessage invite = _session.RequestAmateurTrial();
             _selectedMessageId = invite.Id;
             _tab = Tab.Inbox;
-            _notice = "A trial invite is waiting: accept it to sign.";
+            _notice = "A trial invite is waiting: accept it to schedule your trial scrimmage.";
         }
         catch (InvalidOperationException exception)
         {
@@ -947,8 +1034,9 @@ public partial class CareerHubNode : Control
     // ---------------------------------------------------------------------------------------------
 
     /// <summary>
-    /// Development-only: rebuilds every hub panel once so the W6 headless boot check exercises all six
-    /// screens (and their data queries) in one run. Never called by the game itself.
+    /// Development-only: rebuilds every hub panel once so the headless boot check exercises all six
+    /// screens plus Stage C1-C5 UI paths (retraining, career history filters, negotiation modal).
+    /// Never called by the game itself.
     /// </summary>
     public void BootCheckExercisePanels()
     {
@@ -958,6 +1046,40 @@ public partial class CareerHubNode : Control
             _tab = (Tab)index;
             Refresh();
             GD.Print($"CAREER_BOOT: panel {TabLabels[index]} ok");
+        }
+
+        // Stage C1: exercise Training tab with an active retraining target.
+        PlayerPosition? originalRetrain = _session.HumanPlayer.RetrainingTarget;
+        IReadOnlyList<PlayerPosition> adjacent = PositionGraph.AdjacentOf(_session.HumanPlayer.PrimaryPosition);
+        if (adjacent.Count > 0)
+        {
+            _session.SetRetrainingTarget(adjacent[0]);
+            _tab = Tab.Training;
+            Refresh();
+            GD.Print($"CAREER_BOOT: retraining ui ok target={adjacent[0]}");
+            _session.SetRetrainingTarget(originalRetrain);
+        }
+
+        // Stage C2: exercise Player tab's Career History competition filters (All/League/Cup/International).
+        CompetitionBucket originalFilter = _historyFilter;
+        _tab = Tab.Player;
+        for (int i = 0; i < HistoryFilterOptions.Length; i++)
+        {
+            (CompetitionBucket bucket, string label) = HistoryFilterOptions[i];
+            _historyFilter = bucket;
+            Refresh();
+            GD.Print($"CAREER_BOOT: history filter {label} ok");
+        }
+        _historyFilter = originalFilter;
+
+        // Stage C4: if an open TransferOfferMessage or ContractRenewalMessage exists, open & close the negotiation modal.
+        CareerInboxMessage? negotiable = _session.Inbox.Messages.FirstOrDefault(
+            m => !m.IsResolved && m is TransferOfferMessage or ContractRenewalMessage);
+        if (negotiable is not null)
+        {
+            OpenNegotiationModal(negotiable.Id);
+            CloseNegotiationModal();
+            GD.Print($"CAREER_BOOT: negotiation modal ok id={negotiable.Id}");
         }
 
         _tab = original;

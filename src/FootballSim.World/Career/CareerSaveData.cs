@@ -13,9 +13,12 @@ namespace FootballSim.World.Career;
 /// </summary>
 public sealed class CareerSaveData
 {
+    /// <summary>Current career save schema version (bumped in Stage C4 for interactive contract negotiations &amp; lifetime earnings).</summary>
+    public const int CurrentSchemaVersion = 5;
+
     /// <summary>A save schema version (the file-level version lives on the save manager; this one guards the
     /// career DTO's own shape as the plan's W4+ polish evolves it).</summary>
-    public int SchemaVersion { get; set; } = 1;
+    public int SchemaVersion { get; set; } = CurrentSchemaVersion;
 
     /// <summary>The creation request.</summary>
     public CareerConfigSave Config { get; set; } = new();
@@ -77,11 +80,73 @@ public sealed class CareerSaveData
     /// <summary>The inbox, in creation order.</summary>
     public List<CareerInboxMessageSave> Messages { get; set; } = new();
 
-    /// <summary>The completed season ledger, oldest first.</summary>
+    /// <summary>The completed season ledger, oldest first (kept for v1/v2 compatibility and summary export).</summary>
     public List<CareerSeasonSave> Seasons { get; set; } = new();
+
+    /// <summary>The completed per-stint ledger with competition splits, oldest first (Stage C2).</summary>
+    public List<CareerStintSave> Stints { get; set; } = new();
+
+    /// <summary>The in-progress live stint for the current season (Stage C2; null on v1/v2 saves).</summary>
+    public CareerStintSave? CurrentStint { get; set; }
 
     /// <summary>The player's own transfer history, oldest first.</summary>
     public List<CareerTransferSave> Transfers { get; set; } = new();
+
+    // Stage C3: player-initiated mobility, free-agent discovery, and scheduled trials.
+
+    /// <summary>True while the contracted player is actively loan-listed (Stage C3).</summary>
+    public bool IsLoanListed { get; set; }
+
+    /// <summary>True while the contracted player is actively transfer-listed (Stage C3).</summary>
+    public bool IsTransferListed { get; set; }
+
+    /// <summary>Season of the last loan request (-1 = never).</summary>
+    public int LastLoanRequestSeason { get; set; } = -1;
+
+    /// <summary>Half-season (0 or 1) of the last loan request (-1 = never).</summary>
+    public int LastLoanRequestHalf { get; set; } = -1;
+
+    /// <summary>Season of the last transfer request (-1 = never).</summary>
+    public int LastTransferRequestSeason { get; set; } = -1;
+
+    /// <summary>Half-season (0 or 1) of the last transfer request (-1 = never).</summary>
+    public int LastTransferRequestHalf { get; set; } = -1;
+
+    /// <summary>Host club id of a scheduled trial scrimmage (0 = none).</summary>
+    public int PendingTrialClubId { get; set; }
+
+    /// <summary>Baseline weekly wage carried from the accepted trial invite.</summary>
+    public long PendingTrialWeeklyWage { get; set; }
+
+    /// <summary>Season of the last free-agent discovery pass (-1 = never).</summary>
+    public int LastFreeAgentDiscoverySeason { get; set; } = -1;
+
+    /// <summary>Week of the last free-agent discovery pass.</summary>
+    public int LastFreeAgentDiscoveryWeek { get; set; }
+
+    /// <summary>Per-club trial cooldown entries (ordered by ClubId) storing absolute week expiry.</summary>
+    public List<TrialCooldownSave> TrialCooldowns { get; set; } = new();
+
+    // Stage C4: interactive contract negotiations, lifetime earnings, and role-promise tracking.
+
+    /// <summary>Total career wages earned across all weeks while contracted (Stage C4).</summary>
+    public long LifetimeEarnings { get; set; }
+
+    /// <summary>Consecutive club matchdays where the fit human player was benched/unused (Stage C4).</summary>
+    public int ConsecutiveBenchedWhileFit { get; set; }
+
+    /// <summary>Window key (season * 10 + windowIndex) for <see cref="NegotiationCollapsedClubIds"/>.</summary>
+    public int NegotiationCollapsedWindowKey { get; set; }
+
+    /// <summary>Clubs whose negotiations collapsed in the current window (won't re-bid until next window).</summary>
+    public List<int> NegotiationCollapsedClubIds { get; set; } = new();
+}
+
+/// <summary>Serializable per-club trial re-apply cooldown entry (Stage C3).</summary>
+public sealed class TrialCooldownSave
+{
+    public int ClubId { get; set; }
+    public int UntilAbsoluteWeek { get; set; }
 }
 
 /// <summary>Serializable form of <see cref="CareerConfig"/>.</summary>
@@ -98,6 +163,9 @@ public sealed class CareerConfigSave
     public int StartingAge { get; set; }
     public int Backstory { get; set; }
     public bool PreferGoalkeeper { get; set; }
+
+    /// <summary><see cref="PlayerPosition"/> ordinal (Stage C1; null on v1 saves, falls back to PreferGoalkeeper/ST).</summary>
+    public int? StartingPosition { get; set; }
 
     /// <summary>True when the custom slider aptitudes (rather than a preset) were chosen.</summary>
     public bool HasCustomAptitudes { get; set; }
@@ -130,6 +198,7 @@ public sealed class CareerConfigSave
             StartingAge = config.StartingAge,
             Backstory = (int)config.Backstory,
             PreferGoalkeeper = config.PreferGoalkeeper,
+            StartingPosition = (int)config.StartingPosition,
             HasCustomAptitudes = config.CustomAptitudes is not null,
             CustomAthleticism = config.CustomAptitudes?.Athleticism ?? 0f,
             CustomTechnical = config.CustomAptitudes?.Technical ?? 0f,
@@ -172,6 +241,15 @@ public sealed class CareerConfigSave
             throw new InvalidOperationException($"The save has an unknown training focus {InitialTrainingFocus}.");
         }
 
+        if (StartingPosition is { } posValue && !Enum.IsDefined((PlayerPosition)posValue))
+        {
+            throw new InvalidOperationException($"The save has an unknown starting position {posValue}.");
+        }
+
+        PlayerPosition resolvedPosition = StartingPosition is { } storedPosition
+            ? (PlayerPosition)storedPosition
+            : PreferGoalkeeper ? PlayerPosition.GK : PlayerPosition.ST;
+
         return new CareerConfig
         {
             Mode = (CareerCreationMode)Mode,
@@ -181,7 +259,7 @@ public sealed class CareerConfigSave
             PreferredFoot = PreferredFoot is { } storedFoot ? (Footedness)storedFoot : null,
             StartingAge = StartingAge,
             Backstory = (BackstoryKind)Backstory,
-            PreferGoalkeeper = PreferGoalkeeper,
+            StartingPosition = resolvedPosition,
             CustomAptitudes = HasCustomAptitudes
                 ? new LatentAptitudes(CustomAthleticism, CustomTechnical, CustomMental, CustomGoalkeeping)
                 : null,
@@ -235,8 +313,14 @@ public sealed class CareerInboxMessageSave
     /// <summary>Loan end season (loans).</summary>
     public int LoanEndSeason { get; set; }
 
-    /// <summary>Contract length in seasons (renewals).</summary>
+    /// <summary>Contract length in seasons (transfers and renewals).</summary>
     public int Seasons { get; set; }
+
+    /// <summary><see cref="SquadRolePromise"/> ordinal for transfers and renewals (Stage C4).</summary>
+    public int RolePromise { get; set; } = (int)SquadRolePromise.Rotation;
+
+    /// <summary>Optional interactive negotiation state (Stage C4).</summary>
+    public ContractNegotiationSave? Negotiation { get; set; }
 
     /// <summary><see cref="InjuryKind"/> ordinal for injury notices; -1 otherwise.</summary>
     public int InjuryKindValue { get; set; } = -1;
@@ -257,6 +341,28 @@ public sealed class CareerInboxMessageSave
     public int MatchWeek { get; set; }
 }
 
+/// <summary>Serializable form of <see cref="ContractNegotiationState"/> (Stage C4).</summary>
+public sealed class ContractNegotiationSave
+{
+    public long InitialWage { get; set; }
+    public long CurrentClubWage { get; set; }
+    public long MaxClubWage { get; set; }
+    public long WageStep { get; set; } = 50L;
+    public int CurrentClubSeasons { get; set; } = 2;
+    public int MinAcceptableSeasons { get; set; } = 1;
+    public int MaxAcceptableSeasons { get; set; } = 4;
+    public int PreferredMinSeasons { get; set; } = 2;
+    public int PreferredMaxSeasons { get; set; } = 3;
+    public int CurrentClubRole { get; set; } = (int)SquadRolePromise.Rotation;
+    public int MaxAcceptableRole { get; set; } = (int)SquadRolePromise.Rotation;
+    public int Patience { get; set; } = 75;
+    public int Round { get; set; } = 1;
+    public int Status { get; set; }
+    public string ClubPriorityTag { get; set; } = string.Empty;
+    public string LastClubReply { get; set; } = string.Empty;
+    public bool? IsAmateur { get; set; }
+}
+
 /// <summary>Serializable form of one <see cref="CareerSeasonRecord"/>.</summary>
 public sealed class CareerSeasonSave
 {
@@ -264,15 +370,61 @@ public sealed class CareerSeasonSave
     public int ClubId { get; set; }
     public string ClubName { get; set; } = string.Empty;
     public int Tier { get; set; }
+    public int PrimaryPosition { get; set; } = (int)PlayerPosition.ST;
     public int Appearances { get; set; }
     public int Starts { get; set; }
     public int SubstituteAppearances { get; set; }
     public int MinutesPlayed { get; set; }
     public int Goals { get; set; }
     public int Assists { get; set; }
+    public int Shots { get; set; }
+    public int ShotsOnTarget { get; set; }
+    public int PassesAttempted { get; set; }
+    public int PassesCompleted { get; set; }
+    public int Tackles { get; set; }
+    public int Saves { get; set; }
+    public int CleanSheets { get; set; }
     public int YellowCards { get; set; }
     public int RedCards { get; set; }
+    public float RatingSum { get; set; }
     public float AverageRating { get; set; }
+    public string[] Honours { get; set; } = Array.Empty<string>();
+    public string DivisionMovement { get; set; } = string.Empty;
+}
+
+/// <summary>Serializable form of one <see cref="CompetitionStatLine"/> (Stage C2).</summary>
+public sealed class CompetitionStatLineSave
+{
+    public int Appearances { get; set; }
+    public int Starts { get; set; }
+    public int SubstituteAppearances { get; set; }
+    public int MinutesPlayed { get; set; }
+    public int Goals { get; set; }
+    public int Assists { get; set; }
+    public int Shots { get; set; }
+    public int ShotsOnTarget { get; set; }
+    public int PassesAttempted { get; set; }
+    public int PassesCompleted { get; set; }
+    public int Tackles { get; set; }
+    public int Saves { get; set; }
+    public int CleanSheets { get; set; }
+    public int YellowCards { get; set; }
+    public int RedCards { get; set; }
+    public float RatingSum { get; set; }
+}
+
+/// <summary>Serializable form of one <see cref="CareerStintRecord"/> (Stage C2).</summary>
+public sealed class CareerStintSave
+{
+    public int Season { get; set; }
+    public int StintIndex { get; set; } = 1;
+    public int ClubId { get; set; }
+    public string ClubName { get; set; } = string.Empty;
+    public int Tier { get; set; }
+    public int PrimaryPosition { get; set; } = (int)PlayerPosition.ST;
+    public CompetitionStatLineSave League { get; set; } = new();
+    public CompetitionStatLineSave DomesticCup { get; set; } = new();
+    public CompetitionStatLineSave International { get; set; } = new();
     public string[] Honours { get; set; } = Array.Empty<string>();
     public string DivisionMovement { get; set; } = string.Empty;
 }

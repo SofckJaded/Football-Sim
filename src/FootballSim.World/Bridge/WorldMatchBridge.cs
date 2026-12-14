@@ -83,11 +83,26 @@ public sealed class WorldMatchSetup
     /// <summary>World players assigned to the away engine shirts, index 0 = shirt 1.</summary>
     public IReadOnlyList<PlayerId> AwayShirtPlayers { get; init; } = Array.Empty<PlayerId>();
 
-    /// <summary>The career player's world id, when he is in the starting XI.</summary>
+    /// <summary>World players on the home substitutes' bench (Stage C5).</summary>
+    public IReadOnlyList<PlayerId> HomeBenchPlayers { get; init; } = Array.Empty<PlayerId>();
+
+    /// <summary>World players on the away substitutes' bench (Stage C5).</summary>
+    public IReadOnlyList<PlayerId> AwayBenchPlayers { get; init; } = Array.Empty<PlayerId>();
+
+    /// <summary>Pre-built engine player specs corresponding 1-to-1 with <see cref="HomeBenchPlayers"/> (Stage C5).</summary>
+    public IReadOnlyList<MatchPlayerSpec> HomeBenchSpecs { get; init; } = Array.Empty<MatchPlayerSpec>();
+
+    /// <summary>Pre-built engine player specs corresponding 1-to-1 with <see cref="AwayBenchPlayers"/> (Stage C5).</summary>
+    public IReadOnlyList<MatchPlayerSpec> AwayBenchSpecs { get; init; } = Array.Empty<MatchPlayerSpec>();
+
+    /// <summary>The career player's world id, when he is in the starting XI or on the bench.</summary>
     public PlayerId? HumanPlayerId { get; init; }
 
     /// <summary>The career player's engine id (home 1..11, away 12..22), or null when he is not starting.</summary>
     public int? HumanEnginePlayerId { get; init; }
+
+    /// <summary>True when the career player starts the match on the substitutes' bench (Stage C5).</summary>
+    public bool HumanStartsOnBench { get; init; }
 
     /// <summary>True when the career player's club is the home side.</summary>
     public bool HumanIsHome { get; init; }
@@ -98,14 +113,14 @@ public sealed class WorldMatchSetup
     /// <summary>True when the match is a domestic cup tie.</summary>
     public bool IsCupTie { get; init; }
 
+    /// <summary>True when the match is a non-competitive free-agent trial scrimmage (Stage C3).</summary>
+    public bool IsTrialMatch { get; init; }
+
+    /// <summary>Host club id for a trial scrimmage, or <see cref="ClubId.None"/> for normal matches.</summary>
+    public ClubId TrialClubId { get; init; }
+
     /// <summary>Canonical 90-minute scale reported to the career/growth systems for full-match participants.</summary>
     public int ReportedMatchMinutes { get; init; } = 90;
-
-    /// <summary>
-    /// When set, the forced-starter human cameo minutes (e.g. 25) reported for <see cref="HumanPlayerId"/>
-    /// instead of <see cref="ReportedMatchMinutes"/>, so a short live cameo does not report 90 or &lt;15 mins.
-    /// </summary>
-    public int? HumanCameoMinutes { get; init; }
 }
 
 /// <summary>
@@ -147,19 +162,10 @@ public static class WorldMatchBridge
     /// <param name="fixture">The fixture to play.</param>
     /// <param name="homeLineup">The home club's selected XI and bench.</param>
     /// <param name="awayLineup">The away club's selected XI and bench.</param>
-    /// <param name="humanPlayerId">The career player to lock, or null for a fully AI match.</param>
+    /// <param name="humanPlayerId">The career player to lock (starter or bench sub), or null for a fully AI match.</param>
     /// <param name="halfDurationSeconds">Simulated seconds per half (2700 = a real 45-minute half).</param>
     /// <param name="matchSeed">Optional explicit engine seed (default: derived from the world seed and fixture).</param>
-    /// <param name="forceHumanStarter">
-    /// W7 bench-cameo support: when true and the human is not in the chosen XI, he replaces the outfield
-    /// starter with the weakest fit for his engine shirt (keeper shirt 1 is never replaced unless the human is
-    /// a keeper). The lineups on the setup are the forced XI, so the report maps his cameo correctly.
-    /// </param>
     /// <param name="reportedMatchMinutes">Canonical match minutes for a full game (default 90).</param>
-    /// <param name="humanCameoMinutes">
-    /// Optional override for a forced cameo's reported minutes (default 25 when <paramref name="forceHumanStarter"/>
-    /// places a benched human into the XI).
-    /// </param>
     /// <returns>The prepared match.</returns>
     /// <exception cref="ArgumentNullException">Any reference argument is null.</exception>
     /// <exception cref="ArgumentException">
@@ -174,9 +180,7 @@ public static class WorldMatchBridge
         PlayerId? humanPlayerId = null,
         float halfDurationSeconds = 2700f,
         ulong? matchSeed = null,
-        bool forceHumanStarter = false,
-        int reportedMatchMinutes = 90,
-        int? humanCameoMinutes = null)
+        int reportedMatchMinutes = 90)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentNullException.ThrowIfNull(fixture);
@@ -208,22 +212,6 @@ public static class WorldMatchBridge
         PlayerId[] homeShirts = AssignShirts(world, homeLineup.StartingXI);
         PlayerId[] awayShirts = AssignShirts(world, awayLineup.StartingXI);
 
-        bool humanWasForcedIn = false;
-        if (forceHumanStarter && humanPlayerId is { IsValid: true } forcedHuman)
-        {
-            WorldPlayer humanPlayer = world.Players[forcedHuman];
-            bool forcedIsHomeSide = humanPlayer.ClubId == fixture.HomeClubId;
-            PlayerId[] target = forcedIsHomeSide ? homeShirts : awayShirts;
-            if (!ContainsShirt(target, forcedHuman))
-            {
-                // Keep shirt 1 (index 0) for a natural keeper, and replace shirt 1 when the forced human is a keeper.
-                bool isKeeper = IdentityEvaluator.Evaluate(humanPlayer).PrimaryRole == WorldRole.Goalkeeper;
-                int replaceShirt = isKeeper ? 0 : WeakestOutfieldShirt(world, target);
-                target[replaceShirt] = forcedHuman;
-                humanWasForcedIn = true;
-            }
-        }
-
         var homeSpecs = new MatchPlayerSpec[PlayersPerTeam];
         var awaySpecs = new MatchPlayerSpec[PlayersPerTeam];
         for (int shirt = 1; shirt <= PlayersPerTeam; shirt++)
@@ -233,9 +221,17 @@ public static class WorldMatchBridge
             awaySpecs[shirt - 1] = BuildSpec(world, awayShirts[shirt - 1], role);
         }
 
+        PlayerId[] homeBench = CopyPlayers(homeLineup.Bench);
+        PlayerId[] awayBench = CopyPlayers(awayLineup.Bench);
+        MatchPlayerSpec[] homeBenchSpecs = BuildBenchSpecs(world, homeBench, humanPlayerId);
+        MatchPlayerSpec[] awayBenchSpecs = BuildBenchSpecs(world, awayBench, humanPlayerId);
+
         ulong seed = matchSeed ?? DeriveMatchSeed(world, fixture);
         int? humanEngineId = null;
         bool humanIsHome = false;
+        bool humanStartsOnBench = false;
+        bool humanInSquad = false;
+
         if (humanPlayerId is { IsValid: true } human)
         {
             for (int index = 0; index < homeShirts.Length; index++)
@@ -243,16 +239,34 @@ public static class WorldMatchBridge
                 if (homeShirts[index] != human) continue;
                 humanEngineId = index + 1;
                 humanIsHome = true;
+                humanInSquad = true;
                 break;
             }
 
-            if (humanEngineId is null)
+            if (!humanInSquad)
             {
                 for (int index = 0; index < awayShirts.Length; index++)
                 {
                     if (awayShirts[index] != human) continue;
                     humanEngineId = PlayersPerTeam + index + 1;
+                    humanInSquad = true;
                     break;
+                }
+            }
+
+            if (!humanInSquad)
+            {
+                if (ContainsShirt(homeBench, human))
+                {
+                    humanIsHome = true;
+                    humanStartsOnBench = true;
+                    humanInSquad = true;
+                }
+                else if (ContainsShirt(awayBench, human))
+                {
+                    humanIsHome = false;
+                    humanStartsOnBench = true;
+                    humanInSquad = true;
                 }
             }
         }
@@ -281,13 +295,17 @@ public static class WorldMatchBridge
             AwayClubName = away.Name,
             HomeShirtPlayers = homeShirts,
             AwayShirtPlayers = awayShirts,
-            HumanPlayerId = humanEngineId is null ? null : humanPlayerId,
+            HomeBenchPlayers = homeBench,
+            AwayBenchPlayers = awayBench,
+            HomeBenchSpecs = homeBenchSpecs,
+            AwayBenchSpecs = awayBenchSpecs,
+            HumanPlayerId = humanInSquad ? humanPlayerId : null,
             HumanEnginePlayerId = humanEngineId,
+            HumanStartsOnBench = humanStartsOnBench,
             HumanIsHome = humanIsHome,
             MatchSeed = seed,
             IsCupTie = fixture.IsCupTie,
-            ReportedMatchMinutes = reportedMatchMinutes,
-            HumanCameoMinutes = humanCameoMinutes ?? (humanWasForcedIn ? 25 : null)
+            ReportedMatchMinutes = reportedMatchMinutes
         };
     }
 
@@ -443,6 +461,154 @@ public static class WorldMatchBridge
         };
     }
 
+    /// <summary>
+    /// Prepares a playable/simmable free-agent trial scrimmage (Stage C3): Home = host club's First-Team/Youth XI
+    /// with the human locked into their <see cref="WorldPlayer.PrimaryPosition"/>, Away = host club's Reserves/Trialists XI
+    /// (padded from local club players if needed). Defaults to a shortened 2×20 min equivalent half duration.
+    /// </summary>
+    public static WorldMatchSetup PrepareTrialMatch(
+        WorldState world,
+        ClubId clubId,
+        PlayerId humanPlayerId,
+        float halfDurationSeconds = 1200f,
+        ulong? matchSeed = null)
+    {
+        ArgumentNullException.ThrowIfNull(world);
+        if (!world.Clubs.TryGet(clubId, out WorldClub? club) || club is null)
+        {
+            throw new ArgumentException($"Trial club {clubId} does not exist in the world.", nameof(clubId));
+        }
+        if (!world.Players.TryGet(humanPlayerId, out WorldPlayer? human) || human is null)
+        {
+            throw new ArgumentException($"Human player {humanPlayerId} does not exist in the world.", nameof(humanPlayerId));
+        }
+        if (!float.IsFinite(halfDurationSeconds) || halfDurationSeconds <= 0f)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(halfDurationSeconds), halfDurationSeconds, "Half duration must be finite and positive.");
+        }
+
+        // Home side: club's best XI with the human triallist placed in the shirt closest to PrimaryPosition.
+        SelectedLineup clubLineup = SquadSelector.Select(world, club);
+        PlayerId[] homeShirts = AssignShirts(world, clubLineup.StartingXI);
+
+        int humanShirtIndex = PreferredShirtIndexForPosition(human.PrimaryPosition);
+        // Ensure we don't duplicate the human if somehow already in the club's squad.
+        int existingIndex = Array.IndexOf(homeShirts, humanPlayerId);
+        if (existingIndex >= 0 && existingIndex != humanShirtIndex)
+        {
+            homeShirts[existingIndex] = homeShirts[humanShirtIndex];
+        }
+        homeShirts[humanShirtIndex] = humanPlayerId;
+
+        // Away side: club's remaining squad players (reserves/bench), topped up from another club in the same tier
+        // so both sides always field 11 distinct players.
+        var awayPool = new List<PlayerId>(PlayersPerTeam);
+        for (int i = 0; i < club.Squad.Count && awayPool.Count < PlayersPerTeam; i++)
+        {
+            PlayerId pid = club.Squad[i];
+            if (pid == humanPlayerId || ContainsShirt(homeShirts, pid)) continue;
+            awayPool.Add(pid);
+        }
+
+        if (awayPool.Count < PlayersPerTeam)
+        {
+            IReadOnlyList<WorldClub> peers = world.Clubs.InTier(club.Tier);
+            for (int c = 0; c < peers.Count && awayPool.Count < PlayersPerTeam; c++)
+            {
+                WorldClub peer = peers[c];
+                if (peer.Id == club.Id) continue;
+                for (int s = 0; s < peer.Squad.Count && awayPool.Count < PlayersPerTeam; s++)
+                {
+                    PlayerId pid = peer.Squad[s];
+                    if (pid == humanPlayerId || ContainsShirt(homeShirts, pid) || awayPool.Contains(pid)) continue;
+                    awayPool.Add(pid);
+                }
+            }
+        }
+
+        PlayerId[] awayShirts = AssignShirts(world, awayPool);
+
+        var homeLineup = new MatchPlayerSpec[PlayersPerTeam];
+        var awayLineup = new MatchPlayerSpec[PlayersPerTeam];
+        for (int i = 0; i < PlayersPerTeam; i++)
+        {
+            TacticalRole role = FormationRoleOf(i + 1);
+            homeLineup[i] = BuildSpec(world, homeShirts[i], role);
+            awayLineup[i] = BuildSpec(world, awayShirts[i], role);
+        }
+
+        TeamTacticalProfile homeProfile = ManagerProfileOf(world, club);
+        TeamTacticalProfile awayProfile = ManagerProfileOf(world, club);
+
+        ulong seed = matchSeed ?? DeriveTrialSeed(world, clubId, humanPlayerId);
+        int humanEngineId = humanShirtIndex + 1;
+
+        var config = new PreMatchConfig
+        {
+            Seed = seed,
+            PlayersPerTeam = PlayersPerTeam,
+            HalfDurationSeconds = halfDurationSeconds,
+            DesignatedHumanPlayerId = humanEngineId,
+            HomeProfile = homeProfile,
+            AwayProfile = awayProfile,
+            HomeLineup = homeLineup,
+            AwayLineup = awayLineup
+        };
+
+        return new WorldMatchSetup
+        {
+            FixtureId = MatchId.None,
+            Config = config,
+            HomeClubId = club.Id,
+            AwayClubId = club.Id,
+            HomeProfile = homeProfile,
+            AwayProfile = awayProfile,
+            HomeClubName = $"{club.Name} XI",
+            AwayClubName = $"{club.Name} Reserves",
+            HomeShirtPlayers = homeShirts,
+            AwayShirtPlayers = awayShirts,
+            HumanPlayerId = humanPlayerId,
+            HumanEnginePlayerId = humanEngineId,
+            HumanIsHome = true,
+            MatchSeed = seed,
+            IsCupTie = false,
+            IsTrialMatch = true,
+            TrialClubId = club.Id,
+            ReportedMatchMinutes = Math.Clamp((int)MathF.Round(halfDurationSeconds * 2f / 60f), 20, 90)
+        };
+    }
+
+    private static int PreferredShirtIndexForPosition(PlayerPosition position)
+    {
+        for (int i = 0; i < PlayersPerTeam; i++)
+        {
+            if (FormationPositionOf(i + 1) == position) return i;
+        }
+
+        // Fall back by broad role group if the 4-3-3/4-4-2 default shirt map doesn't have the exact slot.
+        return position switch
+        {
+            PlayerPosition.GK => 0,
+            PlayerPosition.LB => 1,
+            PlayerPosition.CB => 2,
+            PlayerPosition.RB => 4,
+            PlayerPosition.CDM => 5,
+            PlayerPosition.CM => 6,
+            PlayerPosition.CAM => 7,
+            PlayerPosition.LW => 8,
+            PlayerPosition.RW => 10,
+            PlayerPosition.CF => 9,
+            PlayerPosition.ST => 9,
+            _ => 9
+        };
+    }
+
+    private static ulong DeriveTrialSeed(WorldState world, ClubId clubId, PlayerId humanPlayerId) =>
+        WorldRng.For(world.Seed, WorldRandomStream.Trials)
+            .Fork((ulong)world.Season * 100_000UL + (ulong)world.Week * 1_000UL + (ulong)clubId.Value * 31UL + (ulong)humanPlayerId.Value)
+            .Seed;
+
     /// <summary>Creates the engine for a prepared match.</summary>
     /// <param name="setup">The prepared match.</param>
     /// <returns>A match engine positioned at kick-off.</returns>
@@ -459,7 +625,7 @@ public static class WorldMatchBridge
     /// <param name="engine">The engine to advance.</param>
     /// <exception cref="ArgumentNullException"><paramref name="engine"/> is null.</exception>
     /// <exception cref="InvalidOperationException">The match did not reach full time within the bound.</exception>
-    public static void RunToFullTime(MatchSimulationEngine engine)
+    public static void RunToFullTime(MatchSimulationEngine engine, MatchSubstitutionDirector? substitutionDirector = null)
     {
         ArgumentNullException.ThrowIfNull(engine);
 
@@ -468,6 +634,7 @@ public static class WorldMatchBridge
         while (engine.Rules.Phase != MatchPhase.FullTime)
         {
             engine.StepTick();
+            substitutionDirector?.Evaluate(engine);
             if (++guard > maximumTicks)
             {
                 throw new InvalidOperationException(
@@ -486,7 +653,11 @@ public static class WorldMatchBridge
         ArgumentNullException.ThrowIfNull(setup);
 
         MatchSimulationEngine engine = CreateEngine(setup);
-        RunToFullTime(engine);
+        MatchSubstitutionDirector? director =
+            setup.HomeBenchPlayers.Count > 0 || setup.AwayBenchPlayers.Count > 0
+                ? new MatchSubstitutionDirector(world, setup)
+                : null;
+        RunToFullTime(engine, director);
         return BuildLiveMatchReport(world, setup, engine);
     }
 
@@ -532,6 +703,8 @@ public static class WorldMatchBridge
             ResolveShootout(world, setup, out homePenaltyGoals, out awayPenaltyGoals);
         }
 
+        List<SubstitutionEvent> substitutions = BuildSubstitutions(setup, engine);
+
         return new LiveMatchReport
         {
             FixtureId = setup.FixtureId,
@@ -544,7 +717,7 @@ public static class WorldMatchBridge
             AwayPlayers = awayLines.AsReadOnly(),
             Injuries = Array.Empty<InjuryEvent>(),
             Cards = Array.Empty<CardEvent>(),
-            Substitutions = Array.Empty<SubstitutionEvent>(),
+            Substitutions = substitutions.AsReadOnly(),
             HomeStats = BuildTeamStats(homeLines, homeGoals, homePossession01),
             AwayStats = BuildTeamStats(awayLines, awayGoals, 1f - homePossession01)
         };
@@ -575,13 +748,13 @@ public static class WorldMatchBridge
 
         // The keeper first so an outfielder who happens to score highly for the keeper role can never take
         // the gloves while the natural keeper is still available.
-        int keeperSlot = FindBest(world, startingXI, used, FormationRoleOf(1));
+        int keeperSlot = FindBest(world, startingXI, used, FormationPositionOf(1));
         assigned[0] = startingXI[keeperSlot];
         used[keeperSlot] = true;
 
         for (int shirt = 2; shirt <= count; shirt++)
         {
-            int slot = FindBest(world, startingXI, used, FormationRoleOf(shirt));
+            int slot = FindBest(world, startingXI, used, FormationPositionOf(shirt));
             assigned[shirt - 1] = startingXI[slot];
             used[slot] = true;
         }
@@ -589,11 +762,32 @@ public static class WorldMatchBridge
         return assigned;
     }
 
-    /// <summary>Best unused player for an engine role; ties break on the lower player id.</summary>
-    private static int FindBest(
-        WorldState world, IReadOnlyList<PlayerId> candidates, bool[] used, TacticalRole engineRole)
+    /// <summary>
+    /// Maps an engine shirt number (1..11) to its concrete <see cref="PlayerPosition"/> (including left/right
+    /// flank alignment for fullbacks and wingers).
+    /// </summary>
+    private static PlayerPosition FormationPositionOf(int shirtNumber)
     {
-        WorldRole worldRole = WorldRoleFor(engineRole);
+        (TacticalRole role, float _, float normZ) =
+            FootballSim.Tactics.TeamTacticalCoordinator.GetFormationRoleAndSlot(shirtNumber, PlayersPerTeam);
+        return role switch
+        {
+            TacticalRole.Goalkeeper => PlayerPosition.GK,
+            TacticalRole.CenterBack => PlayerPosition.CB,
+            TacticalRole.FullBack => normZ < 0f ? PlayerPosition.LB : PlayerPosition.RB,
+            TacticalRole.DefensiveMidfielder => PlayerPosition.CDM,
+            TacticalRole.CentralMidfielder => PlayerPosition.CM,
+            TacticalRole.Winger => normZ < 0f ? PlayerPosition.LW : PlayerPosition.RW,
+            TacticalRole.Striker => PlayerPosition.ST,
+            _ => PlayerPosition.CM
+        };
+    }
+
+    /// <summary>Best unused player for an engine position slot; ties break on the lower player id.</summary>
+    private static int FindBest(
+        WorldState world, IReadOnlyList<PlayerId> candidates, bool[] used, PlayerPosition slotPosition)
+    {
+        WorldRole worldRole = PositionGraph.ToWorldRole(slotPosition);
         int best = -1;
         float bestScore = float.NegativeInfinity;
         PlayerId bestId = PlayerId.None;
@@ -603,8 +797,9 @@ public static class WorldMatchBridge
             if (used[index]) continue;
 
             WorldPlayer player = world.Players[candidates[index]];
-            float score = IdentityEvaluator.Suitability(player, worldRole);
-            if (IdentityEvaluator.Evaluate(player).PrimaryRole == worldRole) score += 12f;
+            float score = IdentityEvaluator.Suitability(player, slotPosition);
+            if (player.PrimaryPosition == slotPosition) score += 12f;
+            else if (IdentityEvaluator.Evaluate(player).PrimaryRole == worldRole) score += 6f;
 
             if (best < 0 || score > bestScore || (score == bestScore && player.Id.Value < bestId.Value))
             {
@@ -646,30 +841,6 @@ public static class WorldMatchBridge
         return false;
     }
 
-    /// <summary>
-    /// The outfield shirt whose assigned player fits his engine role least well (keeper shirt 1 excluded), used
-    /// as the slot a forced bench cameo takes. Ties break towards the highest shirt number, so the replacement
-    /// is deterministic.
-    /// </summary>
-    private static int WeakestOutfieldShirt(WorldState world, IReadOnlyList<PlayerId> shirts)
-    {
-        int weakest = -1;
-        float weakestScore = float.PositiveInfinity;
-
-        for (int index = 1; index < shirts.Count; index++)
-        {
-            WorldPlayer player = world.Players[shirts[index]];
-            float score = IdentityEvaluator.Suitability(player, WorldRoleFor(FormationRoleOf(index + 1)));
-            if (score < weakestScore || (score == weakestScore && index > weakest))
-            {
-                weakest = index;
-                weakestScore = score;
-            }
-        }
-
-        return weakest < 0 ? shirts.Count - 1 : weakest;
-    }
-
     /// <summary>Builds one engine player spec from a world player.</summary>
     private static MatchPlayerSpec BuildSpec(WorldState world, PlayerId playerId, TacticalRole role)
     {
@@ -678,7 +849,38 @@ public static class WorldMatchBridge
         float stamina = Math.Clamp(player.Condition01, 0f, 1f);
 
         return AttributeMapper.ToMatchPlayerSpec(
-            player, role, identity.Archetype, stamina);
+            player, role, identity.Archetype, stamina) with { ExternalId = playerId.Value };
+    }
+
+    private static PlayerId[] CopyPlayers(IReadOnlyList<PlayerId> source)
+    {
+        if (source.Count == 0) return Array.Empty<PlayerId>();
+        var copy = new PlayerId[source.Count];
+        for (int i = 0; i < source.Count; i++) copy[i] = source[i];
+        return copy;
+    }
+
+    private static MatchPlayerSpec[] BuildBenchSpecs(
+        WorldState world,
+        IReadOnlyList<PlayerId> benchPlayers,
+        PlayerId? humanPlayerId)
+    {
+        if (benchPlayers.Count == 0) return Array.Empty<MatchPlayerSpec>();
+        var specs = new MatchPlayerSpec[benchPlayers.Count];
+        for (int i = 0; i < benchPlayers.Count; i++)
+        {
+            PlayerId pid = benchPlayers[i];
+            WorldPlayer player = world.Players[pid];
+            TacticalRole naturalRole = PositionGraph.ToTacticalRole(player.PrimaryPosition);
+            bool isHuman = humanPlayerId is { IsValid: true } h && h == pid;
+            specs[i] = BuildSpec(world, pid, naturalRole) with
+            {
+                Role = null, // Inherit the outgoing starter's tactical slot role when subbed on.
+                IsHuman = isHuman,
+                ExternalId = pid.Value
+            };
+        }
+        return specs;
     }
 
     /// <summary>The manager's engine tactical profile with club-derived tactical cohesion.</summary>
@@ -744,11 +946,10 @@ public static class WorldMatchBridge
             int shirt = performance.ShirtNumber;
             if (shirt < 1 || shirt > shirts.Count) continue;
 
-            PlayerId worldPlayerId = shirts[shirt - 1];
-            int targetMinutes = setup.HumanCameoMinutes is int cameo &&
-                                setup.HumanEnginePlayerId == performance.PlayerId
-                ? cameo
-                : setup.ReportedMatchMinutes;
+            PlayerId worldPlayerId = performance.ExternalId is int extId
+                ? new PlayerId(extId)
+                : shirts[shirt - 1];
+            int targetMinutes = setup.ReportedMatchMinutes;
             int minutes;
             if (performance.MinutesPlayed <= 0f)
             {
@@ -789,6 +990,11 @@ public static class WorldMatchBridge
             float rating = MatchRatingCalculator.Rate(
                 performance, isHome, teamGoals, opponentGoals, performance.Role, possessionShare01);
 
+            bool isSubstitute = worldPlayerId != shirts[shirt - 1];
+            PlayerPosition? playedPosition = isSubstitute
+                ? UnambiguousPositionForRole(performance.Role)
+                : null;
+
             lines.Add(new PlayerMatchLine(
                 worldPlayerId,
                 Minutes: minutes,
@@ -804,10 +1010,58 @@ public static class WorldMatchBridge
                 RedCards: performance.RedCards,
                 Rating: rating,
                 EndingStamina01: endingStamina,
-                ConditionCost01: conditionCost));
+                ConditionCost01: conditionCost,
+                PlayedPosition: playedPosition));
         }
 
         return lines;
+    }
+
+    private static PlayerPosition? UnambiguousPositionForRole(TacticalRole role) => role switch
+    {
+        TacticalRole.Goalkeeper => PlayerPosition.GK,
+        TacticalRole.CenterBack => PlayerPosition.CB,
+        TacticalRole.DefensiveMidfielder => PlayerPosition.CDM,
+        TacticalRole.Striker => PlayerPosition.ST,
+        _ => null,
+    };
+
+    private static List<SubstitutionEvent> BuildSubstitutions(
+        WorldMatchSetup setup,
+        MatchSimulationEngine engine)
+    {
+        IReadOnlyList<MatchSubstitutionEvent> executed = engine.ExecutedSubstitutions;
+        if (executed.Count == 0) return new List<SubstitutionEvent>(0);
+
+        float fullMatchMinutes = MathF.Max(0.001f, (2f * setup.Config.HalfDurationSeconds) / 60f);
+        var byEngineId = new Dictionary<int, PlayerId>(setup.HomeShirtPlayers.Count + setup.AwayShirtPlayers.Count + executed.Count);
+        for (int i = 0; i < setup.HomeShirtPlayers.Count; i++)
+            byEngineId[i + 1] = setup.HomeShirtPlayers[i];
+        for (int i = 0; i < setup.AwayShirtPlayers.Count; i++)
+            byEngineId[PlayersPerTeam + i + 1] = setup.AwayShirtPlayers[i];
+
+        var result = new List<SubstitutionEvent>(executed.Count);
+        for (int i = 0; i < executed.Count; i++)
+        {
+            MatchSubstitutionEvent ev = executed[i];
+            if (!ev.IncomingExternalId.HasValue) continue;
+            PlayerId onId = new(ev.IncomingExternalId.Value);
+            byEngineId[ev.IncomingPlayerId] = onId;
+
+            if (!byEngineId.TryGetValue(ev.OutgoingPlayerId, out PlayerId offId))
+            {
+                IReadOnlyList<PlayerId> shirts = ev.Team == TeamId.Home ? setup.HomeShirtPlayers : setup.AwayShirtPlayers;
+                offId = ev.ShirtNumber >= 1 && ev.ShirtNumber <= shirts.Count ? shirts[ev.ShirtNumber - 1] : PlayerId.None;
+            }
+
+            int canonicalMinute = Math.Clamp(
+                (int)MathF.Round((ev.MatchMinute / fullMatchMinutes) * setup.ReportedMatchMinutes, MidpointRounding.AwayFromZero),
+                1,
+                120);
+            result.Add(new SubstitutionEvent(canonicalMinute, ev.Team == TeamId.Home, offId, onId));
+        }
+
+        return result;
     }
 
     private static QuickSimTeamStats BuildTeamStats(

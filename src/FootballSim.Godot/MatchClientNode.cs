@@ -105,6 +105,30 @@ public partial class MatchClientNode : Node3D
     /// <summary>True while "sim to full time" is fast-forwarding the engine tick-by-tick.</summary>
     private bool _careerFastForward;
 
+    /// <summary>Stage C5: AI substitution director driving both teams' benches during career matches.</summary>
+    private MatchSubstitutionDirector? _substitutionDirector;
+
+    /// <summary>Number of executed engine substitutions already synchronised to visual rigs.</summary>
+    private int _lastSyncedSubstitutionCount;
+
+    /// <summary>True once the career human player has been active on the pitch in this match.</summary>
+    private bool _humanWasActiveOnPitch;
+
+    /// <summary>True while fast-simming from the bench until the human is substituted in (or full time).</summary>
+    private bool _careerFastForwardToSubIn;
+
+    /// <summary>Stage C5 bench pre-match overlay ("On the Bench").</summary>
+    private Control? _benchOverlay;
+
+    /// <summary>Stage C5 compact HUD banner shown while watching from the bench.</summary>
+    private Control? _benchBanner;
+
+    /// <summary>Stage C5 touchline overlay shown when the human is substituted off mid-match.</summary>
+    private Control? _subOffOverlay;
+
+    /// <summary>True once the substituted-off prompt has been shown (so "Watch Remainder" won't re-open it).</summary>
+    private bool _subOffPromptShown;
+
     /// <summary>The career player's condition before kick-off (for the post-match fatigue delta).</summary>
     private float _careerConditionBefore = 1f;
 
@@ -168,6 +192,11 @@ public partial class MatchClientNode : Node3D
             _debugMode = false;
             _engine = WorldMatchBridge.CreateEngine(_careerMatch);
             _careerConditionBefore = _careerSession.HumanPlayer.Condition01;
+            _humanWasActiveOnPitch = _engine.ActiveHumanPlayerId.HasValue;
+            if (_careerMatch.HomeBenchPlayers.Count > 0 || _careerMatch.AwayBenchPlayers.Count > 0)
+            {
+                _substitutionDirector = new MatchSubstitutionDirector(_careerSession.World, _careerMatch);
+            }
         }
         else
         {
@@ -212,6 +241,12 @@ public partial class MatchClientNode : Node3D
                 CameraZoomHeight);
         }
         UpdateDebugStatus();
+
+        if (_careerMatch is not null && _careerMatch.HumanStartsOnBench && !_humanWasActiveOnPitch &&
+            !GameSession.DevBootCareerMatch)
+        {
+            ShowBenchStartOverlay();
+        }
 
         if (GameSession.DevBootQuickMatch)
         {
@@ -284,6 +319,21 @@ public partial class MatchClientNode : Node3D
             for (int i = 0; i < ticksPerFrame && _engine.Rules.Phase != MatchPhase.FullTime; i++)
             {
                 _engine.StepTick();
+                _substitutionDirector?.Evaluate(_engine);
+                steps++;
+            }
+        }
+        else if (_careerMatch is not null && _careerFastForwardToSubIn)
+        {
+            // Stage C5: "Fast-Sim to Sub-In" runs in bounded batches until the human enters the pitch or full time.
+            steps = 0;
+            const int ticksPerFrame = 2_500;
+            for (int i = 0; i < ticksPerFrame &&
+                            _engine.Rules.Phase != MatchPhase.FullTime &&
+                            !_engine.ActiveHumanPlayerId.HasValue; i++)
+            {
+                _engine.StepTick();
+                _substitutionDirector?.Evaluate(_engine);
                 steps++;
             }
         }
@@ -293,8 +343,14 @@ public partial class MatchClientNode : Node3D
             for (int i = 0; i < steps; i++)
             {
                 _engine.StepTick();
+                _substitutionDirector?.Evaluate(_engine);
                 _scenarioRecorder?.AfterTick();
             }
+        }
+
+        if (_engine.ExecutedSubstitutions.Count != _lastSyncedSubstitutionCount)
+        {
+            SyncSubstitutionsAndHumanLifecycle();
         }
 
         if (_scenarioRecorder is not null)
@@ -333,6 +389,18 @@ public partial class MatchClientNode : Node3D
                 FlushScenarioReport();
                 GameSession.PendingScenarioKey = null;
                 GetTree().ChangeSceneToFile(GameSession.MainMenuScene);
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+
+            // Stage C5: F8 fast-sims from the bench until the human is substituted in.
+            if (keyEvent.Keycode == Key.F8 &&
+                _careerMatch is not null &&
+                _careerMatch.HumanStartsOnBench &&
+                !_humanWasActiveOnPitch &&
+                !_careerCommitted)
+            {
+                StartFastSimToSubIn();
                 GetViewport().SetInputAsHandled();
                 return;
             }
@@ -990,10 +1058,22 @@ public partial class MatchClientNode : Node3D
         if (_careerMatch is null || _careerSession is null || _careerCommitted) return;
 
         _careerFastForward = false;
+        _careerFastForwardToSubIn = false;
+        DismissBenchUi();
+        DismissSubOffOverlay();
         HideCareerPause();
 
         try
         {
+            if (_careerMatch.IsTrialMatch)
+            {
+                TrialVerdict verdict = _careerSession.CommitHumanTrialMatchEngine(_engine);
+                _careerCommitted = true;
+                GameSession.LastCareerMatchSummary = $"{verdict.Headline} — {verdict.Explanation}";
+                ShowTrialPostMatch(verdict);
+                return;
+            }
+
             CareerMatchResult result = _careerSession.CommitHumanLiveMatchEngine(_engine, _careerMatch);
             _careerCommitted = true;
             GameSession.LastCareerMatchSummary = result.ToString();
@@ -1081,6 +1161,34 @@ public partial class MatchClientNode : Node3D
         CareerUi.Button(box, "Continue to Career Hub", FinishCareerMatch, primary: true);
     }
 
+    /// <summary>Shows the Stage C3 post-trial scrimmage verdict overlay.</summary>
+    private void ShowTrialPostMatch(TrialVerdict verdict)
+    {
+        VBoxContainer box = CreateCareerOverlay(out _);
+        CareerUi.Heading(box, "TRIAL FULL TIME", 20);
+        CareerUi.Paragraph(
+            box,
+            $"{_careerMatch?.HomeClubName}  {_engine.Rules.HomeScore} – {_engine.Rules.AwayScore}  {_careerMatch?.AwayClubName}",
+            18, CareerUi.Accent);
+        CareerUi.InfoRow(box, "Trial rating", $"{verdict.Rating:0.0} / 10");
+        CareerUi.InfoRow(
+            box,
+            "Verdict",
+            verdict.Kind switch
+            {
+                TrialVerdictKind.StrongOffer => "Strong Contract Offer",
+                TrialVerdictKind.SquadOffer => "Squad / Youth Contract Offer",
+                _ => "Unsuccessful"
+            });
+        CareerUi.Paragraph(box, verdict.Explanation, 13, verdict.OfferEarned ? CareerUi.Accent : CareerUi.WarnColor);
+        foreach (string note in verdict.FeedbackSentences)
+        {
+            CareerUi.Paragraph(box, $"• {note}", 12, CareerUi.MutedColor);
+        }
+        CareerUi.Spacer(box);
+        CareerUi.Button(box, "Continue to Career Hub", FinishCareerMatch, primary: true);
+    }
+
     private static string ManagerReaction(CareerMatchResult result, PlayerMatchLine line)
     {
         string verdict = line.Rating >= 8.0f ? "outstanding"
@@ -1158,6 +1266,9 @@ public partial class MatchClientNode : Node3D
             return;
         }
 
+        // Do not stack the pause menu over an active bench-start or substituted-off modal.
+        if (_benchOverlay is not null || _subOffOverlay is not null) return;
+
         VBoxContainer box = CreateCareerOverlay(out Control root);
         _careerPauseOverlay = root;
         _careerPaused = true;
@@ -1171,6 +1282,9 @@ public partial class MatchClientNode : Node3D
         CareerUi.Button(box, "Resume", HideCareerPause, primary: true);
         CareerUi.Button(box, "Sim to Full Time", () =>
         {
+            _careerFastForwardToSubIn = false;
+            DismissBenchUi();
+            DismissSubOffOverlay();
             HideCareerPause();
             _careerFastForward = true;
         });
@@ -1183,7 +1297,203 @@ public partial class MatchClientNode : Node3D
 
         _careerPauseOverlay.QueueFree();
         _careerPauseOverlay = null;
+        if (_benchOverlay is null && _subOffOverlay is null)
+        {
+            _careerPaused = false;
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Stage C5: True in-match substitution visual sync, bench start & sub-off touchline flow.
+    // ---------------------------------------------------------------------------------------------
+
+    private void SyncSubstitutionsAndHumanLifecycle()
+    {
+        _lastSyncedSubstitutionCount = _engine.ExecutedSubstitutions.Count;
+        _visuals.SyncSubstitutions(this, _engine);
+
+        int? activeHuman = _engine.ActiveHumanPlayerId;
+        _humanPlayerId = activeHuman;
+
+        // Case 1: Human started on the bench and just entered the pitch.
+        if (activeHuman.HasValue && !_humanWasActiveOnPitch)
+        {
+            _humanWasActiveOnPitch = true;
+            _careerFastForwardToSubIn = false;
+            _inspectedPlayerId = activeHuman.Value;
+            DismissBenchUi();
+            return;
+        }
+
+        // Case 2: Human was active on the pitch and just got substituted off.
+        if (!activeHuman.HasValue && _humanWasActiveOnPitch &&
+            _careerMatch is not null &&
+            !_subOffPromptShown &&
+            !_careerFastForward &&
+            _engine.Rules.Phase != MatchPhase.FullTime)
+        {
+            _subOffPromptShown = true;
+            ShowSubstitutedOffOverlay();
+        }
+    }
+
+    private void ShowBenchStartOverlay()
+    {
+        if (_careerMatch is null) return;
+        DismissBenchUi();
+
+        VBoxContainer box = CreateCareerOverlay(out Control root);
+        _benchOverlay = root;
+        _careerPaused = true;
+
+        CareerUi.Heading(box, "ON THE BENCH", 19);
+        CareerUi.Paragraph(
+            box,
+            $"{_careerMatch.HomeClubName} v {_careerMatch.AwayClubName} — You're starting on the substitutes' bench. " +
+            "Fast-sim until the manager calls you on (you'll take live control at that exact minute), or watch from the touchline.",
+            13, CareerUi.MutedColor);
+
+        CareerUi.Button(box, "Fast-Sim to Sub-In", StartFastSimToSubIn, primary: true);
+        CareerUi.Button(box, "Watch from Bench", () =>
+        {
+            DismissBenchOverlayOnly();
+            _careerPaused = false;
+            ShowBenchWatchBanner();
+        });
+    }
+
+    private void StartFastSimToSubIn()
+    {
+        DismissBenchOverlayOnly();
+        HideCareerPause();
         _careerPaused = false;
+        _careerFastForwardToSubIn = true;
+        ShowBenchWatchBanner("Fast-simming from bench until sub-in…");
+    }
+
+    private void ShowBenchWatchBanner(string? text = null)
+    {
+        if (_benchBanner is not null)
+        {
+            _benchBanner.QueueFree();
+            _benchBanner = null;
+        }
+
+        var panel = new PanelContainer();
+        var style = new StyleBoxFlat
+        {
+            BgColor = new Color(0.055f, 0.105f, 0.07f, 0.92f),
+            BorderColor = new Color(0.24f, 0.62f, 0.38f),
+            BorderWidthLeft = 1,
+            BorderWidthTop = 1,
+            BorderWidthRight = 1,
+            BorderWidthBottom = 1,
+            ContentMarginLeft = 14,
+            ContentMarginRight = 14,
+            ContentMarginTop = 6,
+            ContentMarginBottom = 6
+        };
+        style.SetCornerRadiusAll(8);
+        panel.AddThemeStyleboxOverride("panel", style);
+        panel.SetAnchorsPreset(Control.LayoutPreset.TopWide);
+        panel.OffsetTop = 58f;
+        panel.OffsetLeft = 260f;
+        panel.OffsetRight = -260f;
+        panel.MouseFilter = Control.MouseFilterEnum.Pass;
+
+        HBoxContainer row = CareerUi.Row(panel, separation: 12);
+        row.Alignment = BoxContainer.AlignmentMode.Center;
+        CareerUi.Paragraph(
+            row,
+            text ?? "On Bench — Press [F8] to Fast-Sim to Sub-In",
+            13, CareerUi.Accent);
+        if (!_careerFastForwardToSubIn)
+        {
+            CareerUi.Button(row, "Fast-Sim to Sub-In [F8]", StartFastSimToSubIn, primary: true);
+        }
+
+        _hudCanvas.AddChild(panel);
+        _benchBanner = panel;
+    }
+
+    private void DismissBenchOverlayOnly()
+    {
+        if (_benchOverlay is not null)
+        {
+            _benchOverlay.QueueFree();
+            _benchOverlay = null;
+        }
+    }
+
+    private void DismissBenchUi()
+    {
+        DismissBenchOverlayOnly();
+        if (_benchBanner is not null)
+        {
+            _benchBanner.QueueFree();
+            _benchBanner = null;
+        }
+    }
+
+    private void DismissSubOffOverlay()
+    {
+        if (_subOffOverlay is not null)
+        {
+            _subOffOverlay.QueueFree();
+            _subOffOverlay = null;
+        }
+    }
+
+    private void ShowSubstitutedOffOverlay()
+    {
+        if (_careerMatch is null) return;
+
+        int exitMinute = 0;
+        float liveRating = 6.5f;
+        IReadOnlyList<MatchSubstitutionEvent> subs = _engine.ExecutedSubstitutions;
+        for (int i = subs.Count - 1; i >= 0; i--)
+        {
+            MatchSubstitutionEvent ev = subs[i];
+            MatchPlayerPerformance? outPerf = _engine.PlayerStats.Get(ev.OutgoingPlayerId);
+            if (outPerf is null) continue;
+            bool isHumanOut = _careerMatch.HumanPlayerId.HasValue &&
+                              outPerf.ExternalId == _careerMatch.HumanPlayerId.Value.Value;
+            if (!isHumanOut && _careerMatch.HumanEnginePlayerId != ev.OutgoingPlayerId) continue;
+
+            float fullMinutes = MathF.Max(0.001f, (2f * _careerMatch.Config.HalfDurationSeconds) / 60f);
+            exitMinute = Math.Clamp((int)MathF.Round((ev.MatchMinute / fullMinutes) * _careerMatch.ReportedMatchMinutes), 1, 90);
+            bool isHome = outPerf.Team == TeamId.Home;
+            int teamGoals = isHome ? _engine.Rules.HomeScore : _engine.Rules.AwayScore;
+            int oppGoals = isHome ? _engine.Rules.AwayScore : _engine.Rules.HomeScore;
+            float poss = isHome ? _engine.Analytics.HomePossessionShare : 1f - _engine.Analytics.HomePossessionShare;
+            liveRating = MatchRatingCalculator.Rate(outPerf, isHome, teamGoals, oppGoals, outPerf.Role, poss);
+            break;
+        }
+
+        VBoxContainer box = CreateCareerOverlay(out Control root);
+        _subOffOverlay = root;
+        _careerPaused = true;
+
+        CareerUi.Heading(box, $"SUBSTITUTED AT {exitMinute}'", 19);
+        CareerUi.Paragraph(
+            box,
+            $"The manager has brought you off for fresh legs. Match Rating: {liveRating:0.0}.",
+            14, CareerUi.Accent);
+
+        CareerUi.Button(box, "Sim to Full Time", () =>
+        {
+            _subOffOverlay?.QueueFree();
+            _subOffOverlay = null;
+            _careerPaused = false;
+            _careerFastForward = true;
+        }, primary: true);
+
+        CareerUi.Button(box, "Watch Remainder", () =>
+        {
+            _subOffOverlay?.QueueFree();
+            _subOffOverlay = null;
+            _careerPaused = false;
+        });
     }
 
     /// <summary>
@@ -1199,7 +1509,7 @@ public partial class MatchClientNode : Node3D
                 // Leaving before full time: the match is abandoned, not half-applied.
                 _careerSession.DiscardLiveMatch();
             }
-            else
+            else if (_careerMatch?.IsTrialMatch != true)
             {
                 try
                 {

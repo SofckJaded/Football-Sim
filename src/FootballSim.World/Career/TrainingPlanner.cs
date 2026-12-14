@@ -63,6 +63,10 @@ public static class TrainingPlanner
         _ => TrainingFocus.Balanced
     };
 
+    /// <summary>The focus the AI would choose for a concrete position (Stage C1).</summary>
+    public static TrainingFocus RecommendedFocusFor(PlayerPosition position) =>
+        RecommendedFocusFor(PositionGraph.ToWorldRole(position));
+
     /// <summary>
     /// The recommended focus for a player, derived from his emergent primary role (the career's default
     /// suggestion; the user always keeps the final choice).

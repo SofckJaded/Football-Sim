@@ -76,8 +76,30 @@ public sealed class MatchAnalyticsSummary
         : 0f;
 }
 
+/// <summary>
+/// Authoritative record of a completed in-match substitution (Stage C5).
+/// </summary>
+public readonly record struct MatchSubstitutionEvent(
+    int Tick,
+    float MatchMinute,
+    TeamId Team,
+    int ShirtNumber,
+    int OutgoingPlayerId,
+    int IncomingPlayerId,
+    string IncomingName,
+    TacticalRole IncomingRole,
+    bool IncomingIsHuman,
+    int? IncomingExternalId = null);
+
 public sealed class MatchSimulationEngine
 {
+    /// <summary>Maximum substitutions permitted per team in a match (Stage C5).</summary>
+    public const int MaxSubstitutionsPerTeam = 5;
+
+    private readonly record struct PendingSubstitution(
+        TeamId Team,
+        int OutgoingShirtNumber,
+        MatchPlayerSpec IncomingSpec);
     private readonly PreMatchConfig _config;
     private readonly PitchDimensions _pitch;
 
@@ -123,6 +145,11 @@ public sealed class MatchSimulationEngine
     private readonly List<BallContactEvent> _contactLog = new();
     private readonly ContactGeometrySnapshot _contactGeometry = new();
     private readonly HashSet<int> _inactivePlayerIds = new();
+    private readonly List<PendingSubstitution> _pendingSubstitutions = new();
+    private readonly List<MatchSubstitutionEvent> _executedSubstitutions = new();
+    private int _nextPlayerId = 1;
+    private int _homeSubstitutionsUsed;
+    private int _awaySubstitutionsUsed;
     private TeamBelief _homeBelief = new(TeamId.Home);
     private TeamBelief _awayBelief = new(TeamId.Away);
     private MatchPhase _lastPhase = MatchPhase.PreKickoff;
@@ -261,6 +288,14 @@ public sealed class MatchSimulationEngine
         // populated them) and consumes the start-of-match rules events without attributing anything.
         PlayerStats = new MatchPlayerPerformanceTracker(_players);
         PlayerStats.ApplyRuleEvents(_rulesEngine.Events, 0);
+
+        int highestId = 0;
+        for (int index = 0; index < _players.Count; index++)
+        {
+            if (_players[index].Id > highestId) highestId = _players[index].Id;
+        }
+        _nextPlayerId = highestId + 1;
+        ActiveHumanPlayerId = LockedHumanController?.LockedPlayerId;
     }
 
     public int CurrentTick { get; private set; }
@@ -365,6 +400,22 @@ public sealed class MatchSimulationEngine
     public TeamBelief TruthViewOf(TeamId team) => TeamBelief.FromTruth(team, _players);
     public MatchAnalyticsSummary Analytics { get; }
     public HumanInputController? LockedHumanController { get; private set; }
+
+    /// <summary>
+    /// Mutable runtime id of the currently active human-controlled player on the pitch, or null when no human
+    /// is currently on the pitch (e.g. starting on the bench or after being substituted off; Stage C5).
+    /// </summary>
+    public int? ActiveHumanPlayerId { get; private set; }
+
+    /// <summary>Completed substitutions in chronological order (Stage C5).</summary>
+    public IReadOnlyList<MatchSubstitutionEvent> ExecutedSubstitutions => _executedSubstitutions;
+
+    /// <summary>Number of substitutions currently queued awaiting the next dead-ball stoppage.</summary>
+    public int PendingSubstitutionsCount => _pendingSubstitutions.Count;
+
+    /// <summary>Number of executed substitutions already used by <paramref name="team"/>.</summary>
+    public int SubstitutionsUsed(TeamId team) => team == TeamId.Home ? _homeSubstitutionsUsed : _awaySubstitutionsUsed;
+
     public bool IsSpectatorFastForwardActive => LockedHumanController?.IsSpectatorMode ?? false;
 
     /// <summary>
@@ -609,9 +660,50 @@ public sealed class MatchSimulationEngine
 
         // Keep the authoritative human reference consistent with the installed controller.
         if (controller is HumanInputController installedHuman)
+        {
             LockedHumanController = installedHuman;
+            ActiveHumanPlayerId = installedHuman.LockedPlayerId;
+        }
         else if (isLockedHumanPlayer)
+        {
             LockedHumanController = null;
+            ActiveHumanPlayerId = null;
+        }
+    }
+
+    /// <summary>
+    /// Queues a deterministic substitution for <paramref name="team"/> to be executed at the next dead-ball
+    /// stoppage (throw-in, corner, goal kick, free kick, penalty, goal scored, pre-kickoff, or half-time).
+    /// Returns <c>false</c> if the team has reached <see cref="MaxSubstitutionsPerTeam"/>, the outgoing shirt
+    /// is not active on the pitch, or a substitution for that shirt is already pending.
+    /// </summary>
+    public bool QueueSubstitution(TeamId team, int outgoingShirtNumber, MatchPlayerSpec incomingSpec)
+    {
+        ArgumentNullException.ThrowIfNull(incomingSpec);
+        if (_rulesEngine.Phase == MatchPhase.FullTime) return false;
+        if (outgoingShirtNumber < 1 || outgoingShirtNumber > _config.PlayersPerTeam) return false;
+
+        int pendingForTeam = 0;
+        for (int i = 0; i < _pendingSubstitutions.Count; i++)
+        {
+            PendingSubstitution p = _pendingSubstitutions[i];
+            if (p.Team != team) continue;
+            pendingForTeam++;
+            if (p.OutgoingShirtNumber == outgoingShirtNumber) return false;
+        }
+
+        if (SubstitutionsUsed(team) + pendingForTeam >= MaxSubstitutionsPerTeam) return false;
+
+        FootballerState? outgoing = FindActivePlayerByShirt(team, outgoingShirtNumber);
+        if (outgoing is null) return false;
+
+        if (incomingSpec.Attributes is not null)
+            SimulationConfigValidation.ValidatePlayerAttributes(incomingSpec.Attributes, "Substitute");
+        if (incomingSpec.Tendencies is not null)
+            SimulationConfigValidation.ValidateTendencies(incomingSpec.Tendencies, "Substitute");
+
+        _pendingSubstitutions.Add(new PendingSubstitution(team, outgoingShirtNumber, incomingSpec));
+        return true;
     }
 
     public IFootballerController GetController(int playerId) => _controllers[playerId];
@@ -987,10 +1079,155 @@ public sealed class MatchSimulationEngine
 
         ApplyResetHooks();
 
+        if (_pendingSubstitutions.Count > 0 && IsDeadBallStoppage(_rulesEngine.Phase))
+            ProcessPendingSubstitutions();
+
         if (livePlay)
             _executionSystem.ContactEvents.Clear();
 
         RecordTickAnalytics(homeDirX, livePlay);
+    }
+
+    private static bool IsDeadBallStoppage(MatchPhase phase) => phase is
+        MatchPhase.PreKickoff or
+        MatchPhase.HalfTime or
+        MatchPhase.GoalScored or
+        MatchPhase.ThrowIn or
+        MatchPhase.GoalKick or
+        MatchPhase.CornerKick or
+        MatchPhase.FreeKick or
+        MatchPhase.PenaltyKick;
+
+    private FootballerState? FindActivePlayerByShirt(TeamId team, int shirtNumber)
+    {
+        for (int i = 0; i < _players.Count; i++)
+        {
+            FootballerState p = _players[i];
+            if (p.Team == team && p.ShirtNumber == shirtNumber && p.IsActiveOnPitch)
+                return p;
+        }
+        return null;
+    }
+
+    private void ProcessPendingSubstitutions()
+    {
+        bool anyExecuted = false;
+        float matchMinute = MathF.Max(0f, _rulesEngine.MatchClockSeconds) / 60f;
+
+        for (int i = 0; i < _pendingSubstitutions.Count; i++)
+        {
+            PendingSubstitution pending = _pendingSubstitutions[i];
+            if (SubstitutionsUsed(pending.Team) >= MaxSubstitutionsPerTeam) continue;
+
+            FootballerState? outgoing = FindActivePlayerByShirt(pending.Team, pending.OutgoingShirtNumber);
+            if (outgoing is null) continue;
+
+            MatchPlayerSpec spec = pending.IncomingSpec;
+            TacticalRole incomingRole = spec.Role ?? outgoing.Role;
+            PlayerArchetype archetype = spec.Archetype != PlayerArchetype.None
+                ? spec.Archetype
+                : (_config.Ai.EnableArchetypes
+                    ? PlayerArchetypeProfile.ForShirt(incomingRole, outgoing.ShirtNumber, _config.PlayersPerTeam)
+                    : PlayerArchetype.None);
+
+            PlayerAttributes attributes = spec.Attributes ?? new PlayerAttributes
+            {
+                PreferredFoot = outgoing.ShirtNumber is 3 or 7 or 11 ? Footedness.Left : Footedness.Right
+            };
+            if (spec.PreferredFoot is { } foot && attributes.PreferredFoot != foot)
+            {
+                attributes = WithPreferredFoot(attributes, foot);
+            }
+
+            PlayerTendencies tendencies = spec.Tendencies ?? PlayerTendencyProfile.For(incomingRole, archetype);
+
+            // 1. Deactivate outgoing player and record their exit minute/stamina.
+            outgoing.IsSubstitutedOrInjured = true;
+            outgoing.Velocity = Vector3.Zero;
+            outgoing.ControlQuality01 = 0f;
+            _inactivePlayerIds.Add(outgoing.Id);
+            PlayerStats.MarkSubstitutedOut(outgoing.Id, outgoing.Stamina01, matchMinute);
+
+            if (_controllers.TryGetValue(outgoing.Id, out IFootballerController? outgoingCtrl) &&
+                outgoingCtrl is IAiStateResettable outgoingReset)
+            {
+                outgoingReset.ResetForPhase(AiResetReason.PlayerRemoved);
+            }
+            _perceptionSystem.Forget(outgoing.Id);
+            _communication.Combinations.ReleasePlayer(outgoing.Id, CurrentTick);
+            _communication.Traps.ReleasePlayer(outgoing.Id, CurrentTick);
+            _communication.Restarts.ReleasePlayer(outgoing.Id, CurrentTick);
+            _latestObservations.Remove(outgoing.Id);
+
+            if (ActiveHumanPlayerId == outgoing.Id)
+            {
+                ActiveHumanPlayerId = null;
+                LockedHumanController?.NotifyPlayerUnavailableForMatch();
+            }
+
+            // 2. Spawn incoming substitute in the outgoing player's tactical slot.
+            int incomingId = _nextPlayerId++;
+            var incoming = new FootballerState
+            {
+                Id = incomingId,
+                Team = outgoing.Team,
+                ShirtNumber = outgoing.ShirtNumber,
+                Role = incomingRole,
+                Archetype = archetype,
+                Attributes = attributes,
+                Tendencies = tendencies,
+                Position = outgoing.Position,
+                PreviousPosition = outgoing.Position,
+                Velocity = Vector3.Zero,
+                FacingXZ = outgoing.FacingXZ,
+                TacticalAnchor = outgoing.TacticalAnchor,
+                Stamina01 = Math.Clamp(spec.InitialStamina01, 0.05f, 1.0f)
+            };
+
+            _players.Add(incoming);
+            PlayerStats.RegisterSubstitute(incoming, spec.Name, matchMinute, spec.ExternalId);
+            _tacticalCoordinator.TransferFormationSlot(outgoing.Team, outgoing.Id, incoming.Id, incoming.Role);
+
+            if (spec.IsHuman)
+            {
+                var humanCtrl = new HumanInputController(incoming.Id, _communication);
+                LockedHumanController = humanCtrl;
+                ActiveHumanPlayerId = incoming.Id;
+                _controllers[incoming.Id] = humanCtrl;
+            }
+            else if (incomingRole == TacticalRole.Goalkeeper)
+            {
+                _controllers[incoming.Id] = new GoalkeeperController(_pitch, _config.Ai);
+            }
+            else
+            {
+                _controllers[incoming.Id] = new TacticalUtilityAiController(_pitch, _communication, _config.Ai, _decisionSeed);
+            }
+
+            if (pending.Team == TeamId.Home) _homeSubstitutionsUsed++;
+            else _awaySubstitutionsUsed++;
+
+            _executedSubstitutions.Add(new MatchSubstitutionEvent(
+                CurrentTick,
+                matchMinute,
+                pending.Team,
+                outgoing.ShirtNumber,
+                outgoing.Id,
+                incoming.Id,
+                spec.Name ?? string.Empty,
+                incomingRole,
+                spec.IsHuman,
+                spec.ExternalId));
+
+            anyExecuted = true;
+        }
+
+        _pendingSubstitutions.Clear();
+
+        if (anyExecuted)
+        {
+            ResetAiState(AiResetReason.MatchRestart);
+        }
     }
 
     /// <summary>

@@ -23,7 +23,10 @@ public enum CareerEventKind
     SeasonRolledOver = 4,
 
     /// <summary>The player retired: the career is over.</summary>
-    CareerOver = 5
+    CareerOver = 5,
+
+    /// <summary>A free-agent trial scrimmage is scheduled and must be played or quick-simmed (Stage C3).</summary>
+    TrialMatchday = 6
 }
 
 /// <summary>
@@ -50,14 +53,21 @@ public sealed class CareerAdvanceResult
     /// <summary>The off-season telemetry when <see cref="Kind"/> is <see cref="CareerEventKind.SeasonRolledOver"/>.</summary>
     public SeasonRolloverSummary? Rollover { get; init; }
 
+    /// <summary>The host club id when <see cref="Kind"/> is <see cref="CareerEventKind.TrialMatchday"/>.</summary>
+    public ClubId TrialClubId { get; init; }
+
+    /// <summary>The host club display name when <see cref="Kind"/> is <see cref="CareerEventKind.TrialMatchday"/>.</summary>
+    public string TrialClubName { get; init; } = string.Empty;
+
     /// <summary>Human-readable one-liner for logs and CLI output.</summary>
     public string Description => Kind switch
     {
         CareerEventKind.HumanMatchday => $"Matchday: {Fixture}",
         CareerEventKind.InboxAction => $"Inbox: {Message?.Subject}",
-        CareerEventKind.NeedsClub => "Unattached: request an amateur trial",
+        CareerEventKind.NeedsClub => "Unattached: train solo, check the Free Agent Board, or advance",
         CareerEventKind.SeasonRolledOver => $"Season {SeasonSummary?.Season} complete",
         CareerEventKind.CareerOver => "Career over",
+        CareerEventKind.TrialMatchday => $"Trial match at {TrialClubName}",
         _ => $"S{Date.Season}W{Date.Week:00}"
     };
 

@@ -130,6 +130,13 @@ public sealed class TeamTacticalCoordinator
         _awayFormation.AssignFromShirts(players, teamSize);
     }
 
+    /// <summary>Transfers a player's nominal formation slot to an incoming substitute (Stage C5).</summary>
+    public void TransferFormationSlot(TeamId team, int outgoingPlayerId, int incomingPlayerId, TacticalRole incomingRole)
+    {
+        TeamFormation formation = team == TeamId.Home ? _homeFormation : _awayFormation;
+        formation.TransferSlot(outgoingPlayerId, incomingPlayerId, incomingRole);
+    }
+
     /// <summary>Home team's resolved tactical context for the current tick (A3.1).</summary>
     public TeamContext HomeContext { get; private set; }
 

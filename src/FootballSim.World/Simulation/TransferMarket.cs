@@ -469,6 +469,7 @@ public static class TransferMarket
         long baseFee = FeeFor(player, world.Season);
 
         var eligible = new List<(ClubId ClubId, long Fee, long Wage, TransferKind Kind)>();
+        var upgradeFallback = new List<(ClubId ClubId, long Fee, long Wage, TransferKind Kind)>();
         var stepDownFallback = new List<(ClubId ClubId, long Fee, long Wage, TransferKind Kind)>();
 
         foreach (WorldClub club in world.Clubs.All)
@@ -516,10 +517,19 @@ public static class TransferMarket
             {
                 eligible.Add((club.Id, fee, wage, kind));
             }
+            else if (!isStepDown && IsPositionalUpgradeFor(world, club, player))
+            {
+                upgradeFallback.Add((club.Id, fee, wage, kind));
+            }
             else if (isFringe && isStepDown)
             {
                 stepDownFallback.Add((club.Id, fee, wage, kind));
             }
+        }
+
+        if (eligible.Count == 0 && upgradeFallback.Count > 0)
+        {
+            eligible.AddRange(upgradeFallback);
         }
 
         if (eligible.Count == 0 && stepDownFallback.Count > 0)
@@ -774,5 +784,30 @@ public static class TransferMarket
         }
 
         return total;
+    }
+
+    /// <summary>
+    /// True when <paramref name="candidate"/> would immediately be a top-two option at his
+    /// <see cref="WorldPlayer.PrimaryPosition"/> in <paramref name="club"/>'s squad (allows clubs to bid
+    /// on genuine upgrades at well-stocked broad areas such as strikers/forwards).
+    /// </summary>
+    private static bool IsPositionalUpgradeFor(WorldState world, WorldClub club, WorldPlayer candidate)
+    {
+        PlayerPosition position = candidate.PrimaryPosition;
+        float candidateScore = IdentityEvaluator.Suitability(candidate, position);
+        int betterCount = 0;
+        IReadOnlyList<PlayerId> squad = club.Squad;
+        for (int i = 0; i < squad.Count; i++)
+        {
+            if (!world.Players.TryGet(squad[i], out WorldPlayer? member) || member is null) continue;
+            if (member.IsRetired) continue;
+            if (IdentityEvaluator.Suitability(member, position) >= candidateScore)
+            {
+                betterCount++;
+                if (betterCount >= 2) return false;
+            }
+        }
+
+        return true;
     }
 }

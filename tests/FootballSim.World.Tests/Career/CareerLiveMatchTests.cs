@@ -39,14 +39,25 @@ public sealed class CareerLiveMatchTests
             attributesBefore[attribute] = session.HumanPlayer.Attributes.Current((AttributeId)attribute);
         }
 
-        // Force the human into the XI so the live segment guarantees a personal match line (a bench start is
-        // the separate cameo path, covered by the bridge's forced-starter test below).
-        WorldMatchSetup setup = session.PrepareHumanLiveMatchSetup(halfDurationSeconds: 20f, forceHumanStarter: true);
+        // Prepare the natural lineup (no forced-starter workaround). If the 17-year-old starts on the bench,
+        // bring him on via the Stage C5 engine substitution queue at half-time so the live match tests his line.
+        WorldMatchSetup setup = session.PrepareHumanLiveMatchSetup(halfDurationSeconds: 20f);
         Assert.Equal(fixture.Id, setup.FixtureId);
-        Assert.NotNull(setup.HumanEnginePlayerId);
         Assert.True(setup.IsCupTie == fixture.IsCupTie);
 
         MatchSimulationEngine engine = WorldMatchBridge.CreateEngine(setup);
+        if (setup.HumanStartsOnBench)
+        {
+            TeamId humanTeam = setup.HumanIsHome ? TeamId.Home : TeamId.Away;
+            IReadOnlyList<PlayerId> benchIds = setup.HumanIsHome ? setup.HomeBenchPlayers : setup.AwayBenchPlayers;
+            IReadOnlyList<MatchPlayerSpec> benchSpecs = setup.HumanIsHome ? setup.HomeBenchSpecs : setup.AwayBenchSpecs;
+            int idx = -1;
+            for (int i = 0; i < benchIds.Count; i++)
+                if (benchIds[i] == session.HumanPlayerId) { idx = i; break; }
+            Assert.True(idx >= 0, "Bench human must be present in the setup's bench list.");
+            Assert.True(engine.QueueSubstitution(humanTeam, outgoingShirtNumber: 9, benchSpecs[idx]));
+        }
+
         WorldMatchBridge.RunToFullTime(engine);
         Assert.Equal(MatchPhase.FullTime, engine.Rules.Phase);
 
@@ -97,9 +108,10 @@ public sealed class CareerLiveMatchTests
     {
         CareerSession session = CareerTestHarness.CreateCareer();
         CareerTestHarness.AdvanceUntil(session, result => result.Kind == CareerEventKind.HumanMatchday);
-        WorldMatchSetup setup = session.PrepareHumanLiveMatchSetup(15f, forceHumanStarter: true);
+        WorldMatchSetup setup = session.PrepareHumanLiveMatchSetup(15f);
         MatchSimulationEngine engine = WorldMatchBridge.CreateEngine(setup);
-        WorldMatchBridge.RunToFullTime(engine);
+        var director = new MatchSubstitutionDirector(session.World, setup);
+        WorldMatchBridge.RunToFullTime(engine, director);
         session.CommitHumanLiveMatchEngine(engine, setup);
         session.AdvanceToNextEventOrMatchday();
 
@@ -127,30 +139,37 @@ public sealed class CareerLiveMatchTests
     }
 
     [Fact]
-    public void BenchCameo_ForcedStarter_PutsTheHumanOnThePitch()
+    public void BenchStart_RealSubstitution_BringsHumanOntoPitchWithoutForcedStarter()
     {
         CareerSession session = CareerTestHarness.CreateCareer();
         CareerTestHarness.AdvanceUntil(session, result => result.Kind == CareerEventKind.HumanMatchday);
 
-        WorldMatchSetup natural = session.PrepareHumanLiveMatchSetup(10f);
-        bool naturalStarter = natural.HumanEnginePlayerId is not null;
-        session.DiscardLiveMatch();
+        WorldMatchSetup setup = session.PrepareHumanLiveMatchSetup(15f);
+        Assert.NotEmpty(setup.HomeBenchPlayers);
+        Assert.NotEmpty(setup.AwayBenchPlayers);
+        Assert.Equal(setup.HomeBenchPlayers.Count, setup.HomeBenchSpecs.Count);
+        Assert.Equal(setup.AwayBenchPlayers.Count, setup.AwayBenchSpecs.Count);
 
-        WorldMatchSetup forced = session.PrepareHumanLiveMatchSetup(10f, forceHumanStarter: true);
-        Assert.NotNull(forced.HumanEnginePlayerId);
-        int shirtIndex = forced.HumanEnginePlayerId!.Value;
-        IReadOnlyList<PlayerId> shirts = shirtIndex <= 11 ? forced.HomeShirtPlayers : forced.AwayShirtPlayers;
-        Assert.Equal(session.HumanPlayerId, shirts[(shirtIndex - 1) % 11]);
+        MatchSimulationEngine engine = WorldMatchBridge.CreateEngine(setup);
+        if (setup.HumanStartsOnBench)
+        {
+            Assert.Null(setup.HumanEnginePlayerId);
+            Assert.Null(engine.ActiveHumanPlayerId);
+            TeamId team = setup.HumanIsHome ? TeamId.Home : TeamId.Away;
+            IReadOnlyList<PlayerId> benchIds = setup.HumanIsHome ? setup.HomeBenchPlayers : setup.AwayBenchPlayers;
+            IReadOnlyList<MatchPlayerSpec> benchSpecs = setup.HumanIsHome ? setup.HomeBenchSpecs : setup.AwayBenchSpecs;
+            int idx = -1;
+            for (int i = 0; i < benchIds.Count; i++)
+                if (benchIds[i] == session.HumanPlayerId) { idx = i; break; }
+            Assert.True(idx >= 0);
+            Assert.True(engine.QueueSubstitution(team, outgoingShirtNumber: 9, benchSpecs[idx]));
+        }
 
-        MatchSimulationEngine engine = WorldMatchBridge.CreateEngine(forced);
         WorldMatchBridge.RunToFullTime(engine);
-        CareerMatchResult result = session.CommitHumanLiveMatchEngine(engine, forced);
+        CareerMatchResult result = session.CommitHumanLiveMatchEngine(engine, setup);
         Assert.NotNull(result.HumanLine);
         Assert.Equal(session.HumanPlayerId, result.HumanLine!.PlayerId);
-
-        // The forced setup is a normal prepared match: the natural one may have benched him, but the forced
-        // one always fields him.
-        Assert.True(!naturalStarter || forced.HumanEnginePlayerId == natural.HumanEnginePlayerId);
+        Assert.True(result.HumanLine.Minutes > 0);
     }
 
     [Fact]

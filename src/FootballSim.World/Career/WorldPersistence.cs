@@ -124,6 +124,9 @@ internal static class WorldPersistence
             Visibility = player.Visibility01,
             TrainingFocus = (int)player.TrainingFocus,
             IsRetired = player.IsRetired,
+            PrimaryPosition = (int)player.PrimaryPosition,
+            RetrainingTarget = player.RetrainingTarget is { } target ? (int)target : null,
+            PositionFamiliarity = CapturePositionFamiliarity(player),
             Injury = new WorldInjurySave
             {
                 Kind = (int)player.Injury.Kind,
@@ -137,6 +140,7 @@ internal static class WorldPersistence
                 SignedSeason = player.Contract.SignedSeason,
                 EndSeason = player.Contract.EndSeason,
                 WeeklyWage = player.Contract.WeeklyWage,
+                RolePromise = (int)player.Contract.RolePromise,
                 IsOnLoan = player.Contract.IsOnLoan,
                 ParentClubId = player.Contract.ParentClubId.Value,
                 LoanEndSeason = player.Contract.LoanEndSeason
@@ -390,10 +394,12 @@ internal static class WorldPersistence
         Goals = stats.Goals,
         Assists = stats.Assists,
         Shots = stats.Shots,
+        ShotsOnTarget = stats.ShotsOnTarget,
         PassesAttempted = stats.PassesAttempted,
         PassesCompleted = stats.PassesCompleted,
         Tackles = stats.Tackles,
         Saves = stats.Saves,
+        CleanSheets = stats.CleanSheets,
         YellowCards = stats.YellowCards,
         RedCards = stats.RedCards,
         RatingSum = stats.RatingSum
@@ -774,6 +780,7 @@ internal static class WorldPersistence
             }
 
             RestoreCeilingNudges(player, save.CeilingNudges, save.Id);
+            RestorePositionState(player, save);
             world.Players.Add(player);
         }
     }
@@ -872,6 +879,9 @@ internal static class WorldPersistence
         player.Contract.SignedSeason = save.SignedSeason;
         player.Contract.EndSeason = save.EndSeason;
         player.Contract.WeeklyWage = save.WeeklyWage;
+        player.Contract.RolePromise = Enum.IsDefined((SquadRolePromise)save.RolePromise)
+            ? (SquadRolePromise)save.RolePromise
+            : SquadRolePromise.Rotation;
         player.Contract.IsOnLoan = save.IsOnLoan;
         player.Contract.ParentClubId = new ClubId(save.ParentClubId);
         player.Contract.LoanEndSeason = save.LoanEndSeason;
@@ -940,10 +950,12 @@ internal static class WorldPersistence
         target.Goals = save.Goals;
         target.Assists = save.Assists;
         target.Shots = save.Shots;
+        target.ShotsOnTarget = save.ShotsOnTarget;
         target.PassesAttempted = save.PassesAttempted;
         target.PassesCompleted = save.PassesCompleted;
         target.Tackles = save.Tackles;
         target.Saves = save.Saves;
+        target.CleanSheets = save.CleanSheets;
         target.YellowCards = save.YellowCards;
         target.RedCards = save.RedCards;
         target.RatingSum = save.RatingSum;
@@ -965,6 +977,64 @@ internal static class WorldPersistence
 
             if (nudge <= 0f) continue;
             player.RecordCeilingNudge(AttributeMetadata.All[index], nudge);
+        }
+    }
+
+    /// <summary>Captures positional familiarity in deterministic <see cref="PlayerPosition"/> ordinal order.</summary>
+    private static List<WorldPositionFamiliaritySave> CapturePositionFamiliarity(WorldPlayer player)
+    {
+        var list = new List<WorldPositionFamiliaritySave>(player.PositionFamiliarity.Count);
+        IReadOnlyList<PlayerPosition> all = PositionGraph.All;
+        for (int index = 0; index < all.Count; index++)
+        {
+            PlayerPosition position = all[index];
+            if (player.PositionFamiliarity.TryGetValue(position, out float value))
+            {
+                list.Add(new WorldPositionFamiliaritySave
+                {
+                    Position = (int)position,
+                    Familiarity = Math.Clamp(value, 0f, 100f)
+                });
+            }
+        }
+
+        return list;
+    }
+
+    /// <summary>Restores primary position, familiarity map, and retraining target (with v1 fallback).</summary>
+    private static void RestorePositionState(WorldPlayer player, WorldPlayerSave save)
+    {
+        if (save.PrimaryPosition is { } primaryValue)
+        {
+            RequireEnum<PlayerPosition>(primaryValue, $"player {save.Id} primary position");
+            player.PrimaryPosition = (PlayerPosition)primaryValue;
+        }
+
+        if (save.PositionFamiliarity is { Count: > 0 } entries)
+        {
+            player.PositionFamiliarity.Clear();
+            for (int index = 0; index < entries.Count; index++)
+            {
+                WorldPositionFamiliaritySave entry = entries[index]
+                    ?? throw new InvalidDataException($"Player {save.Id} has a null position familiarity entry.");
+                RequireEnum<PlayerPosition>(entry.Position, $"player {save.Id} familiarity position");
+                RequireRange(entry.Familiarity, 0f, 100f, $"player {save.Id} position familiarity");
+                player.SetPositionFamiliarity((PlayerPosition)entry.Position, entry.Familiarity);
+            }
+        }
+        else if (save.PrimaryPosition is not null)
+        {
+            player.InitializePositionFamiliarity(player.PrimaryPosition);
+        }
+
+        if (save.RetrainingTarget is { } targetValue)
+        {
+            RequireEnum<PlayerPosition>(targetValue, $"player {save.Id} retraining target");
+            player.RetrainingTarget = (PlayerPosition)targetValue;
+        }
+        else
+        {
+            player.RetrainingTarget = null;
         }
     }
 
@@ -1562,6 +1632,15 @@ internal sealed class WorldPlayerSave
 
     public bool IsRetired { get; set; }
 
+    /// <summary><see cref="Players.PlayerPosition"/> ordinal (Stage C1; null on pre-C1 saves).</summary>
+    public int? PrimaryPosition { get; set; }
+
+    /// <summary>Active retraining target <see cref="Players.PlayerPosition"/> ordinal, or null.</summary>
+    public int? RetrainingTarget { get; set; }
+
+    /// <summary>Ordered positional familiarity entries (in <see cref="Players.PlayerPosition"/> ordinal order).</summary>
+    public List<WorldPositionFamiliaritySave>? PositionFamiliarity { get; set; }
+
     /// <summary>Eighteen current values in <see cref="AttributeId"/> order.</summary>
     public float[] Current { get; set; } = Array.Empty<float>();
 
@@ -1615,6 +1694,7 @@ internal sealed class WorldContractSave
     public int SignedSeason { get; set; }
     public int EndSeason { get; set; }
     public long WeeklyWage { get; set; }
+    public int RolePromise { get; set; } = (int)SquadRolePromise.Rotation;
     public bool IsOnLoan { get; set; }
 
     /// <summary>Parent club while on loan, or 0.</summary>
@@ -1643,10 +1723,12 @@ internal sealed class WorldSeasonStatsSave
     public int Goals { get; set; }
     public int Assists { get; set; }
     public int Shots { get; set; }
+    public int ShotsOnTarget { get; set; }
     public int PassesAttempted { get; set; }
     public int PassesCompleted { get; set; }
     public int Tackles { get; set; }
     public int Saves { get; set; }
+    public int CleanSheets { get; set; }
     public int YellowCards { get; set; }
     public int RedCards { get; set; }
     public float RatingSum { get; set; }
@@ -1795,4 +1877,14 @@ internal sealed class WorldTransferSave
     public int Kind { get; set; }
 
     public long Fee { get; set; }
+}
+
+/// <summary>One ordered positional familiarity entry on <see cref="WorldPlayerSave"/> (Stage C1).</summary>
+internal sealed class WorldPositionFamiliaritySave
+{
+    /// <summary><see cref="Players.PlayerPosition"/> ordinal.</summary>
+    public int Position { get; set; }
+
+    /// <summary>Familiarity 0..100.</summary>
+    public float Familiarity { get; set; }
 }

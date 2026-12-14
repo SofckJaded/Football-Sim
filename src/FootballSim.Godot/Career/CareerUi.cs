@@ -374,8 +374,12 @@ public static class CareerUi
     public static void FocusFirstIfNone(Control owner)
     {
         ArgumentNullException.ThrowIfNull(owner);
+        if (!GodotObject.IsInstanceValid(owner) || !owner.IsInsideTree()) return;
 
-        Control? current = owner.GetViewport().GuiGetFocusOwner();
+        Viewport? viewport = owner.GetViewport();
+        if (viewport is null) return;
+
+        Control? current = viewport.GuiGetFocusOwner();
         if (current is not null && IsInside(owner, current)) return;
 
         FocusFirst(owner);

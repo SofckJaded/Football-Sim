@@ -442,6 +442,8 @@ public sealed class PreMatchConfig
 /// </param>
 /// <param name="InitialStamina01">Starting stamina/freshness, 0..1 (default fully fresh).</param>
 /// <param name="PreferredFoot">Optional strong foot; when null the generated foot is kept.</param>
+/// <param name="IsHuman">True when this player spec should bind the locked human controller upon entering the pitch (Stage C5).</param>
+/// <param name="ExternalId">Optional external world player id carried through to <see cref="MatchPlayerPerformance"/> and <see cref="MatchSubstitutionEvent"/>.</param>
 public sealed record MatchPlayerSpec(
     string Name = "",
     int? ShirtNumber = null,
@@ -450,6 +452,8 @@ public sealed record MatchPlayerSpec(
     PlayerAttributes? Attributes = null,
     PlayerTendencies? Tendencies = null,
     float InitialStamina01 = 1.0f,
-    Footedness? PreferredFoot = null);
+    Footedness? PreferredFoot = null,
+    bool IsHuman = false,
+    int? ExternalId = null);
 
 public readonly record struct RecordedTickCommands(int Tick, Dictionary<int, FootballerCommand> CommandsByPlayer);

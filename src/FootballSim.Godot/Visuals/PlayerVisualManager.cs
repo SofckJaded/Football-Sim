@@ -105,6 +105,40 @@ public sealed class PlayerVisualManager
         };
     }
 
+    /// <summary>Removes and frees the rig for a player who has left the pitch (Stage C5).</summary>
+    public void Unregister(int playerId)
+    {
+        if (!_entries.TryGetValue(playerId, out PlayerEntry? entry)) return;
+        entry.Rig.QueueFree();
+        _entries.Remove(playerId);
+    }
+
+    /// <summary>
+    /// Synchronises visual rigs with executed in-match substitutions: despawns rigs for substituted-out
+    /// players and spawns rigs for newly entered substitutes (Stage C5).
+    /// </summary>
+    public void SyncSubstitutions(Node3D parent, MatchSimulationEngine engine)
+    {
+        ArgumentNullException.ThrowIfNull(parent);
+        ArgumentNullException.ThrowIfNull(engine);
+
+        int? activeHumanId = engine.ActiveHumanPlayerId;
+        IReadOnlyList<FootballerState> players = engine.Players;
+        for (int i = 0; i < players.Count; i++)
+        {
+            FootballerState player = players[i];
+            if (player.IsSubstitutedOrInjured)
+            {
+                if (_entries.ContainsKey(player.Id))
+                    Unregister(player.Id);
+            }
+            else if (player.IsActiveOnPitch && !_entries.ContainsKey(player.Id))
+            {
+                Register(parent, player, activeHumanId.HasValue && activeHumanId.Value == player.Id);
+            }
+        }
+    }
+
     /// <summary>
     /// One presentation frame of an 11v11 match. <paramref name="simDt"/> is the simulated advance of this
     /// frame (fixed ticks * fixed delta; exactly zero while the debug pause is on), never wall clock.

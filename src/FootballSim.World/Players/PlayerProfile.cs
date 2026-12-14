@@ -606,10 +606,12 @@ public sealed class PlayerSeasonStats
     public int Goals { get; set; }
     public int Assists { get; set; }
     public int Shots { get; set; }
+    public int ShotsOnTarget { get; set; }
     public int PassesAttempted { get; set; }
     public int PassesCompleted { get; set; }
     public int Tackles { get; set; }
     public int Saves { get; set; }
+    public int CleanSheets { get; set; }
     public int YellowCards { get; set; }
     public int RedCards { get; set; }
 
@@ -630,10 +632,12 @@ public sealed class PlayerSeasonStats
         Goals = 0;
         Assists = 0;
         Shots = 0;
+        ShotsOnTarget = 0;
         PassesAttempted = 0;
         PassesCompleted = 0;
         Tackles = 0;
         Saves = 0;
+        CleanSheets = 0;
         YellowCards = 0;
         RedCards = 0;
         RatingSum = 0f;
@@ -696,6 +700,10 @@ public sealed class WorldPlayer
         Form = new RecentForm();
         Trends = new PlayerTrendHistory();
         CurrentSeason = new PlayerSeasonStats();
+
+        PlayerPosition derived = PositionGraph.DerivePrimaryPosition(
+            IdentityEvaluator.Evaluate(this).PrimaryRole, preferredFoot, attributes);
+        InitializePositionFamiliarity(derived);
     }
 
     /// <summary>Stable one-based identity, unique within a world.</summary>
@@ -793,6 +801,48 @@ public sealed class WorldPlayer
 
     /// <summary>The player's currently selected weekly training focus.</summary>
     public TrainingFocus TrainingFocus { get; set; } = TrainingFocus.Balanced;
+
+    /// <summary>Granular primary position (Stage C1).</summary>
+    public PlayerPosition PrimaryPosition { get; set; }
+
+    /// <summary>Positional familiarity map, 0..100 per position (ordered serialization by enum ordinal).</summary>
+    public Dictionary<PlayerPosition, float> PositionFamiliarity { get; } = new();
+
+    /// <summary>Active adjacent retraining target, or null when not retraining.</summary>
+    public PlayerPosition? RetrainingTarget { get; set; }
+
+    /// <summary>Returns the player's familiarity (0..100) with <paramref name="position"/>.</summary>
+    public float FamiliarityOf(PlayerPosition position)
+    {
+        if (PositionFamiliarity.TryGetValue(position, out float value))
+        {
+            return Math.Clamp(value, 0f, 100f);
+        }
+
+        return position == PrimaryPosition ? 100f : 0f;
+    }
+
+    /// <summary>Sets familiarity for <paramref name="position"/>, clamped to 0..100.</summary>
+    public void SetPositionFamiliarity(PlayerPosition position, float familiarity)
+    {
+        PositionFamiliarity[position] = Math.Clamp(familiarity, 0f, 100f);
+    }
+
+    /// <summary>
+    /// Resets <see cref="PrimaryPosition"/> and <see cref="PositionFamiliarity"/> using deterministic
+    /// initial familiarity values (primary at 100, natural neighbors in 25..55).
+    /// </summary>
+    public void InitializePositionFamiliarity(PlayerPosition primary)
+    {
+        PrimaryPosition = primary;
+        PositionFamiliarity.Clear();
+        Dictionary<PlayerPosition, float> initial = PositionGraph.BuildInitialFamiliarity(
+            primary, PreferredFoot, WeakFoot01, Attributes);
+        foreach (KeyValuePair<PlayerPosition, float> entry in initial)
+        {
+            PositionFamiliarity[entry.Key] = entry.Value;
+        }
+    }
 
     /// <summary>Rolling appearance window (form, minutes, ceiling nudges).</summary>
     public RecentForm Form { get; }

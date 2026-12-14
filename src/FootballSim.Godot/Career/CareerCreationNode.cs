@@ -18,26 +18,26 @@ public partial class CareerCreationNode : Control
 {
     private static readonly string[] BackstoryLabels =
     {
-        "Elite Academy — released youth prospect",
-        "Regional Academy — solid grounding",
-        "Local Club Youth — the default route",
-        "Street Football — raw and resilient",
-        "Multisport Late Starter — late to football"
+        "Elite Academy — Tier 1–2 youth contract (2 seasons)",
+        "Regional Academy — Tier 3–4 contract (2 seasons)",
+        "Local Club Youth — Tier 5–6 contract (1 season)",
+        "Street Football — unattached free agent",
+        "Multisport Late Starter — unattached free agent"
     };
 
     private static readonly string[] BackstoryDescriptions =
     {
-        "Starts further along his talent (highest starting realization) with early technical and positioning " +
-        "tilts, excellent early coaching and high scouting visibility — but low resilience when benched or " +
-        "dropped down the divisions.",
-        "A good all-round start: medium-high realization, balanced technical/mental tilts, good coaching and " +
-        "medium-high visibility. No notable weakness.",
-        "Baseline realization with a small stamina/work-ethic tilt, modest coaching and low visibility. Solid " +
-        "work ethic and steady resilience — the default amateur route.",
-        "Low-medium realization but real dribbling and first-touch tilts, high resilience and creativity, and " +
-        "lower discipline. Poor coaching and very low visibility: you have to earn the attention.",
-        "Low technical realization with a body-first start (stamina and strength), weaker passing and first " +
-        "touch, modest coaching and low visibility, but high work ethic and resilience."
+        "Starts contracted at a Tier 1 (Premier) or Tier 2 (Division 1) club on a 2-season youth deal. Highest " +
+        "starting realization, early technical tilts, top coaching and high visibility — request a loan if you " +
+        "need first-team minutes.",
+        "Starts contracted at a Tier 3 or Tier 4 club on a 2-season deal. Medium-high realization, balanced " +
+        "technical/mental tilts, good coaching and medium-high visibility. No notable weakness.",
+        "Starts contracted at a Tier 5 or Tier 6 club on a 1-season deal. Baseline realization with a small " +
+        "stamina/work-ethic tilt, modest coaching and low visibility — the classic non-league grind.",
+        "Starts unattached (no club, 0 wage). High resilience, creativity and dribbling tilts, but very low " +
+        "visibility: train solo and earn a contract through the Free Agent & Trials board.",
+        "Starts unattached (no club, 0 wage). Body-first start (stamina and strength), high work ethic and " +
+        "resilience, raw technique and low visibility: prove yourself in trial scrimmages."
     };
 
     private static readonly string[] PotentialLabels =
@@ -55,7 +55,8 @@ public partial class CareerCreationNode : Control
     private LineEdit _lastName = null!;
     private OptionButton _footOption = null!;
     private OptionButton _ageOption = null!;
-    private CheckBox _goalkeeper = null!;
+    private OptionButton _positionOption = null!;
+    private Label _positionSummary = null!;
     private OptionButton _backstoryOption = null!;
     private Label _backstoryDescription = null!;
     private VBoxContainer _customPanel = null!;
@@ -102,7 +103,7 @@ public partial class CareerCreationNode : Control
             _pages,
             "Both creation modes run the exact same player engine: attributes, hidden ceilings, growth, injury " +
             "and emergent identity. Authentic hides the potential and rolls it from the football pyramid; Custom " +
-            "lets you choose it. In both modes you start at a lower-league club and have to earn your way up.",
+            "lets you choose it. Your backstory sets your starting club tier — or starts you unattached on the Free Agent board.",
             13, CareerUi.MutedColor);
 
         VBoxContainer body = CareerUi.Scroll(_pages, minimumHeight: 480);
@@ -133,8 +134,23 @@ public partial class CareerCreationNode : Control
         _ageOption.Selected = 1; // 17: a long development runway but old enough to be near a first team
         CareerUi.FieldRow(body, "Starting age", _ageOption);
 
-        _goalkeeper = CareerUi.CheckBox("Create as a goalkeeper");
-        body.AddChild(_goalkeeper);
+        _positionOption = CareerUi.Option();
+        foreach (PlayerPosition position in PositionGraph.All)
+        {
+            string group = position switch
+            {
+                PlayerPosition.GK => "GK",
+                PlayerPosition.CB or PlayerPosition.LB or PlayerPosition.RB => "DEF",
+                PlayerPosition.CDM or PlayerPosition.CM or PlayerPosition.CAM => "MID",
+                _ => "ATT"
+            };
+            _positionOption.AddItem($"[{group}] {PositionGraph.DisplayName(position)}");
+        }
+        _positionOption.Selected = (int)PlayerPosition.ST;
+        _positionOption.ItemSelected += _ => RefreshPositionSummary();
+        CareerUi.FieldRow(body, "Starting position", _positionOption);
+
+        _positionSummary = CareerUi.Paragraph(body, string.Empty, 12, CareerUi.MutedColor);
 
         CareerUi.Heading(body, "BACKSTORY / ACADEMY", 15);
         CareerUi.Paragraph(
@@ -182,6 +198,7 @@ public partial class CareerCreationNode : Control
         _startButton = CareerUi.Button(actions, "Start Career", StartCareer, primary: true);
         CareerUi.Button(actions, "Back", () => GetTree().ChangeSceneToFile(GameSession.CareerEntryScene));
 
+        RefreshPositionSummary();
         RefreshBackstoryDescription();
         RefreshModeVisibility();
         Callable.From(() => CareerUi.FocusFirstIfNone(this)).CallDeferred();
@@ -224,6 +241,18 @@ public partial class CareerCreationNode : Control
 
         slider.ValueChanged += newValue => value.Text = ((int)newValue).ToString();
         return (slider, value);
+    }
+
+    private void RefreshPositionSummary()
+    {
+        PlayerPosition selected = SelectedPosition();
+        _positionSummary.Text = PositionGraph.RoleSummary(selected);
+    }
+
+    private PlayerPosition SelectedPosition()
+    {
+        int index = Math.Clamp(_positionOption.Selected, 0, PositionGraph.All.Count - 1);
+        return PositionGraph.All[index];
     }
 
     private void RefreshBackstoryDescription()
@@ -276,13 +305,14 @@ public partial class CareerCreationNode : Control
         bool custom = _modeOption.Selected == 1;
         bool sliders = custom && _useSliders.ButtonPressed;
 
+        PlayerPosition startingPosition = SelectedPosition();
         LatentAptitudes? aptitudes = null;
         if (sliders)
         {
             float athleticism = (float)_athleticism.Value;
             float technical = (float)_technical.Value;
             float mental = (float)_mental.Value;
-            float goalkeeping = _goalkeeper.ButtonPressed
+            float goalkeeping = startingPosition == PlayerPosition.GK
                 ? Math.Clamp((athleticism + technical + mental) / 3f + 8f, 5f, 98f)
                 : 20f;
             aptitudes = new LatentAptitudes(athleticism, technical, mental, goalkeeping);
@@ -307,7 +337,7 @@ public partial class CareerCreationNode : Control
             PreferredFoot = foot,
             StartingAge = CareerConfig.MinimumStartingAge + _ageOption.Selected,
             Backstory = (BackstoryKind)Math.Clamp(_backstoryOption.Selected, 0, 4),
-            PreferGoalkeeper = _goalkeeper.ButtonPressed,
+            StartingPosition = startingPosition,
             CustomAptitudes = aptitudes,
             Potential = potential,
             ShowHiddenPotential = custom && _showHiddenPotential.ButtonPressed,

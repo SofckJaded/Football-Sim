@@ -35,7 +35,7 @@ namespace FootballSim.World.Career;
 /// snapshot). A live match that was prepared but not committed is deliberately not savable — the UI must
 /// commit or discard it first — because a half-played match is frontend state, not career state.</para>
 /// </summary>
-public sealed class CareerSession
+public sealed partial class CareerSession
 {
     /// <summary>Seasons a career's opening contract covers (the first chance to earn a renewal).</summary>
     private const int OpeningContractSeasons = 2;
@@ -102,6 +102,8 @@ public sealed class CareerSession
         _runner = runner;
         _config = config;
         _humanPlayerId = humanPlayerId;
+        _runner.ObservePlayerMatchLines(_humanPlayerId, OnHumanMatchLineApplied);
+        InitializeCurrentStint();
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -139,40 +141,73 @@ public sealed class CareerSession
 
         var runner = new WorldSeasonRunner(world, ecosystem);
         var humanId = world.AllocatePlayerId();
-        WorldClub club = PlaceHumanPlayer(world, config, humanId);
+        WorldClub? club = PlaceHumanPlayer(world, config, humanId);
 
         var session = new CareerSession(world, ecosystem, runner, config, humanId);
         InitializeCareerPlayer(world, runner, config, club, humanId);
         world.ExternallyManagedPlayers.Add(humanId);
         runner.MarkTrainingFocusManual(humanId);
 
-        session._seasonStartClubTier = club.Tier;
+        session._seasonStartClubTier = club?.Tier ?? 6;
+        session.InitializeCurrentStint();
         runner.BeginSeason();
 
-        // First season's opening inbox: a pre-season report and the manager's welcome/status note. The
-        // season-1 summer window marker is set without generating offers: clubs have not seen him play yet.
+        // First season's opening inbox: a pre-season report and the manager's welcome/status note (or
+        // unattached intro pointing to the Free Agent & Trials board for non-academy backstories).
         session._lastOfferSeason = world.Season;
         session._lastOfferWindowWeek = WorldCalendar.PreSeasonFirstWeek;
-        session.AddCoachReport("Pre-season report", "The staff have had a first look at you.");
-        session.AddManagerWelcome(world, club, humanId);
+        session.AddCoachReport(
+            club is not null ? "Pre-season report" : "Self-assessment report",
+            club is not null
+                ? "The staff have had a first look at you."
+                : "You are starting out unattached. Here is an honest look at where your game stands.");
+        if (club is not null)
+        {
+            session.AddManagerWelcome(world, club, humanId);
+        }
+        else
+        {
+            session.AddUnattachedWelcome();
+        }
         return session;
     }
 
-    /// <summary>Attaches the freshly generated career player to his club: squad, contract, focus.</summary>
+    /// <summary>Attaches the freshly generated career player to his club (or leaves him unattached): squad, contract, focus.</summary>
     private static void InitializeCareerPlayer(
         WorldState world,
         WorldSeasonRunner runner,
         CareerConfig config,
-        WorldClub club,
+        WorldClub? club,
         PlayerId humanId)
     {
         WorldPlayer player = world.Players[humanId];
-        player.ClubId = club.Id;
-        club.AddPlayer(humanId);
-        club.SetManagerTrust(humanId, 0.5f);
-        ContractAndFinanceSystem.NewContract(
-            world, player, club, world.Stream(WorldRandomStream.Contracts), OpeningContractSeasons);
-        ContractAndFinanceSystem.RefreshBudgets(world);
+        if (club is not null)
+        {
+            player.ClubId = club.Id;
+            club.AddPlayer(humanId);
+            club.SetManagerTrust(humanId, 0.5f);
+            int contractSeasons = config.Backstory == BackstoryKind.LocalClubYouth
+                ? 1
+                : OpeningContractSeasons;
+            PlayerContract openingContract = ContractAndFinanceSystem.NewContract(
+                world, player, club, world.Stream(WorldRandomStream.Contracts), contractSeasons);
+            openingContract.RolePromise = config.Backstory is BackstoryKind.EliteAcademy
+                or BackstoryKind.RegionalAcademy
+                or BackstoryKind.LocalClubYouth
+                ? SquadRolePromise.YouthProspect
+                : SquadRolePromise.Rotation;
+            ContractAndFinanceSystem.RefreshBudgets(world);
+        }
+        else
+        {
+            player.ClubId = ClubId.None;
+            player.Contract.SignedSeason = world.Season;
+            player.Contract.EndSeason = world.Season;
+            player.Contract.WeeklyWage = 0L;
+            player.Contract.IsOnLoan = false;
+            player.Contract.ParentClubId = ClubId.None;
+            player.Contract.LoanEndSeason = 0;
+        }
 
         player.TrainingFocus = config.InitialTrainingFocus;
         player.CurrentSeason.Season = world.Season;
@@ -180,13 +215,13 @@ public sealed class CareerSession
     }
 
     /// <summary>
-    /// Builds the career player and places him at his starting club: the configured club when one is chosen,
-    /// otherwise a division-appropriate amateur club (academy backgrounds start a tier higher — a released
-    /// academy player rebuilding in the amateur game, exactly as the plan describes).
+    /// Builds the career player and resolves his starting club: the configured club when one is chosen,
+    /// otherwise the Stage C3 backstory placement rule (EliteAcademy -> Tier 1-2, RegionalAcademy -> Tier 3-4,
+    /// LocalClubYouth -> Tier 5-6, StreetFootball / MultisportLateStarter -> unattached).
     /// </summary>
-    private static WorldClub PlaceHumanPlayer(WorldState world, CareerConfig config, PlayerId humanId)
+    private static WorldClub? PlaceHumanPlayer(WorldState world, CareerConfig config, PlayerId humanId)
     {
-        WorldClub club = ResolveStartingClub(world, config);
+        WorldClub? club = ResolveStartingClub(world, config);
 
         WorldRng talentSeed = world.Stream(WorldRandomStream.Career).Fork(HumanGenerationFork);
         WorldPlayer player = config.Mode == CareerCreationMode.Custom
@@ -199,7 +234,8 @@ public sealed class CareerSession
                 humanId,
                 config.FirstName.Trim(),
                 config.LastName.Trim(),
-                config.PreferredFoot)
+                config.PreferredFoot,
+                config.StartingPosition)
             : PlayerGenerator.GenerateAuthentic(
                 talentSeed.Seed,
                 config.StartingAge,
@@ -208,14 +244,18 @@ public sealed class CareerSession
                 humanId,
                 config.FirstName.Trim(),
                 config.LastName.Trim(),
-                config.PreferredFoot);
+                config.PreferredFoot,
+                config.StartingPosition);
 
         world.Players.Add(player);
         return club;
     }
 
-    /// <summary>Chooses the club the career starts at (configured, or the plan's amateur/academy rule).</summary>
-    private static WorldClub ResolveStartingClub(WorldState world, CareerConfig config)
+    /// <summary>
+    /// Chooses the club the career starts at (configured club, or Stage C3 backstory-driven placement:
+    /// EliteAcademy Tier 1-2, RegionalAcademy Tier 3-4, LocalClubYouth Tier 5-6, non-academy unattached).
+    /// </summary>
+    private static WorldClub? ResolveStartingClub(WorldState world, CareerConfig config)
     {
         if (config.StartingClubId.IsValid)
         {
@@ -229,37 +269,85 @@ public sealed class CareerSession
             return chosen;
         }
 
-        // An academy product starts with a tier-5 trial; local/street/multisport players start at the bottom.
-        int tier = config.Backstory is BackstoryKind.EliteAcademy or BackstoryKind.RegionalAcademy ? 5 : 6;
-        IReadOnlyList<WorldClub> clubs = world.Clubs.InTier(tier);
-        if (clubs.Count == 0)
+        (int minTier, int maxTier) = config.Backstory switch
         {
-            throw new InvalidOperationException($"The world has no clubs in tier {tier}.");
-        }
+            BackstoryKind.EliteAcademy => (1, 2),
+            BackstoryKind.RegionalAcademy => (3, 4),
+            BackstoryKind.LocalClubYouth => (5, 6),
+            BackstoryKind.StreetFootball or BackstoryKind.MultisportLateStarter => (0, 0),
+            _ => (5, 6)
+        };
 
-        if (config.PreferGoalkeeper)
+        if (minTier == 0) return null;
+
+        var candidates = new List<WorldClub>(36);
+        for (int tier = minTier; tier <= maxTier; tier++)
         {
-            // A keeper prospect goes where the club actually needs hands (deterministic: fewest keepers, then id).
-            WorldClub? best = null;
-            int bestCount = int.MaxValue;
-            for (int index = 0; index < clubs.Count; index++)
+            IReadOnlyList<WorldClub> tierClubs = world.Clubs.InTier(tier);
+            for (int index = 0; index < tierClubs.Count; index++)
             {
-                WorldClub candidate = clubs[index];
-                int keepers = RosterAnalyser.Count(world, candidate, RosterGroup.Goalkeeper);
-                if (keeperCountSooner(keepers, candidate, bestCount, best)) continue;
-                best = candidate;
-                bestCount = keepers;
+                if (tierClubs[index].Squad.Count < MaximumSquadSize)
+                {
+                    candidates.Add(tierClubs[index]);
+                }
             }
-
-            if (best is not null) return best;
-
-            static bool keeperCountSooner(int keepers, WorldClub candidate, int bestCount, WorldClub? best) =>
-                keepers < bestCount || (keepers == bestCount && (best is null || candidate.Id.Value < best.Id.Value));
         }
 
-        int pick = world.Stream(WorldRandomStream.Career).NextIndex(clubs.Count);
-        return clubs[pick];
+        if (candidates.Count == 0)
+        {
+            for (int tier = minTier; tier <= maxTier; tier++)
+            {
+                IReadOnlyList<WorldClub> tierClubs = world.Clubs.InTier(tier);
+                for (int index = 0; index < tierClubs.Count; index++) candidates.Add(tierClubs[index]);
+            }
+        }
+
+        if (candidates.Count == 0)
+        {
+            throw new InvalidOperationException($"The world has no clubs in tiers {minTier}..{maxTier}.");
+        }
+
+        // Deterministically weight toward clubs with roster room at StartingPosition (fewest players at that
+        // exact primary position, then smallest squad, then id), picking from the top shortlist via Career RNG.
+        RosterGroup targetGroup = RosterGroupForPosition(config.StartingPosition);
+        var scored = new List<(WorldClub Club, int SamePos, int SameGroup, int SquadCount)>(candidates.Count);
+        for (int index = 0; index < candidates.Count; index++)
+        {
+            WorldClub candidate = candidates[index];
+            int samePos = 0;
+            int sameGroup = 0;
+            for (int s = 0; s < candidate.Squad.Count; s++)
+            {
+                if (!world.Players.TryGet(candidate.Squad[s], out WorldPlayer? p) || p is null) continue;
+                if (p.PrimaryPosition == config.StartingPosition) samePos++;
+                if (RosterAnalyser.GroupOf(p) == targetGroup) sameGroup++;
+            }
+            scored.Add((candidate, samePos, sameGroup, candidate.Squad.Count));
+        }
+
+        scored.Sort(static (a, b) =>
+        {
+            int cmp = a.SamePos.CompareTo(b.SamePos);
+            if (cmp != 0) return cmp;
+            cmp = a.SameGroup.CompareTo(b.SameGroup);
+            if (cmp != 0) return cmp;
+            cmp = a.SquadCount.CompareTo(b.SquadCount);
+            if (cmp != 0) return cmp;
+            return a.Club.Id.Value.CompareTo(b.Club.Id.Value);
+        });
+
+        int shortlist = config.PreferGoalkeeper ? 1 : Math.Min(6, scored.Count);
+        int pick = shortlist == 1 ? 0 : world.Stream(WorldRandomStream.Career).NextIndex(shortlist);
+        return scored[pick].Club;
     }
+
+    private static RosterGroup RosterGroupForPosition(PlayerPosition position) => position switch
+    {
+        PlayerPosition.GK => RosterGroup.Goalkeeper,
+        PlayerPosition.CB or PlayerPosition.LB or PlayerPosition.RB or PlayerPosition.CDM => RosterGroup.Defender,
+        PlayerPosition.CM or PlayerPosition.CAM => RosterGroup.Midfielder,
+        _ => RosterGroup.Forward
+    };
 
     // ---------------------------------------------------------------------------------------------
     // Public state.
@@ -315,7 +403,8 @@ public sealed class CareerSession
     /// True when the career can be captured by the save layer right now. A prepared-but-uncommitted live match
     /// is frontend state, so it must be committed (or discarded) before saving.
     /// </summary>
-    public bool CanSave => _liveContext is null && _liveSetup is null && _runner.ExternalResultCount == 0;
+    public bool CanSave =>
+        _liveContext is null && _liveSetup is null && _liveTrialSetup is null && _runner.ExternalResultCount == 0;
 
     // ---------------------------------------------------------------------------------------------
     // Weekly training.
@@ -336,6 +425,86 @@ public sealed class CareerSession
 
         HumanPlayer.TrainingFocus = focus;
         _runner.MarkTrainingFocusManual(_humanPlayerId);
+    }
+
+    /// <summary>Minimum familiarity required before confirming a retrained position as primary (Stage C1).</summary>
+    public const float RetrainingMasteryThreshold = 85f;
+
+    /// <summary>
+    /// Sets or clears the career player's active adjacent position retraining target (Stage C1).
+    /// Only positions directly adjacent to <see cref="WorldPlayer.PrimaryPosition"/> in
+    /// <see cref="PositionGraph"/> are permitted.
+    /// </summary>
+    /// <param name="target">Adjacent target position, or null to stop retraining.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="target"/> is not a defined enum value.</exception>
+    /// <exception cref="ArgumentException"><paramref name="target"/> is not adjacent to the current primary position.</exception>
+    public void SetRetrainingTarget(PlayerPosition? target)
+    {
+        if (target is null)
+        {
+            HumanPlayer.RetrainingTarget = null;
+            return;
+        }
+
+        if (!Enum.IsDefined(target.Value))
+        {
+            throw new ArgumentOutOfRangeException(nameof(target), target, "Unknown player position.");
+        }
+
+        if (!PositionGraph.CanRetrain(HumanPlayer.PrimaryPosition, target.Value))
+        {
+            throw new ArgumentException(
+                $"Cannot retrain from {HumanPlayer.PrimaryPosition} to {target.Value}: positions are not adjacent.",
+                nameof(target));
+        }
+
+        HumanPlayer.RetrainingTarget = target.Value;
+    }
+
+    /// <summary>
+    /// True when <paramref name="target"/> is adjacent to <see cref="WorldPlayer.PrimaryPosition"/> and
+    /// has reached at least <see cref="RetrainingMasteryThreshold"/> familiarity.
+    /// </summary>
+    public bool CanConfirmPositionChange(PlayerPosition target)
+    {
+        if (!Enum.IsDefined(target)) return false;
+        if (!PositionGraph.CanRetrain(HumanPlayer.PrimaryPosition, target)) return false;
+        return HumanPlayer.FamiliarityOf(target) >= RetrainingMasteryThreshold;
+    }
+
+    /// <summary>
+    /// Promotes a mastered adjacent position (<c>FamiliarityOf(target) &gt;= 85</c>) to
+    /// <see cref="WorldPlayer.PrimaryPosition"/> and clears <see cref="WorldPlayer.RetrainingTarget"/>.
+    /// The old primary position retains its learned familiarity (&gt;= 85).
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="target"/> is not a defined position.</exception>
+    /// <exception cref="InvalidOperationException">The target is not adjacent or has not reached 85% familiarity.</exception>
+    public void ConfirmPositionChange(PlayerPosition target)
+    {
+        if (!Enum.IsDefined(target))
+        {
+            throw new ArgumentOutOfRangeException(nameof(target), target, "Unknown player position.");
+        }
+
+        if (!PositionGraph.CanRetrain(HumanPlayer.PrimaryPosition, target))
+        {
+            throw new InvalidOperationException(
+                $"Cannot change primary position from {HumanPlayer.PrimaryPosition} to {target}: positions are not adjacent.");
+        }
+
+        float targetFamiliarity = HumanPlayer.FamiliarityOf(target);
+        if (targetFamiliarity < RetrainingMasteryThreshold)
+        {
+            throw new InvalidOperationException(
+                $"Cannot confirm position change to {target}: familiarity is {targetFamiliarity:0.#}% (requires {RetrainingMasteryThreshold:0}%).");
+        }
+
+        PlayerPosition oldPrimary = HumanPlayer.PrimaryPosition;
+        float oldPrimaryFamiliarity = MathF.Max(HumanPlayer.FamiliarityOf(oldPrimary), RetrainingMasteryThreshold);
+        HumanPlayer.SetPositionFamiliarity(oldPrimary, oldPrimaryFamiliarity);
+        HumanPlayer.PrimaryPosition = target;
+        HumanPlayer.SetPositionFamiliarity(target, targetFamiliarity);
+        HumanPlayer.RetrainingTarget = null;
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -359,7 +528,7 @@ public sealed class CareerSession
     /// </exception>
     public CareerAdvanceResult AdvanceToNextEventOrMatchday()
     {
-        if (_liveContext is not null)
+        if (_liveContext is not null || _liveTrialSetup is not null)
         {
             throw new InvalidOperationException(
                 "A live match is prepared but not committed; call CommitHumanLiveMatchResult or DiscardLiveMatch first.");
@@ -378,9 +547,15 @@ public sealed class CareerSession
                 return new CareerAdvanceResult { Kind = CareerEventKind.CareerOver, Date = _world.Date };
             }
 
-            if (!HumanPlayer.ClubId.IsValid)
+            if (_pendingTrialClubId.IsValid)
             {
-                return new CareerAdvanceResult { Kind = CareerEventKind.NeedsClub, Date = _world.Date };
+                return new CareerAdvanceResult
+                {
+                    Kind = CareerEventKind.TrialMatchday,
+                    Date = _world.Date,
+                    TrialClubId = _pendingTrialClubId,
+                    TrialClubName = ClubName(_pendingTrialClubId)
+                };
             }
 
             CareerInboxMessage? urgent = _inbox.FirstAwaitingResponse(_world.Season, _world.Week);
@@ -399,6 +574,32 @@ public sealed class CareerSession
                 CareerAdvanceResult? closed = CloseSeason();
                 if (closed is not null) return closed;
                 continue;
+            }
+
+            if (!HumanPlayer.ClubId.IsValid)
+            {
+                // Stage C3: unattached players are never hard-blocked on NeedsClub; advance one week so solo
+                // training and the Free-Agent Discovery Pass tick, then return any new offer or NeedsClub.
+                AdvanceOneWeek();
+
+                CareerInboxMessage? arrived = _inbox.FirstAwaitingResponse(_world.Season, _world.Week);
+                if (arrived is not null)
+                {
+                    return new CareerAdvanceResult
+                    {
+                        Kind = CareerEventKind.InboxAction,
+                        Date = _world.Date,
+                        Message = arrived
+                    };
+                }
+
+                if (_world.Week > WorldCalendar.LeagueSecondHalfLastWeek)
+                {
+                    CareerAdvanceResult? closed = CloseSeason();
+                    if (closed is not null) return closed;
+                }
+
+                return new CareerAdvanceResult { Kind = CareerEventKind.NeedsClub, Date = _world.Date };
             }
 
             IReadOnlyList<WorldFixture> humanFixtures = HumanFixturesThisWeek();
@@ -492,9 +693,13 @@ public sealed class CareerSession
     /// <summary>Plays one world week and runs the career's weekly inbox bookkeeping.</summary>
     private void AdvanceOneWeek()
     {
+        bool clubHadMatch = HumanFixturesThisWeek().Count > 0;
+        _humanAppearedThisWeek = false;
         GenerateWeekStartInbox();
         _runner.AdvanceWeek();
         _runner.ClearExternalResults(); // a queued result for a fixture that never arrived must not linger
+        AccrueWeeklyWage();
+        EvaluateRolePromiseAfterWeek(clubHadMatch);
         GenerateWeekEndInbox();
         _inbox.ExpireDue(_world.Season, _world.Week);
     }
@@ -605,6 +810,7 @@ public sealed class CareerSession
     {
         _liveContext = null;
         _liveSetup = null;
+        _liveTrialSetup = null;
     }
 
     /// <summary>
@@ -615,14 +821,9 @@ public sealed class CareerSession
     /// frontends and tests.
     /// </summary>
     /// <param name="halfDurationSeconds">Simulated seconds per half (2700 = a real 45-minute half).</param>
-    /// <param name="forceHumanStarter">
-    /// W7 bench cameo: when true and the player is only on the bench, he replaces the weakest outfield starter
-    /// so the live cameo segment includes him (the report and the career then record his appearance).
-    /// </param>
     /// <returns>The prepared engine match.</returns>
     /// <exception cref="InvalidOperationException">There is no human fixture this week, or one is already prepared.</exception>
-    public Bridge.WorldMatchSetup PrepareHumanLiveMatchSetup(
-        float halfDurationSeconds = 2700f, bool forceHumanStarter = false)
+    public Bridge.WorldMatchSetup PrepareHumanLiveMatchSetup(float halfDurationSeconds = 2700f)
     {
         Bridge.WorldMatchSetup? existing = _liveSetup;
         if (existing is not null) return existing;
@@ -636,9 +837,7 @@ public sealed class CareerSession
             context.HomeLineup,
             context.AwayLineup,
             _humanPlayerId,
-            halfDurationSeconds,
-            matchSeed: null,
-            forceHumanStarter: forceHumanStarter);
+            halfDurationSeconds);
         return _liveSetup;
     }
 
@@ -845,6 +1044,23 @@ public sealed class CareerSession
                     return true;
                 }
 
+                ClubId previousClubId = HumanPlayer.ClubId;
+                transfer.SyncTermsFromNegotiation();
+                WorldClub? buyingClub = HumanClubOf(transfer.ToClubId);
+                if (buyingClub is not null && buyingClub.Tier < 6 && transfer.WeeklyWage <= 0L &&
+                    buyingClub.Finances.WeeklyWageBudget - buyingClub.Finances.WeeklyWageBill <= 0L)
+                {
+                    if (transfer.Negotiation is not null)
+                    {
+                        transfer.Negotiation.Status = NegotiationStatus.Collapsed;
+                    }
+                    message.MarkResolved();
+                    AddManagerNote(
+                        "Offer collapsed — wage budget",
+                        $"{buyingClub.Name} no longer have room in their wage budget to complete this signing.");
+                    return false;
+                }
+                int signedSeasons = Math.Max(1, transfer.Seasons);
                 bool moved = TransferMarket.ExecuteTransfer(
                     _world,
                     _humanPlayerId,
@@ -852,15 +1068,23 @@ public sealed class CareerSession
                     transfer.Fee,
                     transfer.WeeklyWage,
                     transfer.OfferKind,
-                    RenewalContractSeasons);
+                    signedSeasons);
                 if (!moved) return false;
 
+                HumanPlayer.Contract.RolePromise = transfer.RolePromise;
+                if (transfer.Negotiation is not null)
+                {
+                    transfer.Negotiation.Status = NegotiationStatus.Accepted;
+                }
+
+                OnHumanClubChanged(previousClubId);
                 message.MarkResolved();
                 _inbox.ResolveAll(CareerInboxKind.TransferOffer, message.Id);
                 _inbox.ResolveAll(CareerInboxKind.LoanOffer);
                 AddManagerNote(
                     "Transfer completed",
-                    $"You joined {ClubName(transfer.ToClubId)} from {ClubName(transfer.FromClubId)}. " +
+                    $"You joined {ClubName(transfer.ToClubId)} from {ClubName(transfer.FromClubId)} " +
+                    $"on a {signedSeasons}-season {ContractNegotiationState.RoleLabel(transfer.RolePromise)} deal. " +
                     "The move is recorded in your career history.");
                 return true;
             }
@@ -875,9 +1099,11 @@ public sealed class CareerSession
                     return true;
                 }
 
+                ClubId previousClubId = HumanPlayer.ClubId;
                 bool loaned = TransferMarket.ExecuteLoan(_world, _humanPlayerId, loan.ToClubId, loan.LoanEndSeason);
                 if (!loaned) return false;
 
+                OnHumanClubChanged(previousClubId);
                 message.MarkResolved();
                 _inbox.ResolveAll(CareerInboxKind.LoanOffer, message.Id);
                 AddManagerNote(
@@ -891,24 +1117,23 @@ public sealed class CareerSession
                 if (!accept)
                 {
                     message.MarkResolved();
+                    SetTrialCooldown(trial.ClubId, CurrentAbsoluteWeek() + TrialEvaluator.ReapplyCooldownWeeks);
                     AddManagerNote("Trial declined", $"You turned down the trial at {ClubName(trial.ClubId)}.");
                     return true;
                 }
 
-                bool signed = TransferMarket.ExecuteTransfer(
-                    _world,
-                    _humanPlayerId,
-                    trial.ClubId,
-                    0L,
-                    trial.WeeklyWage,
-                    TransferKind.Free,
-                    RenewalContractSeasons);
-                if (!signed) return false;
+                // Stage C3: accepting a trial invite schedules a playable/simmable trial scrimmage rather than
+                // signing the player instantaneously.
+                if (HumanPlayer.ClubId.IsValid || _pendingTrialClubId.IsValid) return false;
 
+                _pendingTrialClubId = trial.ClubId;
+                _pendingTrialWeeklyWage = trial.WeeklyWage;
                 message.MarkResolved();
+                _inbox.ResolveAll(CareerInboxKind.TrialInvite, message.Id);
                 AddManagerNote(
-                    "Trial completed",
-                    $"You signed for {ClubName(trial.ClubId)}. The contract is recorded in your career history.");
+                    "Trial match scheduled",
+                    $"You accepted a trial scrimmage at {ClubName(trial.ClubId)}. Play or quick-sim the trial " +
+                    "to earn a contract offer.");
                 return true;
             }
 
@@ -923,24 +1148,50 @@ public sealed class CareerSession
                     return true;
                 }
 
-                WorldClub? club = HumanClub;
+                WorldClub? club = PermanentClub();
                 if (club is null || club.Id != renewal.ClubId)
                 {
                     throw new InvalidOperationException("The renewal club is no longer the player's club.");
                 }
+
+                renewal.SyncTermsFromNegotiation();
+                int signedSeasons = Math.Max(1, renewal.Seasons);
+                bool wasOnLoan = HumanPlayer.Contract.IsOnLoan;
+                ClubId parentClubId = HumanPlayer.Contract.ParentClubId;
+                int loanEndSeason = HumanPlayer.Contract.LoanEndSeason;
+                int anchorSeason = Math.Max(_world.Season, HumanPlayer.Contract.EndSeason);
 
                 PlayerContract contract = ContractAndFinanceSystem.NewContract(
                     _world,
                     HumanPlayer,
                     club,
                     _world.Stream(WorldRandomStream.Contracts),
-                    renewal.Seasons);
-                if (renewal.WeeklyWage > 0L) contract.WeeklyWage = renewal.WeeklyWage;
+                    signedSeasons);
+                // Renewals signed during Season N (Bosman window or CloseSeason) extend from the upcoming
+                // season so a 1-season extension covers Season N+1 instead of immediately expiring at rollover.
+                contract.SignedSeason = _world.Season + 1;
+                contract.EndSeason = anchorSeason + signedSeasons;
+                contract.WeeklyWage = club.Tier >= 6 ? 0L : renewal.WeeklyWage;
+                contract.RolePromise = renewal.RolePromise;
+                if (wasOnLoan)
+                {
+                    contract.IsOnLoan = true;
+                    contract.ParentClubId = parentClubId;
+                    contract.LoanEndSeason = loanEndSeason;
+                }
+                if (renewal.Negotiation is not null)
+                {
+                    renewal.Negotiation.Status = NegotiationStatus.Accepted;
+                }
                 club.Finances.WeeklyWageBill = SquadWageBill(club);
+                if (wasOnLoan && HumanClub is { } loanClub && loanClub.Id != club.Id)
+                {
+                    loanClub.Finances.WeeklyWageBill = SquadWageBill(loanClub);
+                }
                 message.MarkResolved();
                 AddManagerNote(
                     "Contract renewed",
-                    $"You signed a new {renewal.Seasons}-season deal at {ClubName(renewal.ClubId)}.");
+                    $"You signed a new {signedSeasons}-season {ContractNegotiationState.RoleLabel(renewal.RolePromise)} deal at {ClubName(renewal.ClubId)}.");
                 return true;
             }
 
@@ -1020,8 +1271,8 @@ public sealed class CareerSession
             _world.Season,
             _world.Week,
             $"Trial invite: {club.Name}",
-            $"{club.Name} ({club.City}, tier {club.Tier}) are offering you a trial. " +
-            "Accept to sign amateur terms and get back on a pitch.",
+            $"{club.Name} ({club.City}, tier {club.Tier}) are inviting you to a trial scrimmage. " +
+            "Accept to schedule the trial match and earn a contract.",
             club.Id,
             weeklyWage,
             _world.Season,
@@ -1104,6 +1355,19 @@ public sealed class CareerSession
             GenerateWindowOffers();
         }
 
+        if (HumanPlayer.ClubId.IsValid && IsOpenTransferWindow(week))
+        {
+            if (_isLoanListed) AddLoanOffersForListedPlayer();
+            if (_isTransferListed) EvaluateTransferInterestForListedPlayer();
+        }
+
+        if (!HumanPlayer.ClubId.IsValid && !HumanPlayer.IsRetired)
+        {
+            RunFreeAgentDiscoveryPass();
+        }
+
+        TryCreateBosmanRenewalOffer();
+
         if (week == WorldCalendar.WinterBreakFirstWeek && season != _lastMidSeasonReportSeason)
         {
             _lastMidSeasonReportSeason = season;
@@ -1130,7 +1394,7 @@ public sealed class CareerSession
             // fee at all, semi-pro buyers are capped, and an unaffordable fee is dropped rather than shown as
             // an offer the career could never accept.
             WorldClub? buyer = HumanClubOf(offer.ToClubId);
-            if (buyer is null) continue;
+            if (buyer is null || IsClubNegotiationBlocked(buyer.Id)) continue;
             long fee = offer.Fee;
             TransferKind kind = offer.Kind;
             if (buyer.Tier >= 5)
@@ -1144,23 +1408,36 @@ public sealed class CareerSession
             }
 
             if (fee > buyer.Finances.TransferBudget || fee > buyer.Finances.Balance) continue;
+            if (buyer.Tier < 6 && buyer.Finances.WeeklyWageBudget - buyer.Finances.WeeklyWageBill <= 0L) continue;
 
             int expiresWeek = Math.Min(WorldCalendar.WeeksPerSeason, _world.Week + OfferLifetimeWeeks);
+            int messageId = _nextMessageId++;
+            ContractNegotiationState negotiation = CreateNegotiationForOffer(
+                buyer,
+                new NegotiationContext(IsRenewal: false, IsFreeAgent: !offer.FromClubId.IsValid, SuggestedWage: offer.WeeklyWage),
+                messageId);
+            string roleText = ContractNegotiationState.RoleLabel(negotiation.CurrentClubRole);
             var message = new TransferOfferMessage(
-                _nextMessageId++,
+                messageId,
                 _world.Season,
                 _world.Week,
                 $"Transfer offer: {buyer.Name}",
                 $"{buyer.Name} (tier {buyer.Tier}) want to sign you" +
                 (fee > 0L ? $" for {fee:N0}" : " on a free transfer") +
-                $", offering {offer.WeeklyWage:N0} a week. The offer expires in week {expiresWeek}.",
+                (negotiation.IsAmateur
+                    ? $" on amateur terms ({negotiation.CurrentClubSeasons} yr, {roleText})."
+                    : $", offering {negotiation.CurrentClubWage:N0}/wk for {negotiation.CurrentClubSeasons} yr ({roleText}).") +
+                $" Enter negotiations or accept by week {expiresWeek}.",
                 offer.FromClubId,
                 offer.ToClubId,
                 fee,
-                offer.WeeklyWage,
+                negotiation.CurrentClubWage,
                 kind,
                 offer.CreatedSeason,
-                expiresWeek);
+                expiresWeek,
+                negotiation.CurrentClubSeasons,
+                negotiation.CurrentClubRole,
+                negotiation);
             _inbox.Add(message);
         }
 
@@ -1357,31 +1634,54 @@ public sealed class CareerSession
         };
     }
 
+    /// <summary>
+    /// The club holding the human player's permanent registration (their parent club while on loan,
+    /// otherwise their current club), or null when unattached.
+    /// </summary>
+    private WorldClub? PermanentClub()
+    {
+        if (HumanPlayer.Contract.IsOnLoan && HumanPlayer.Contract.ParentClubId.IsValid)
+        {
+            return HumanClubOf(HumanPlayer.Contract.ParentClubId);
+        }
+
+        return HumanClub;
+    }
+
     /// <summary>True when the player's deal ends with the season being closed.</summary>
     private bool HumanContractExpiresThisSeason()
     {
-        WorldClub? club = HumanClub;
+        WorldClub? club = PermanentClub();
         if (club is null || HumanPlayer.IsRetired) return false;
         return HumanPlayer.Contract.EndSeason <= _world.Season;
     }
 
     private CareerInboxMessage AddContractRenewalOffer()
     {
-        WorldClub club = HumanClub!;
-        int seasons = RenewalContractSeasons;
-        long wage = ContractAndFinanceSystem.WageDemand(HumanPlayer, club.Tier);
+        WorldClub club = PermanentClub()!;
+        int messageId = _nextMessageId++;
+        ContractNegotiationState negotiation = CreateNegotiationForOffer(
+            club,
+            new NegotiationContext(IsRenewal: true, IsFreeAgent: false),
+            messageId);
+        string roleText = ContractNegotiationState.RoleLabel(negotiation.CurrentClubRole);
+        string wageClause = negotiation.IsAmateur
+            ? "on amateur terms"
+            : $"on {negotiation.CurrentClubWage:N0}/wk";
         var message = new ContractRenewalMessage(
-            _nextMessageId++,
+            messageId,
             _world.Season,
             _world.Week,
             $"Contract renewal: {club.Name}",
-            $"{club.Name} want to keep you. Accept to sign a {seasons}-season deal on {wage:N0} a week; " +
-            "decline and the club will decide your future at the end of the season.",
+            $"{club.Name} want to extend your contract: {negotiation.CurrentClubSeasons} season(s) {wageClause} " +
+            $"as a {roleText}. Negotiate terms, accept as-is, or decline to run down your deal into free agency.",
             club.Id,
-            seasons,
-            wage,
+            negotiation.CurrentClubSeasons,
+            negotiation.CurrentClubWage,
             _world.Season,
-            WorldCalendar.WeeksPerSeason);
+            WorldCalendar.WeeksPerSeason,
+            negotiation.CurrentClubRole,
+            negotiation);
         _inbox.Add(message);
         return message;
     }
@@ -1426,24 +1726,7 @@ public sealed class CareerSession
             }
         }
 
-        _history.AddSeason(new CareerSeasonRecord
-        {
-            Season = finishedSeason,
-            ClubId = club?.Id ?? ClubId.None,
-            ClubName = club?.Name ?? "Free agent",
-            Tier = seasonEndTier,
-            Appearances = stats.Appearances,
-            Starts = stats.Starts,
-            SubstituteAppearances = stats.SubstituteAppearances,
-            MinutesPlayed = stats.MinutesPlayed,
-            Goals = stats.Goals,
-            Assists = stats.Assists,
-            YellowCards = stats.YellowCards,
-            RedCards = stats.RedCards,
-            AverageRating = stats.AverageRating,
-            Honours = honours.AsReadOnly(),
-            DivisionMovement = movement
-        });
+        ArchiveClosingSeasonStint(finishedSeason, club, seasonEndTier, honours.AsReadOnly(), movement);
 
         // The player's own moves this season, from the world's append-only transfer log.
         IReadOnlyList<TransferRecord> log = _world.TransferLog;
@@ -1520,6 +1803,7 @@ public sealed class CareerSession
         _lastMidSeasonReportSeason = -1;
         _lastCupRoundSeen = 0;
         _injuryNotified = false;
+        InitializeCurrentStint();
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -1624,28 +1908,9 @@ public sealed class CareerSession
             data.Messages.Add(ToSave(_inbox.Messages[index]));
         }
 
-        for (int index = 0; index < _history.Seasons.Count; index++)
-        {
-            CareerSeasonRecord season = _history.Seasons[index];
-            data.Seasons.Add(new CareerSeasonSave
-            {
-                Season = season.Season,
-                ClubId = season.ClubId.Value,
-                ClubName = season.ClubName,
-                Tier = season.Tier,
-                Appearances = season.Appearances,
-                Starts = season.Starts,
-                SubstituteAppearances = season.SubstituteAppearances,
-                MinutesPlayed = season.MinutesPlayed,
-                Goals = season.Goals,
-                Assists = season.Assists,
-                YellowCards = season.YellowCards,
-                RedCards = season.RedCards,
-                AverageRating = season.AverageRating,
-                Honours = ToArray(season.Honours),
-                DivisionMovement = season.DivisionMovement
-            });
-        }
+        CaptureHistoryToSave(data);
+        CaptureTrialsAndMobilityToSave(data);
+        CaptureNegotiationsToSave(data);
 
         for (int index = 0; index < _history.Transfers.Count; index++)
         {
@@ -1696,7 +1961,7 @@ public sealed class CareerSession
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentNullException.ThrowIfNull(data);
-        if (data.SchemaVersion != 1)
+        if (data.SchemaVersion is < 1 or > CareerSaveData.CurrentSchemaVersion)
         {
             throw new InvalidOperationException($"Unsupported career save schema version {data.SchemaVersion}.");
         }
@@ -1749,28 +2014,9 @@ public sealed class CareerSession
             if (message.Id >= session._nextMessageId) session._nextMessageId = message.Id + 1;
         }
 
-        for (int index = 0; index < data.Seasons.Count; index++)
-        {
-            CareerSeasonSave saved = data.Seasons[index];
-            session._history.AddSeason(new CareerSeasonRecord
-            {
-                Season = saved.Season,
-                ClubId = new ClubId(saved.ClubId),
-                ClubName = saved.ClubName ?? string.Empty,
-                Tier = saved.Tier,
-                Appearances = saved.Appearances,
-                Starts = saved.Starts,
-                SubstituteAppearances = saved.SubstituteAppearances,
-                MinutesPlayed = saved.MinutesPlayed,
-                Goals = saved.Goals,
-                Assists = saved.Assists,
-                YellowCards = saved.YellowCards,
-                RedCards = saved.RedCards,
-                AverageRating = saved.AverageRating,
-                Honours = saved.Honours ?? Array.Empty<string>(),
-                DivisionMovement = saved.DivisionMovement ?? string.Empty
-            });
-        }
+        session.RestoreHistoryFromSave(data);
+        session.RestoreTrialsAndMobilityFromSave(data);
+        session.RestoreNegotiationsFromSave(data);
 
         for (int index = 0; index < data.Transfers.Count; index++)
         {
@@ -1824,6 +2070,9 @@ public sealed class CareerSession
                 save.Fee = transfer.Fee;
                 save.WeeklyWage = transfer.WeeklyWage;
                 save.OfferKind = (int)transfer.OfferKind;
+                save.Seasons = transfer.Seasons;
+                save.RolePromise = (int)transfer.RolePromise;
+                save.Negotiation = ToNegotiationSave(transfer.Negotiation);
                 break;
 
             case LoanOfferMessage loan:
@@ -1841,6 +2090,8 @@ public sealed class CareerSession
                 save.ToClubId = renewal.ClubId.Value;
                 save.Seasons = renewal.Seasons;
                 save.WeeklyWage = renewal.WeeklyWage;
+                save.RolePromise = (int)renewal.RolePromise;
+                save.Negotiation = ToNegotiationSave(renewal.Negotiation);
                 break;
 
             case ManagerFeedbackMessage feedback:
@@ -1887,7 +2138,12 @@ public sealed class CareerSession
             CareerInboxKind.TransferOffer => new TransferOfferMessage(
                 save.Id, save.Season, save.Week, save.Subject ?? string.Empty, save.Body ?? string.Empty,
                 new ClubId(save.FromClubId), new ClubId(save.ToClubId), save.Fee, save.WeeklyWage,
-                (TransferKind)save.OfferKind, save.ExpiresSeason, save.ExpiresWeek),
+                (TransferKind)save.OfferKind, save.ExpiresSeason, save.ExpiresWeek,
+                save.Seasons > 0 ? save.Seasons : RenewalContractSeasons,
+                Enum.IsDefined((SquadRolePromise)save.RolePromise)
+                    ? (SquadRolePromise)save.RolePromise
+                    : SquadRolePromise.Rotation,
+                FromNegotiationSave(save.Negotiation)),
 
             CareerInboxKind.LoanOffer => new LoanOfferMessage(
                 save.Id, save.Season, save.Week, save.Subject ?? string.Empty, save.Body ?? string.Empty,
@@ -1900,7 +2156,11 @@ public sealed class CareerSession
 
             CareerInboxKind.ContractRenewal => new ContractRenewalMessage(
                 save.Id, save.Season, save.Week, save.Subject ?? string.Empty, save.Body ?? string.Empty,
-                new ClubId(save.ToClubId), save.Seasons, save.WeeklyWage, save.ExpiresSeason, save.ExpiresWeek),
+                new ClubId(save.ToClubId), save.Seasons, save.WeeklyWage, save.ExpiresSeason, save.ExpiresWeek,
+                Enum.IsDefined((SquadRolePromise)save.RolePromise)
+                    ? (SquadRolePromise)save.RolePromise
+                    : SquadRolePromise.Rotation,
+                FromNegotiationSave(save.Negotiation)),
 
             CareerInboxKind.ManagerFeedback => new ManagerFeedbackMessage(
                 save.Id, save.Season, save.Week, save.Subject ?? string.Empty, save.Body ?? string.Empty,

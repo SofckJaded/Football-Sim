@@ -66,6 +66,47 @@ public static class Formations
         WorldRole.CentralMidfielder
     };
 
+    private static readonly PlayerPosition[] FourFourTwoPositions =
+    {
+        PlayerPosition.GK,
+        PlayerPosition.LB,
+        PlayerPosition.CB,
+        PlayerPosition.CB,
+        PlayerPosition.RB,
+        PlayerPosition.LW,
+        PlayerPosition.CM,
+        PlayerPosition.CM,
+        PlayerPosition.RW,
+        PlayerPosition.ST,
+        PlayerPosition.ST
+    };
+
+    private static readonly PlayerPosition[] FourThreeThreePositions =
+    {
+        PlayerPosition.GK,
+        PlayerPosition.LB,
+        PlayerPosition.CB,
+        PlayerPosition.CB,
+        PlayerPosition.RB,
+        PlayerPosition.CDM,
+        PlayerPosition.CM,
+        PlayerPosition.CM,
+        PlayerPosition.LW,
+        PlayerPosition.RW,
+        PlayerPosition.ST
+    };
+
+    private static readonly PlayerPosition[] BenchPositionsArray =
+    {
+        PlayerPosition.GK,
+        PlayerPosition.CB,
+        PlayerPosition.LB,
+        PlayerPosition.CM,
+        PlayerPosition.LW,
+        PlayerPosition.ST,
+        PlayerPosition.CAM
+    };
+
     /// <summary>Eleven starting roles, in shirt-number order.</summary>
     public static IReadOnlyList<WorldRole> StartingRoles(FormationKind formation) => formation switch
     {
@@ -74,8 +115,19 @@ public static class Formations
         _ => throw new ArgumentOutOfRangeException(nameof(formation))
     };
 
+    /// <summary>Eleven granular starting positions, in shirt-number order (Stage C1).</summary>
+    public static IReadOnlyList<PlayerPosition> StartingPositions(FormationKind formation) => formation switch
+    {
+        FormationKind.FourFourTwo => FourFourTwoPositions,
+        FormationKind.FourThreeThree => FourThreeThreePositions,
+        _ => throw new ArgumentOutOfRangeException(nameof(formation))
+    };
+
     /// <summary>Seven bench slots, in substitution-priority order.</summary>
     public static IReadOnlyList<WorldRole> BenchRoles() => BenchRolesArray;
+
+    /// <summary>Seven granular bench positions, in substitution-priority order (Stage C1).</summary>
+    public static IReadOnlyList<PlayerPosition> BenchPositions() => BenchPositionsArray;
 
     /// <summary>Validates that a formation's slot list is a legal XI (one keeper).</summary>
     public static bool IsValid(FormationKind formation) => formation is

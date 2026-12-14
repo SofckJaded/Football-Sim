@@ -9,7 +9,10 @@ public enum CompetitionKind
     League = 0,
 
     /// <summary>A domestic cup tie.</summary>
-    Cup = 1
+    Cup = 1,
+
+    /// <summary>A non-competitive free-agent trial scrimmage (Stage C3).</summary>
+    Trial = 2
 }
 
 /// <summary>

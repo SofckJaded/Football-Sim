@@ -434,6 +434,17 @@ public static class WorldGenerator
                 WorldPlayer player = PlayerGenerator.GenerateNpcForTier(
                     playerSeed, club.Tier, age, tacticalRole, playerId, firstName, lastName);
 
+                // Balance left and right flanks across each club's fullbacks and wingers so every club
+                // has natural cover on both sides without consuming extra RNG draws (Stage C1).
+                if (role == WorldRole.FullBack)
+                {
+                    player.InitializePositionFamiliarity(inGroup % 2 == 0 ? PlayerPosition.LB : PlayerPosition.RB);
+                }
+                else if (role == WorldRole.Winger)
+                {
+                    player.InitializePositionFamiliarity(inGroup % 2 == 0 ? PlayerPosition.LW : PlayerPosition.RW);
+                }
+
                 player.ClubId = club.Id;
                 player.TrainingFocus = trainingFocus;
 

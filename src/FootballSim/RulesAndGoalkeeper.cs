@@ -702,7 +702,7 @@ public sealed class ContactGeometrySnapshot
     private readonly Vector3[] _playerPositions;
     private readonly bool[] _playerActive;
 
-    public ContactGeometrySnapshot(int capacity = 24)
+    public ContactGeometrySnapshot(int capacity = 48)
     {
         if (capacity < 1) throw new ArgumentOutOfRangeException(nameof(capacity), capacity, "Capacity must be positive.");
         _playerIds = new int[capacity];
@@ -1568,7 +1568,12 @@ public sealed class MatchRulesEngine
         ActiveRestart = RestartKind.Kickoff;
         LastStampedRestartOrigin = RestartKind.None;
 
-        int teamSize = players.Count / 2;
+        int activeRosterCount = 0;
+        for (int i = 0; i < players.Count; i++)
+        {
+            if (!players[i].IsSubstitutedOrInjured) activeRosterCount++;
+        }
+        int teamSize = activeRosterCount / 2;
         bool assignedKickoffTaker = false;
         FootballerState? fallbackTaker = null;
 

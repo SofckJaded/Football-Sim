@@ -468,7 +468,10 @@ public static class ContractAndFinanceSystem
             }
 
             bool overWageBudget = club.Finances.WeeklyWageBill > club.Finances.WeeklyWageBudget;
-            bool renew = !overWageBudget && rng.NextBool(RenewalProbability(player));
+            // Externally managed (human career) players negotiate renewals via the career inbox; if their
+            // contract reaches expiry without a signed renewal, they run down the deal and become free agents.
+            bool externallyManaged = world.ExternallyManagedPlayers.Contains(player.Id);
+            bool renew = !externallyManaged && !overWageBudget && rng.NextBool(RenewalProbability(player));
 
             if (renew)
             {

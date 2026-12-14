@@ -147,19 +147,26 @@ public static class PlayerGenerator
         PlayerId id = default,
         string firstName = "",
         string lastName = "",
-        Footedness? preferredFootOverride = null)
+        Footedness? preferredFootOverride = null,
+        PlayerPosition? startingPosition = null)
     {
         ValidateAge(age);
         ValidateBackstory(backstory);
+        if (startingPosition is { } pos && !Enum.IsDefined(pos))
+        {
+            throw new ArgumentOutOfRangeException(nameof(startingPosition), pos, "Unknown starting position.");
+        }
 
+        bool effectiveGoalkeeper = preferGoalkeeper || startingPosition == PlayerPosition.GK;
         WorldRng rng = WorldRng.For(seed, WorldRandomStream.Talent);
 
         // Steps 1-2: the population pyramid, then the four latent aptitudes derived from it.
         float talentAnchor = RollAuthenticTalentAnchor(rng);
-        LatentAptitudes aptitudes = RollLatentAptitudes(rng, talentAnchor, preferGoalkeeper);
+        LatentAptitudes aptitudes = RollLatentAptitudes(rng, talentAnchor, effectiveGoalkeeper);
 
         return BuildPlayer(
-            rng, aptitudes, age, backstory, preferGoalkeeper, id, firstName, lastName, preferredFootOverride);
+            rng, aptitudes, age, backstory, effectiveGoalkeeper, id, firstName, lastName,
+            preferredFootOverride, startingPosition);
     }
 
     /// <summary>
@@ -191,10 +198,17 @@ public static class PlayerGenerator
         PlayerId id = default,
         string firstName = "",
         string lastName = "",
-        Footedness? preferredFootOverride = null)
+        Footedness? preferredFootOverride = null,
+        PlayerPosition? startingPosition = null)
     {
         ValidateAge(age);
         ValidateBackstory(backstory);
+        if (startingPosition is { } pos && !Enum.IsDefined(pos))
+        {
+            throw new ArgumentOutOfRangeException(nameof(startingPosition), pos, "Unknown starting position.");
+        }
+
+        bool effectiveGoalkeeper = preferGoalkeeper || startingPosition == PlayerPosition.GK;
 
         // Custom mode consumes no talent-anchor or aptitude draws: the stream starts with the first
         // ceiling, so the ceilings depend only on the supplied aptitudes plus per-seed ceiling noise.
@@ -202,7 +216,8 @@ public static class PlayerGenerator
         LatentAptitudes aptitudes = customAptitudes.Clamped();
 
         return BuildPlayer(
-            rng, aptitudes, age, backstory, preferGoalkeeper, id, firstName, lastName, preferredFootOverride);
+            rng, aptitudes, age, backstory, effectiveGoalkeeper, id, firstName, lastName,
+            preferredFootOverride, startingPosition);
     }
 
     /// <summary>
@@ -243,8 +258,12 @@ public static class PlayerGenerator
         BackstoryKind backstory = PickNpcBackstory(seed, tier);
 
         WorldPlayer player = BuildPlayer(
-            rng, aptitudes, age, backstory, preferGoalkeeper, id, firstName, lastName, preferredFootOverride: null);
+            rng, aptitudes, age, backstory, preferGoalkeeper, id, firstName, lastName,
+            preferredFootOverride: null, startingPosition: null);
         ApplyNpcRoleTilt(player, targetRole);
+        PlayerPosition npcPosition = PositionGraph.DerivePrimaryPosition(
+            targetRole, player.PreferredFoot, player.Attributes);
+        player.InitializePositionFamiliarity(npcPosition);
         return player;
     }
 
@@ -413,7 +432,8 @@ public static class PlayerGenerator
         PlayerId id,
         string firstName,
         string lastName,
-        Footedness? preferredFootOverride)
+        Footedness? preferredFootOverride,
+        PlayerPosition? startingPosition)
     {
         // Steps 3-4: ceilings then plasticities, before any backstory value is read.
         PlayerAttributeSet attributes = RollAttributes(rng, aptitudes);
@@ -431,7 +451,7 @@ public static class PlayerGenerator
         BackstoryProfile profile = BackstoryProfiles[(int)backstory];
 
         // Steps 7-8: age runway + backstory realization offsets + domain tilts -> starting Current.
-        ApplyStartingCurrent(attributes, age, profile, preferGoalkeeper);
+        ApplyStartingCurrent(attributes, age, profile, preferGoalkeeper, startingPosition);
 
         // Step 9: personality draws deliberately come after every ceiling draw.
         PersonalityTraits personality = RollPersonality(rng, profile.PersonalityDelta);
@@ -448,6 +468,15 @@ public static class PlayerGenerator
             aptitudes,
             personality,
             backstory);
+
+        if (startingPosition is { } explicitPosition)
+        {
+            player.InitializePositionFamiliarity(explicitPosition);
+        }
+        else if (preferGoalkeeper)
+        {
+            player.InitializePositionFamiliarity(PlayerPosition.GK);
+        }
 
         // Step 10: the rest of the fresh-player defaults.
         player.Visibility01 = Math.Clamp(BaseVisibility * profile.VisibilityMultiplier, 0f, 1f);
@@ -517,7 +546,11 @@ public static class PlayerGenerator
     /// A goalkeeper also gets the academy-position tilts on the two keeper skills.
     /// </summary>
     private static void ApplyStartingCurrent(
-        PlayerAttributeSet attributes, int age, BackstoryProfile profile, bool preferGoalkeeper)
+        PlayerAttributeSet attributes,
+        int age,
+        BackstoryProfile profile,
+        bool preferGoalkeeper,
+        PlayerPosition? startingPosition)
     {
         IReadOnlyList<AttributeDefinition> definitions = AttributeMetadata.AllDefinitions;
         for (int i = 0; i < definitions.Count; i++)
@@ -534,12 +567,87 @@ public static class PlayerGenerator
                 if (definition.Id == AttributeId.Goalkeeping) current += GoalkeeperCurrentTilt;
                 else if (definition.Id == AttributeId.Positioning) current += GoalkeeperPositioningTilt;
             }
+            else if (startingPosition is { } position)
+            {
+                current += StartingPositionTilt(position, definition.Id);
+            }
 
             attributes.SetCurrent(
                 definition.Id,
                 Math.Clamp(current, MinimumStartingCurrent, attributes.Ceiling(definition.Id)));
         }
     }
+
+    /// <summary>
+    /// Bounded starting-realization tilts tuned to the chosen starting position (Stage C1).
+    /// Applied only to starting Current (clamped to Ceiling); never alters latent ceilings.
+    /// </summary>
+    private static float StartingPositionTilt(PlayerPosition position, AttributeId attribute) => position switch
+    {
+        PlayerPosition.CB => attribute switch
+        {
+            AttributeId.Tackling => 4f,
+            AttributeId.Positioning => 4f,
+            AttributeId.Strength => 3f,
+            _ => 0f
+        },
+        PlayerPosition.LB or PlayerPosition.RB => attribute switch
+        {
+            AttributeId.Tackling => 3f,
+            AttributeId.Stamina => 3f,
+            AttributeId.TopSpeed => 2f,
+            AttributeId.Positioning => 2f,
+            _ => 0f
+        },
+        PlayerPosition.CDM => attribute switch
+        {
+            AttributeId.Tackling => 4f,
+            AttributeId.Positioning => 3f,
+            AttributeId.Passing => 3f,
+            AttributeId.Stamina => 2f,
+            _ => 0f
+        },
+        PlayerPosition.CM => attribute switch
+        {
+            AttributeId.Passing => 4f,
+            AttributeId.Vision => 3f,
+            AttributeId.FirstTouch => 3f,
+            AttributeId.Stamina => 2f,
+            _ => 0f
+        },
+        PlayerPosition.CAM => attribute switch
+        {
+            AttributeId.Vision => 4f,
+            AttributeId.Passing => 4f,
+            AttributeId.FirstTouch => 3f,
+            AttributeId.Dribbling => 2f,
+            _ => 0f
+        },
+        PlayerPosition.LW or PlayerPosition.RW => attribute switch
+        {
+            AttributeId.Dribbling => 4f,
+            AttributeId.TopSpeed => 3f,
+            AttributeId.Acceleration => 2f,
+            AttributeId.Passing => 2f,
+            _ => 0f
+        },
+        PlayerPosition.CF => attribute switch
+        {
+            AttributeId.Finishing => 3f,
+            AttributeId.FirstTouch => 3f,
+            AttributeId.Passing => 3f,
+            AttributeId.OffTheBall => 2f,
+            _ => 0f
+        },
+        PlayerPosition.ST => attribute switch
+        {
+            AttributeId.Finishing => 5f,
+            AttributeId.OffTheBall => 4f,
+            AttributeId.ShotPower => 2f,
+            _ => 0f
+        },
+        _ => 0f
+    };
 
     /// <summary>
     /// Step 7: the plan §4.4 age runway. Linear between the two anchors, clamped to the first anchor below

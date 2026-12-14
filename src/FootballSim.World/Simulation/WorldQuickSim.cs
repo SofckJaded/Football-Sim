@@ -62,7 +62,8 @@ public sealed record PlayerMatchLine(
     int RedCards,
     float Rating,
     float EndingStamina01,
-    float ConditionCost01);
+    float ConditionCost01,
+    PlayerPosition? PlayedPosition = null);
 
 /// <summary>One team's aggregate match statistics.</summary>
 /// <param name="PossessionPercent">Possession percentage; the two sides always sum to 100.</param>

@@ -86,6 +86,10 @@ internal static class CareerTestHarness
                     session.ResolveHumanMatchViaQuickSim();
                     break;
 
+                case CareerEventKind.TrialMatchday:
+                    session.ResolveTrialMatchViaQuickSim(halfDurationSeconds: 120f);
+                    break;
+
                 case CareerEventKind.InboxAction:
                     Answer(session, result.Message!, policy);
                     break;
@@ -554,12 +558,20 @@ internal static class CareerTestHarness
             writer.Write(season.ClubId.Value);
             writer.Write(season.ClubName);
             writer.Write(season.Tier);
+            writer.Write((int)season.PrimaryPosition);
             writer.Write(season.Appearances);
             writer.Write(season.Starts);
             writer.Write(season.SubstituteAppearances);
             writer.Write(season.MinutesPlayed);
             writer.Write(season.Goals);
             writer.Write(season.Assists);
+            writer.Write(season.Shots);
+            writer.Write(season.ShotsOnTarget);
+            writer.Write(season.PassesAttempted);
+            writer.Write(season.PassesCompleted);
+            writer.Write(season.Tackles);
+            writer.Write(season.Saves);
+            writer.Write(season.CleanSheets);
             writer.Write(season.YellowCards);
             writer.Write(season.RedCards);
             writer.Write(Bits(season.AverageRating));
@@ -567,6 +579,14 @@ internal static class CareerTestHarness
             writer.Write(season.Honours.Count);
             for (int honour = 0; honour < season.Honours.Count; honour++) writer.Write(season.Honours[honour]);
         }
+
+        writer.Write(session.History.StintsPlayed);
+        for (int index = 0; index < session.History.Stints.Count; index++)
+        {
+            WriteStint(writer, session.History.Stints[index]);
+        }
+
+        WriteStint(writer, session.CurrentStintSnapshot());
 
         writer.Write(session.History.Transfers.Count);
         for (int index = 0; index < session.History.Transfers.Count; index++)
@@ -587,6 +607,42 @@ internal static class CareerTestHarness
         var keys = new List<WorldRandomStream>(states.Keys);
         keys.Sort(static (left, right) => ((int)left).CompareTo((int)right));
         for (int index = 0; index < keys.Count; index++) yield return (keys[index], states[keys[index]]);
+    }
+
+    private static void WriteStint(BinaryWriter writer, CareerStintRecord stint)
+    {
+        writer.Write(stint.Season);
+        writer.Write(stint.StintIndex);
+        writer.Write(stint.ClubId.Value);
+        writer.Write(stint.ClubName);
+        writer.Write(stint.Tier);
+        writer.Write((int)stint.PrimaryPosition);
+        WriteStatLine(writer, stint.League);
+        WriteStatLine(writer, stint.DomesticCup);
+        WriteStatLine(writer, stint.International);
+        writer.Write(stint.DivisionMovement);
+        writer.Write(stint.Honours.Count);
+        for (int honour = 0; honour < stint.Honours.Count; honour++) writer.Write(stint.Honours[honour]);
+    }
+
+    private static void WriteStatLine(BinaryWriter writer, CompetitionStatLine stats)
+    {
+        writer.Write(stats.Appearances);
+        writer.Write(stats.Starts);
+        writer.Write(stats.SubstituteAppearances);
+        writer.Write(stats.MinutesPlayed);
+        writer.Write(stats.Goals);
+        writer.Write(stats.Assists);
+        writer.Write(stats.Shots);
+        writer.Write(stats.ShotsOnTarget);
+        writer.Write(stats.PassesAttempted);
+        writer.Write(stats.PassesCompleted);
+        writer.Write(stats.Tackles);
+        writer.Write(stats.Saves);
+        writer.Write(stats.CleanSheets);
+        writer.Write(stats.YellowCards);
+        writer.Write(stats.RedCards);
+        writer.Write(Bits(stats.RatingSum));
     }
 
     private static int Bits(float value) => BitConverter.SingleToInt32Bits(value);

@@ -88,8 +88,28 @@ public sealed record CareerConfig
     /// <summary>Academy/backstory preset; it changes realization, tilts and personality, never a ceiling.</summary>
     public BackstoryKind Backstory { get; init; } = BackstoryKind.LocalClubYouth;
 
-    /// <summary>True when the career player is created as a goalkeeper.</summary>
-    public bool PreferGoalkeeper { get; init; }
+    private readonly PlayerPosition _startingPosition = PlayerPosition.ST;
+
+    /// <summary>Chosen starting position (Stage C1; defaults to <see cref="PlayerPosition.ST"/>).</summary>
+    public PlayerPosition StartingPosition
+    {
+        get => _startingPosition;
+        init => _startingPosition = value;
+    }
+
+    /// <summary>
+    /// True when the career player is created as a goalkeeper (<see cref="StartingPosition"/> is
+    /// <see cref="PlayerPosition.GK"/>). Kept for backward compatibility with legacy configs and tests.
+    /// </summary>
+    public bool PreferGoalkeeper
+    {
+        get => _startingPosition == PlayerPosition.GK;
+        init
+        {
+            if (value) _startingPosition = PlayerPosition.GK;
+            else if (_startingPosition == PlayerPosition.GK) _startingPosition = PlayerPosition.ST;
+        }
+    }
 
     /// <summary>Custom-mode aptitudes picked with the sliders (overrides <see cref="Potential"/> when set).</summary>
     public LatentAptitudes? CustomAptitudes { get; init; }
@@ -150,6 +170,12 @@ public sealed record CareerConfig
         if (!Enum.IsDefined(Backstory))
         {
             throw new ArgumentOutOfRangeException(nameof(Backstory), Backstory, "Unknown backstory.");
+        }
+
+        if (!Enum.IsDefined(StartingPosition))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(StartingPosition), StartingPosition, "Unknown starting position.");
         }
 
         if (!Enum.IsDefined(InitialTrainingFocus))

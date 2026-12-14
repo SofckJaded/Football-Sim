@@ -219,7 +219,8 @@ public static class GrowthEngine
         TrainingFocus focus,
         int matchMinutesThisWeek,
         float averageMatchRatingThisWeek,
-        WorldRng rng)
+        WorldRng rng,
+        bool playedRetrainingPositionThisWeek = false)
     {
         ArgumentNullException.ThrowIfNull(player);
         ArgumentNullException.ThrowIfNull(rng);
@@ -420,6 +421,9 @@ public static class GrowthEngine
         {
             player.Form01 = player.Form.Form01(SoftCeilingNudgeFormWindow);
         }
+
+        // 11. Position retraining familiarity progression (Stage C1; consumes zero RNG draws).
+        AdvancePositionRetraining(player, environment, matchMinutesThisWeek, playedRetrainingPositionThisWeek, injured);
 
         int attributesImproved = 0;
         for (int i = 0; i < AttributeMetadata.Count; i++)
@@ -757,6 +761,46 @@ public static class GrowthEngine
                 nameof(averageMatchRatingThisWeek),
                 averageMatchRatingThisWeek,
                 "A player with match minutes needs a rating between 4.0 and 10.0.");
+        }
+    }
+
+    /// <summary>
+    /// Weekly position retraining familiarity progression (Stage C1).
+    /// Increases familiarity of <see cref="WorldPlayer.RetrainingTarget"/> by +6..10 pts/week scaled by
+    /// <see cref="PersonalityTraits.WorkEthic"/> and club <see cref="TrainingEnvironment.CoachingQuality01"/>,
+    /// plus a +4 bonus when playing competitive minutes in that position. Also lets a newly promoted
+    /// primary position climb to 100 over subsequent matches. Consumes zero RNG draws.
+    /// </summary>
+    private static void AdvancePositionRetraining(
+        WorldPlayer player,
+        in TrainingEnvironment environment,
+        int matchMinutesThisWeek,
+        bool playedRetrainingPositionThisWeek,
+        bool injured)
+    {
+        if (player.RetrainingTarget is { } target && PositionGraph.CanRetrain(player.PrimaryPosition, target))
+        {
+            float workEthic01 = Math.Clamp(player.Personality.WorkEthic / 100f, 0f, 1f);
+            float weeklyBase = 6f + 4f * workEthic01; // 6..10 pts/week
+            float gain = weeklyBase * environment.CoachingQuality01;
+            if (injured) gain *= 0.25f;
+            if (!injured && matchMinutesThisWeek > 0 && playedRetrainingPositionThisWeek)
+            {
+                gain += 4f;
+            }
+
+            player.SetPositionFamiliarity(target, player.FamiliarityOf(target) + gain);
+        }
+
+        // A newly confirmed PrimaryPosition starts at its learned familiarity (>= 85) and rises to 100
+        // over subsequent competitive matches.
+        if (!injured && matchMinutesThisWeek > 0)
+        {
+            float primaryFam = player.FamiliarityOf(player.PrimaryPosition);
+            if (primaryFam < 100f)
+            {
+                player.SetPositionFamiliarity(player.PrimaryPosition, primaryFam + 4f);
+            }
         }
     }
 }

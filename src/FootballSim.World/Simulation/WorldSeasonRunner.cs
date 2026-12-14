@@ -171,6 +171,9 @@ public sealed class WorldSeasonRunner
     /// <summary>Players whose training focus belongs to a frontend (the career human), never auto-derived.</summary>
     private readonly HashSet<PlayerId> _manualTrainingFocus = new();
 
+    private PlayerId _observedPlayerId;
+    private Action<PlayerMatchLine, bool, int, CompetitionKind>? _observedPlayerLineCallback;
+
     private int _focusSeason = -1;
     private int _injuriesThisSeason;
     private int _yellowCardsThisSeason;
@@ -191,6 +194,18 @@ public sealed class WorldSeasonRunner
 
     /// <summary>The world this runner mutates.</summary>
     public WorldState World => _world;
+
+    /// <summary>
+    /// Registers a per-match observer for one player (used by <c>CareerSession</c> to maintain the live
+    /// per-stint and per-competition accumulator in lockstep with <see cref="WorldPlayer.CurrentSeason"/>).
+    /// </summary>
+    internal void ObservePlayerMatchLines(
+        PlayerId playerId, Action<PlayerMatchLine, bool, int, CompetitionKind> callback)
+    {
+        ArgumentNullException.ThrowIfNull(callback);
+        _observedPlayerId = playerId;
+        _observedPlayerLineCallback = callback;
+    }
 
     /// <summary>
     /// Registers an externally resolved result (the human's own match, W4/W5) for a fixture the runner would
@@ -385,7 +400,7 @@ public sealed class WorldSeasonRunner
                 if (TryTakeExternalResult(fixture, out ExternalMatchResult? external))
                 {
                     fixture.RecordLeagueResult(external.Result.HomeGoals, external.Result.AwayGoals);
-                    ApplyResult(external.Result, external.HomeLineup, external.AwayLineup);
+                    ApplyResult(external.Result, external.HomeLineup, external.AwayLineup, CompetitionKind.League);
                     leagueMatches++;
                     goals += external.Result.HomeGoals + external.Result.AwayGoals;
                     continue;
@@ -393,7 +408,7 @@ public sealed class WorldSeasonRunner
 
                 QuickSimResult result = SimulateFixture(fixture, out SelectedLineup homeLineup, out SelectedLineup awayLineup);
                 fixture.RecordLeagueResult(result.HomeGoals, result.AwayGoals);
-                ApplyResult(result, homeLineup, awayLineup);
+                ApplyResult(result, homeLineup, awayLineup, CompetitionKind.League);
                 leagueMatches++;
                 goals += result.HomeGoals + result.AwayGoals;
             }
@@ -415,7 +430,7 @@ public sealed class WorldSeasonRunner
                         external.Result.AwayGoals,
                         external.Result.HomePenaltyGoals,
                         external.Result.AwayPenaltyGoals);
-                    ApplyResult(external.Result, external.HomeLineup, external.AwayLineup);
+                    ApplyResult(external.Result, external.HomeLineup, external.AwayLineup, CompetitionKind.Cup);
                     cupTies++;
                     goals += external.Result.HomeGoals + external.Result.AwayGoals;
                     continue;
@@ -425,7 +440,7 @@ public sealed class WorldSeasonRunner
                     tie.Fixture, out SelectedLineup homeLineup, out SelectedLineup awayLineup);
                 tie.Fixture.RecordCupResult(
                     result.HomeGoals, result.AwayGoals, result.HomePenaltyGoals, result.AwayPenaltyGoals);
-                ApplyResult(result, homeLineup, awayLineup);
+                ApplyResult(result, homeLineup, awayLineup, CompetitionKind.Cup);
                 cupTies++;
                 goals += result.HomeGoals + result.AwayGoals;
             }
@@ -538,7 +553,7 @@ public sealed class WorldSeasonRunner
             playoffWinnerWasHigher[tie.BoundaryTier] = winner == tie.HigherDivisionClubId;
 
             // Same application rules as a normal match, but a play-off is not a season fixture.
-            ApplyResult(result, homeLineup, awayLineup);
+            ApplyResult(result, homeLineup, awayLineup, CompetitionKind.League);
         }
 
         IReadOnlyList<DivisionMove> moves = StandingsCalculator.ApplyPromotionAndRelegation(
@@ -653,27 +668,43 @@ public sealed class WorldSeasonRunner
     private void RunGrowthTick()
     {
         WorldRng growthRng = _world.Stream(WorldRandomStream.Growth);
+        var soloTraining = new TrainingEnvironment(6, 0.75f, 2);
         foreach (WorldPlayer player in _world.Players.All)
         {
-            // Free agents do not train at a club; the v1 world has none, but the guard keeps the tick total.
-            if (!player.ClubId.IsValid) continue;
-            if (!_world.Clubs.TryGet(player.ClubId, out WorldClub? club) || club is null) continue;
+            TrainingEnvironment environment;
+            if (!player.ClubId.IsValid)
+            {
+                // Unattached career players train individually at modest solo coaching quality (Stage C3).
+                if (player.IsRetired || !_world.ExternallyManagedPlayers.Contains(player.Id)) continue;
+                environment = soloTraining;
+            }
+            else if (!_world.Clubs.TryGet(player.ClubId, out WorldClub? club) || club is null)
+            {
+                continue;
+            }
+            else
+            {
+                environment = club.TrainingEnvironment;
+            }
 
             int minutesThisWeek = 0;
             float averageRatingThisWeek = 0f;
+            bool playedRetrainingPosition = false;
             if (_weekLoads.TryGetValue(player.Id, out WeeklyLoad load))
             {
                 minutesThisWeek = load.Minutes;
                 if (load.Appearances > 0) averageRatingThisWeek = load.RatingSum / load.Appearances;
+                playedRetrainingPosition = load.PlayedRetrainingPosition;
             }
 
             GrowthEngine.AdvanceWeek(
                 player,
-                club.TrainingEnvironment,
+                environment,
                 player.TrainingFocus,
                 minutesThisWeek,
                 averageRatingThisWeek,
-                growthRng);
+                growthRng,
+                playedRetrainingPosition);
         }
     }
 
@@ -766,10 +797,13 @@ public sealed class WorldSeasonRunner
     /// and a promotion/relegation play-off records nothing at all.
     /// </summary>
     private void ApplyResult(
-        QuickSimResult result, SelectedLineup homeLineup, SelectedLineup awayLineup)
+        QuickSimResult result,
+        SelectedLineup homeLineup,
+        SelectedLineup awayLineup,
+        CompetitionKind competition)
     {
-        ApplyTeamLines(homeLineup, result.HomePlayers);
-        ApplyTeamLines(awayLineup, result.AwayPlayers);
+        ApplyTeamLines(homeLineup, result.HomePlayers, result.AwayGoals, competition, result.Substitutions, isHome: true);
+        ApplyTeamLines(awayLineup, result.AwayPlayers, result.HomeGoals, competition, result.Substitutions, isHome: false);
         ApplyInjuries(result);
         ApplyManagerResult(result, homeLineup, awayLineup);
     }
@@ -778,7 +812,13 @@ public sealed class WorldSeasonRunner
     /// Records one side's match lines: rolling form, this season's counters, condition, discipline and the
     /// weekly growth accumulation. A red card additionally suspends the player (see the class remarks).
     /// </summary>
-    private void ApplyTeamLines(SelectedLineup lineup, IReadOnlyList<PlayerMatchLine> lines)
+    private void ApplyTeamLines(
+        SelectedLineup lineup,
+        IReadOnlyList<PlayerMatchLine> lines,
+        int goalsConceded,
+        CompetitionKind competition,
+        IReadOnlyList<SubstitutionEvent> substitutions,
+        bool isHome)
     {
         for (int index = 0; index < lines.Count; index++)
         {
@@ -796,13 +836,20 @@ public sealed class WorldSeasonRunner
             stats.Goals += line.Goals;
             stats.Assists += line.Assists;
             stats.Shots += line.Shots;
+            stats.ShotsOnTarget += line.ShotsOnTarget;
             stats.PassesAttempted += line.PassesAttempted;
             stats.PassesCompleted += line.PassesCompleted;
             stats.Tackles += line.Tackles;
             stats.Saves += line.Saves;
+            if (line.Minutes >= 60 && goalsConceded == 0) stats.CleanSheets++;
             stats.YellowCards += line.YellowCards;
             stats.RedCards += line.RedCards;
             stats.RatingSum += line.Rating;
+
+            if (line.PlayerId == _observedPlayerId && _observedPlayerLineCallback is not null)
+            {
+                _observedPlayerLineCallback(line, started, goalsConceded, competition);
+            }
 
             if (line.YellowCards > 0) _yellowCardsThisSeason += line.YellowCards;
             if (line.RedCards > 0)
@@ -821,8 +868,64 @@ public sealed class WorldSeasonRunner
             load.Appearances += 1;
             load.RatingSum += line.Rating;
             load.EndingCondition01 = line.EndingStamina01;
+            if (line.Minutes > 0 && player.RetrainingTarget is { } retrainingTarget)
+            {
+                if (PlayedInPosition(line, lineup, substitutions, isHome, retrainingTarget))
+                {
+                    load.PlayedRetrainingPosition = true;
+                }
+            }
             _weekLoads[player.Id] = load;
         }
+    }
+
+    private static bool PlayedInPosition(
+        PlayerMatchLine line,
+        SelectedLineup lineup,
+        IReadOnlyList<SubstitutionEvent> substitutions,
+        bool isHome,
+        PlayerPosition targetPosition)
+    {
+        if (line.PlayedPosition is { } explicitPosition)
+        {
+            return explicitPosition == targetPosition;
+        }
+
+        int slot = ResolveFormationSlot(lineup.StartingXI, substitutions, isHome, line.PlayerId);
+        if (slot < 0) return false;
+
+        IReadOnlyList<PlayerPosition> slotPositions = Formations.StartingPositions(lineup.Formation);
+        return slot < slotPositions.Count && slotPositions[slot] == targetPosition;
+    }
+
+    private static int ResolveFormationSlot(
+        IReadOnlyList<PlayerId> startingXi,
+        IReadOnlyList<SubstitutionEvent> substitutions,
+        bool isHome,
+        PlayerId playerId)
+    {
+        PlayerId current = playerId;
+        for (int hop = 0; hop < 8; hop++)
+        {
+            int startSlot = IndexOfPlayer(startingXi, current);
+            if (startSlot >= 0) return startSlot;
+
+            bool foundSub = false;
+            for (int i = 0; i < substitutions.Count; i++)
+            {
+                SubstitutionEvent sub = substitutions[i];
+                if (sub.IsHome == isHome && sub.OnPlayerId == current && sub.OffPlayerId != current)
+                {
+                    current = sub.OffPlayerId;
+                    foundSub = true;
+                    break;
+                }
+            }
+
+            if (!foundSub) break;
+        }
+
+        return -1;
     }
 
     /// <summary>
@@ -978,5 +1081,18 @@ public sealed class WorldSeasonRunner
 
         /// <summary>Stamina the player's last match of the week left him.</summary>
         public float EndingCondition01;
+
+        /// <summary>True when the player played competitive minutes in his active retraining position.</summary>
+        public bool PlayedRetrainingPosition;
+    }
+
+    private static int IndexOfPlayer(IReadOnlyList<PlayerId> playerIds, PlayerId playerId)
+    {
+        for (int i = 0; i < playerIds.Count; i++)
+        {
+            if (playerIds[i] == playerId) return i;
+        }
+
+        return -1;
     }
 }

@@ -503,6 +503,29 @@ public static class IdentityEvaluator
         return Math.Clamp(score, 0f, 100f);
     }
 
+    /// <summary>
+    /// Familiarity multiplier applied to positional suitability: <c>0.72 + 0.28 * (familiarity / 100)</c>
+    /// so managers respect natural positions and flank side without making unfamiliar players completely
+    /// unselectable in emergencies (Stage C1).
+    /// </summary>
+    public static float FamiliarityFactor(WorldPlayer player, PlayerPosition position)
+    {
+        ArgumentNullException.ThrowIfNull(player);
+        float familiarity = player.FamiliarityOf(position);
+        return 0.72f + 0.28f * (familiarity / 100f);
+    }
+
+    /// <summary>
+    /// Suitability (0..100) for a concrete <see cref="PlayerPosition"/>: functional role suitability
+    /// weighted by <see cref="FamiliarityFactor"/> (Stage C1).
+    /// </summary>
+    public static float Suitability(WorldPlayer player, PlayerPosition position)
+    {
+        ArgumentNullException.ThrowIfNull(player);
+        float roleScore = Suitability(player, PositionGraph.ToWorldRole(position));
+        return Math.Clamp(roleScore * FamiliarityFactor(player, position), 0f, 100f);
+    }
+
     /// <summary>Maps a world role onto the match engine's role vocabulary.</summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="role"/> is not a defined world role.</exception>
     public static TacticalRole ToTacticalRole(WorldRole role) => role switch

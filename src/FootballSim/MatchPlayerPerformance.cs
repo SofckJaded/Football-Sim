@@ -14,7 +14,15 @@ namespace FootballSim;
 public sealed class MatchPlayerPerformance
 {
     internal MatchPlayerPerformance(
-        int playerId, TeamId team, int shirtNumber, TacticalRole role, string name, float startingStamina01)
+        int playerId,
+        TeamId team,
+        int shirtNumber,
+        TacticalRole role,
+        string name,
+        float startingStamina01,
+        bool isStarter = true,
+        float minuteEntered = 0f,
+        int? externalId = null)
     {
         PlayerId = playerId;
         Team = team;
@@ -23,6 +31,9 @@ public sealed class MatchPlayerPerformance
         Name = name ?? string.Empty;
         StartingStamina01 = startingStamina01;
         EndingStamina01 = startingStamina01;
+        IsStarter = isStarter;
+        MinuteEntered = minuteEntered;
+        ExternalId = externalId;
     }
 
     /// <summary>Engine player id (home 1..PlayersPerTeam, away PlayersPerTeam+1..2*PlayersPerTeam).</summary>
@@ -39,6 +50,9 @@ public sealed class MatchPlayerPerformance
 
     /// <summary>Bridge-supplied display name, or empty for a generated squad.</summary>
     public string Name { get; }
+
+    /// <summary>Optional external world player id supplied via <see cref="MatchPlayerSpec.ExternalId"/>.</summary>
+    public int? ExternalId { get; }
 
     /// <summary>Goals credited to the player (own goals are not goals for the defender).</summary>
     public int Goals { get; internal set; }
@@ -76,6 +90,15 @@ public sealed class MatchPlayerPerformance
     /// <summary>Stamina/freshness at full time (0..1).</summary>
     public float EndingStamina01 { get; internal set; }
 
+    /// <summary>True when the player began the match in the starting XI; false for substitutes.</summary>
+    public bool IsStarter { get; }
+
+    /// <summary>Match minute at which the player entered the pitch (0 for starters).</summary>
+    public float MinuteEntered { get; }
+
+    /// <summary>Match minute at which the player was substituted off, or null if not subbed off.</summary>
+    public float? MinuteExited { get; internal set; }
+
     /// <summary>Match minutes the player was on the pitch for (from the match clock).</summary>
     public float MinutesPlayed { get; internal set; }
 
@@ -105,7 +128,7 @@ public sealed class MatchPlayerPerformanceTracker
     /// <summary>Ticks within which a completed pass into the scorer still counts as an assist.</summary>
     public const int AssistWindowTicks = 600;
 
-    private readonly MatchPlayerPerformance?[] _byId;
+    private readonly List<MatchPlayerPerformance?> _byId;
     private readonly List<MatchPlayerPerformance> _players;
     private int _appliedEventCount;
     private bool _captured;
@@ -134,25 +157,64 @@ public sealed class MatchPlayerPerformanceTracker
             if (players[index].Id > highestId) highestId = players[index].Id;
         }
 
-        _byId = new MatchPlayerPerformance?[highestId + 1];
+        _byId = new List<MatchPlayerPerformance?>(highestId + 1);
+        for (int index = 0; index <= highestId; index++) _byId.Add(null);
+
         _players = new List<MatchPlayerPerformance>(players.Count);
         for (int index = 0; index < players.Count; index++)
         {
             FootballerState player = players[index];
             var row = new MatchPlayerPerformance(
-                player.Id, player.Team, player.ShirtNumber, player.Role, string.Empty, player.Stamina01);
+                player.Id, player.Team, player.ShirtNumber, player.Role, string.Empty, player.Stamina01,
+                isStarter: true, minuteEntered: 0f);
             _byId[player.Id] = row;
             _players.Add(row);
         }
     }
 
-    /// <summary>Every tracked player, in squad order (home first, then away).</summary>
+    /// <summary>Every tracked player, in squad order (home starters, away starters, then entered substitutes).</summary>
     public IReadOnlyList<MatchPlayerPerformance> Players => _players;
 
     /// <summary>Looks one player's line up by engine id, or null for an id outside the match.</summary>
     /// <param name="playerId">Engine player id.</param>
     public MatchPlayerPerformance? Get(int playerId) =>
-        playerId >= 0 && playerId < _byId.Length ? _byId[playerId] : null;
+        playerId >= 0 && playerId < _byId.Count ? _byId[playerId] : null;
+
+    /// <summary>
+    /// Registers a substitute who entered the pitch mid-match (Stage C5).
+    /// </summary>
+    internal void RegisterSubstitute(FootballerState incoming, string name, float minuteEntered, int? externalId = null)
+    {
+        ArgumentNullException.ThrowIfNull(incoming);
+        while (_byId.Count <= incoming.Id) _byId.Add(null);
+
+        var row = new MatchPlayerPerformance(
+            incoming.Id,
+            incoming.Team,
+            incoming.ShirtNumber,
+            incoming.Role,
+            name,
+            incoming.Stamina01,
+            isStarter: false,
+            minuteEntered: MathF.Max(0f, minuteEntered),
+            externalId: externalId);
+        _byId[incoming.Id] = row;
+        _players.Add(row);
+    }
+
+    /// <summary>
+    /// Records the exit minute and ending stamina for a player substituted off mid-match (Stage C5).
+    /// </summary>
+    internal void MarkSubstitutedOut(int playerId, float endingStamina01, float minuteExited)
+    {
+        MatchPlayerPerformance? row = Get(playerId);
+        if (row is null || row.MinuteExited.HasValue) return;
+
+        float clampedExit = MathF.Max(row.MinuteEntered, minuteExited);
+        row.MinuteExited = clampedExit;
+        row.EndingStamina01 = endingStamina01;
+        row.MinutesPlayed = MathF.Max(0f, clampedExit - row.MinuteEntered);
+    }
 
     /// <summary>
     /// Applies one tick's executed contacts to the per-player counters. Call it once per tick with the same
@@ -266,13 +328,10 @@ public sealed class MatchPlayerPerformanceTracker
             FootballerState player = players[index];
             MatchPlayerPerformance? row = Get(player.Id);
             if (row is null) continue;
-            row.EndingStamina01 = player.Stamina01;
+            if (row.MinuteExited.HasValue) continue;
 
-            // Every engine squad member starts the match (the engine models no substitutions), so match
-            // minutes are the clock for everyone. A sent-off player's real minutes are shorter, but the
-            // engine does not record the dismissal time, and treating a red card as "did not play" would be
-            // wrong in the other direction: he did take the field.
-            row.MinutesPlayed = minutes;
+            row.EndingStamina01 = player.Stamina01;
+            row.MinutesPlayed = MathF.Max(0f, minutes - row.MinuteEntered);
         }
     }
 

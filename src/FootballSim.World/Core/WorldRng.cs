@@ -54,7 +54,13 @@ public enum WorldRandomStream
     Career = 13,
 
     /// <summary>Diagnostics and audit sampling. Must never feed a simulated outcome.</summary>
-    Diagnostics = 14
+    Diagnostics = 14,
+
+    /// <summary>Free-agent discovery, trial match seeds, and trial applications (Stage C3).</summary>
+    Trials = 15,
+
+    /// <summary>Interactive contract negotiations: patience, counter-offer variance, and club stance (Stage C4).</summary>
+    Negotiations = 16
 }
 
 /// <summary>

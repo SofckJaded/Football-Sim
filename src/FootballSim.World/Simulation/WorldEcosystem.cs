@@ -582,10 +582,12 @@ public sealed class WorldEcosystem : IWorldWeekSystem
         Goals = source.Goals,
         Assists = source.Assists,
         Shots = source.Shots,
+        ShotsOnTarget = source.ShotsOnTarget,
         PassesAttempted = source.PassesAttempted,
         PassesCompleted = source.PassesCompleted,
         Tackles = source.Tackles,
         Saves = source.Saves,
+        CleanSheets = source.CleanSheets,
         YellowCards = source.YellowCards,
         RedCards = source.RedCards,
         RatingSum = source.RatingSum

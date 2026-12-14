@@ -176,7 +176,7 @@ public sealed class CoachReportMessage : CareerInboxMessage
     public IReadOnlyList<string> Sentences { get; }
 }
 
-/// <summary>A permanent or free transfer offer from another club (accept/decline).</summary>
+/// <summary>A permanent or free transfer offer from another club (accept/negotiate/decline).</summary>
 public sealed class TransferOfferMessage : CareerInboxMessage
 {
     /// <summary>Creates a transfer-offer message.</summary>
@@ -192,12 +192,16 @@ public sealed class TransferOfferMessage : CareerInboxMessage
         long weeklyWage,
         TransferKind offerKind,
         int expiresSeason,
-        int expiresWeek)
+        int expiresWeek,
+        int seasons = 2,
+        SquadRolePromise rolePromise = SquadRolePromise.Rotation,
+        ContractNegotiationState? negotiation = null)
         : base(id, season, week, subject, body, expiresSeason, expiresWeek)
     {
         if (!toClubId.IsValid) throw new ArgumentOutOfRangeException(nameof(toClubId), "An offer needs a club.");
         if (fee < 0L) throw new ArgumentOutOfRangeException(nameof(fee));
         if (weeklyWage < 0L) throw new ArgumentOutOfRangeException(nameof(weeklyWage));
+        if (seasons < 1) throw new ArgumentOutOfRangeException(nameof(seasons));
         if (offerKind is not (TransferKind.Permanent or TransferKind.Free))
         {
             throw new ArgumentOutOfRangeException(nameof(offerKind), offerKind, "A transfer offer is permanent or free.");
@@ -208,6 +212,9 @@ public sealed class TransferOfferMessage : CareerInboxMessage
         Fee = fee;
         WeeklyWage = weeklyWage;
         OfferKind = offerKind;
+        Seasons = seasons;
+        RolePromise = rolePromise;
+        Negotiation = negotiation;
     }
 
     /// <inheritdoc />
@@ -225,11 +232,29 @@ public sealed class TransferOfferMessage : CareerInboxMessage
     /// <summary>The fee the buyer would pay (0 for a free move).</summary>
     public long Fee { get; }
 
-    /// <summary>The weekly wage the buyer would pay.</summary>
-    public long WeeklyWage { get; }
+    /// <summary>The weekly wage currently on the table.</summary>
+    public long WeeklyWage { get; private set; }
 
     /// <summary>Permanent transfer or free move.</summary>
     public TransferKind OfferKind { get; }
+
+    /// <summary>Contract length in seasons currently on the table (Stage C4).</summary>
+    public int Seasons { get; private set; }
+
+    /// <summary>Promised squad role currently on the table (Stage C4).</summary>
+    public SquadRolePromise RolePromise { get; private set; }
+
+    /// <summary>Active or completed interactive negotiation state for this offer (Stage C4).</summary>
+    public ContractNegotiationState? Negotiation { get; set; }
+
+    /// <summary>Syncs the headline offer terms to match the latest negotiation table.</summary>
+    public void SyncTermsFromNegotiation()
+    {
+        if (Negotiation is null) return;
+        WeeklyWage = Math.Max(0L, Negotiation.CurrentClubWage);
+        Seasons = Math.Max(1, Negotiation.CurrentClubSeasons);
+        RolePromise = Negotiation.CurrentClubRole;
+    }
 }
 
 /// <summary>A loan offer from another club (accept/decline).</summary>
@@ -310,7 +335,7 @@ public sealed class TrialInviteMessage : CareerInboxMessage
     public long WeeklyWage { get; }
 }
 
-/// <summary>A contract renewal the club is prepared to sign (accept/decline).</summary>
+/// <summary>A contract renewal the club is prepared to sign (accept/negotiate/decline).</summary>
 public sealed class ContractRenewalMessage : CareerInboxMessage
 {
     /// <summary>Creates a contract-renewal message.</summary>
@@ -324,7 +349,9 @@ public sealed class ContractRenewalMessage : CareerInboxMessage
         int seasons,
         long weeklyWage,
         int expiresSeason,
-        int expiresWeek)
+        int expiresWeek,
+        SquadRolePromise rolePromise = SquadRolePromise.Rotation,
+        ContractNegotiationState? negotiation = null)
         : base(id, season, week, subject, body, expiresSeason, expiresWeek)
     {
         if (!clubId.IsValid) throw new ArgumentOutOfRangeException(nameof(clubId));
@@ -334,6 +361,8 @@ public sealed class ContractRenewalMessage : CareerInboxMessage
         ClubId = clubId;
         Seasons = seasons;
         WeeklyWage = weeklyWage;
+        RolePromise = rolePromise;
+        Negotiation = negotiation;
     }
 
     /// <inheritdoc />
@@ -345,11 +374,26 @@ public sealed class ContractRenewalMessage : CareerInboxMessage
     /// <summary>The club offering the renewal.</summary>
     public ClubId ClubId { get; }
 
-    /// <summary>Contract length in seasons.</summary>
-    public int Seasons { get; }
+    /// <summary>Contract length in seasons currently on the table.</summary>
+    public int Seasons { get; private set; }
 
-    /// <summary>Weekly wage the renewal would pay.</summary>
-    public long WeeklyWage { get; }
+    /// <summary>Weekly wage currently on the table.</summary>
+    public long WeeklyWage { get; private set; }
+
+    /// <summary>Promised squad role currently on the table (Stage C4).</summary>
+    public SquadRolePromise RolePromise { get; private set; }
+
+    /// <summary>Active or completed interactive negotiation state for this renewal (Stage C4).</summary>
+    public ContractNegotiationState? Negotiation { get; set; }
+
+    /// <summary>Syncs the headline offer terms to match the latest negotiation table.</summary>
+    public void SyncTermsFromNegotiation()
+    {
+        if (Negotiation is null) return;
+        WeeklyWage = Math.Max(0L, Negotiation.CurrentClubWage);
+        Seasons = Math.Max(1, Negotiation.CurrentClubSeasons);
+        RolePromise = Negotiation.CurrentClubRole;
+    }
 }
 
 /// <summary>Managerial feedback: squad status, a season review or a completed move.</summary>

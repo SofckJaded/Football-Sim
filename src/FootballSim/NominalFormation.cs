@@ -138,6 +138,44 @@ public sealed class TeamFormation
         }
     }
 
+    /// <summary>
+    /// Transfers nominal slot ownership from a substituted-out player to the incoming substitute (Stage C5).
+    /// </summary>
+    public void TransferSlot(int outgoingPlayerId, int incomingPlayerId, TacticalRole incomingRole)
+    {
+        bool hadSlot = _slots.TryGetValue(outgoingPlayerId, out NominalSlot previous);
+        _slots.Remove(outgoingPlayerId);
+        _mismatchSeconds.Remove(outgoingPlayerId);
+        _lastMismatchTick.Remove(outgoingPlayerId);
+
+        if (incomingRole == TacticalRole.Goalkeeper || !hadSlot) return;
+
+        float normX = previous.NormX;
+        float normZ = previous.NormZ;
+        if (incomingRole != previous.Role)
+        {
+            normX = CanonicalNormXForRole(incomingRole);
+            if (incomingRole == TacticalRole.Striker)
+            {
+                normZ = Math.Clamp(normZ, -0.30f, 0.30f);
+            }
+        }
+
+        _slots[incomingPlayerId] = new NominalSlot(incomingRole, normX, normZ);
+        Assignments++;
+    }
+
+    private static float CanonicalNormXForRole(TacticalRole role) => role switch
+    {
+        TacticalRole.CenterBack => -0.58f,
+        TacticalRole.FullBack => -0.48f,
+        TacticalRole.DefensiveMidfielder => -0.22f,
+        TacticalRole.CentralMidfielder => 0.04f,
+        TacticalRole.Winger => 0.38f,
+        TacticalRole.Striker => 0.52f,
+        _ => 0.0f
+    };
+
     /// <summary>First assignment of a slot. Assigning the same player again is a reassignment.</summary>
     public void Assign(int playerId, NominalSlot slot)
     {

@@ -275,7 +275,7 @@ public sealed class WorldMatchBridgeTests
         homeClub.AddPlayer(reserveGk.Id);
         Assert.Equal(WorldRole.Goalkeeper, IdentityEvaluator.Evaluate(reserveGk).PrimaryRole);
 
-        // reserveGk is not in baseHome.StartingXI, so forceHumanStarter triggers the bench cameo path.
+        // reserveGk is not in baseHome.StartingXI; PrepareMatch preserves the real XI without forcing him in.
         Assert.DoesNotContain(reserveGk.Id, baseHome.StartingXI);
 
         WorldMatchSetup setup = WorldMatchBridge.PrepareMatch(
@@ -284,19 +284,16 @@ public sealed class WorldMatchBridgeTests
             baseHome,
             away,
             reserveGk.Id,
-            halfDurationSeconds: ShortHalfSeconds,
-            forceHumanStarter: true);
+            halfDurationSeconds: ShortHalfSeconds);
 
-        Assert.Equal(25, setup.HumanCameoMinutes);
-        Assert.Equal(1, setup.HumanEnginePlayerId);
-        Assert.Equal(reserveGk.Id, setup.HomeShirtPlayers[0]);
+        Assert.Null(setup.HumanEnginePlayerId);
         Assert.Equal(11, setup.HomeShirtPlayers.Distinct().Count());
-        // None of the outfield shirts were replaced by the goalkeeper, and the displaced starter GK is not outfield.
-        Assert.DoesNotContain(baseHome.StartingXI[0], setup.HomeShirtPlayers);
+        Assert.Equal(baseHome.StartingXI[0], setup.HomeShirtPlayers[0]);
+        Assert.Equal(baseHome.Bench.Count, setup.HomeBenchPlayers.Count);
+        Assert.Equal(baseHome.Bench.Count, setup.HomeBenchSpecs.Count);
 
         LiveMatchReport report = WorldMatchBridge.SimulateHeadless(world, setup);
-        PlayerMatchLine gkLine = report.HomePlayers.Single(line => line.PlayerId == reserveGk.Id);
-        Assert.Equal(25, gkLine.Minutes);
+        Assert.DoesNotContain(report.HomePlayers, line => line.PlayerId == reserveGk.Id);
     }
 
     [Fact]

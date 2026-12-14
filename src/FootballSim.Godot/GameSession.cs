@@ -161,7 +161,7 @@ public static class GameSession
             }
 
             PendingCareerMatch = career.PrepareHumanLiveMatchSetup(
-                halfDurationSeconds: 20f, forceHumanStarter: true);
+                halfDurationSeconds: 20f);
             return true;
         }
         catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or

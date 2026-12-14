@@ -67,24 +67,74 @@ public partial class CareerBootCheckNode : Node
             GD.Print("CAREER_BOOT: switching to hub");
             tree.ChangeSceneToFile(GameSession.CareerHubScene);
 
-            tree.CreateTimer(0.75).Timeout += () =>
+            tree.CreateTimer(0.6).Timeout += () =>
             {
                 if (tree.CurrentScene is CareerHubNode hub)
                 {
                     hub.BootCheckExercisePanels();
-                    GD.Print("CAREER_BOOT: hub panels exercised");
+                    GD.Print("CAREER_BOOT: contracted hub panels exercised");
+
+                    // Stage C3/C4 check: unattached StreetFootball career -> Free Agent Board, Trial application,
+                    // Trial Matchday UI, and post-trial negotiation modal (when offer is earned).
+                    var streetConfig = new CareerConfig
+                    {
+                        WorldSeed = 20261128UL,
+                        FirstName = "Street",
+                        LastName = "Check",
+                        StartingAge = 18,
+                        Backstory = BackstoryKind.StreetFootball,
+                        Mode = CareerCreationMode.Authentic
+                    };
+                    CareerSession streetSession = CareerSession.StartNewCareer(streetConfig);
+                    var board = streetSession.GetFreeAgentBoard();
+                    GD.Print($"CAREER_BOOT: free agent board ok openings={board.Count}");
+
+                    TrialInviteMessage? invite = null;
+                    for (int i = 0; i < board.Count && invite is null; i++)
+                    {
+                        TrialApplicationResult app = streetSession.ApplyForTrial(board[i].ClubId);
+                        if (app.Accepted && app.Invite is not null) invite = app.Invite;
+                    }
+                    if (invite is not null)
+                    {
+                        streetSession.RespondToOffer(invite.Id, accept: true);
+                        GD.Print($"CAREER_BOOT: trial scheduled ok pending={streetSession.HasPendingTrialMatch} clubId={streetSession.PendingTrialClubId}");
+                    }
+
+                    GameSession.ActiveCareer = streetSession;
+                    GameSession.PendingCareerMatch = null;
+                    tree.ChangeSceneToFile(GameSession.CareerHubScene);
+
+                    tree.CreateTimer(0.6).Timeout += () =>
+                    {
+                        if (tree.CurrentScene is CareerHubNode streetHub)
+                        {
+                            streetHub.BootCheckExercisePanels();
+                            if (streetSession.HasPendingTrialMatch)
+                            {
+                                TrialVerdict verdict = streetSession.SimulateHumanTrialMatch(halfDurationSeconds: 15f);
+                                GD.Print($"CAREER_BOOT: trial sim ok rating={verdict.Rating:0.0} offer={verdict.OfferEarned}");
+                                if (verdict.OfferEarned)
+                                {
+                                    streetHub.BootCheckExercisePanels();
+                                }
+                            }
+                            GD.Print("CAREER_BOOT: street/trial hub panels exercised");
+                            GD.Print("CAREER_BOOT: done");
+                            tree.Quit();
+                        }
+                        else
+                        {
+                            GD.PrintErr($"CAREER_BOOT: street hub scene missing (current={tree.CurrentScene?.Name})");
+                            tree.Quit(1);
+                        }
+                    };
                 }
                 else
                 {
                     GD.PrintErr($"CAREER_BOOT: hub scene missing (current={tree.CurrentScene?.Name})");
                     tree.Quit(1);
                 }
-            };
-
-            tree.CreateTimer(1.5).Timeout += () =>
-            {
-                GD.Print("CAREER_BOOT: done");
-                tree.Quit();
             };
         }
         catch (Exception exception)

@@ -29,7 +29,7 @@ public sealed class CareerSessionTests
         Assert.Equal(CareerCreationMode.Authentic, session.Config.Mode);
         Assert.Equal(17, session.HumanPlayer.Age);
         Assert.NotNull(session.HumanClub);
-        Assert.Equal(6, session.HumanClub!.Tier);
+        Assert.InRange(session.HumanClub!.Tier, 5, 6);
         Assert.Contains(session.HumanPlayerId, session.HumanClub.Squad);
         Assert.True(session.HumanPlayer.Contract.EndSeason >= session.Season);
         Assert.False(session.IsCareerOver);
@@ -42,13 +42,15 @@ public sealed class CareerSessionTests
     }
 
     [Fact]
-    public void StartNewCareer_AcademyBackground_StartsOneDivisionHigher()
+    public void StartNewCareer_AcademyBackground_StartsInTopTiersAndStreetStartsUnattached()
     {
         CareerSession elite = CareerTestHarness.CreateCareer(backstory: BackstoryKind.EliteAcademy);
         CareerSession street = CareerTestHarness.CreateCareer(backstory: BackstoryKind.StreetFootball);
 
-        Assert.Equal(5, elite.HumanClub!.Tier);
-        Assert.Equal(6, street.HumanClub!.Tier);
+        Assert.NotNull(elite.HumanClub);
+        Assert.InRange(elite.HumanClub!.Tier, 1, 2);
+        Assert.Null(street.HumanClub);
+        Assert.False(street.HumanPlayer.ClubId.IsValid);
     }
 
     [Fact]
@@ -72,7 +74,7 @@ public sealed class CareerSessionTests
             Backstory = BackstoryKind.LocalClubYouth
         });
 
-        Assert.Equal(6, keeper.HumanClub!.Tier);
+        Assert.InRange(keeper.HumanClub!.Tier, 5, 6);
         Assert.True(
             keeper.HumanPlayer.Attributes.Ceiling(AttributeId.Goalkeeping) >
             outfield.HumanPlayer.Attributes.Ceiling(AttributeId.Goalkeeping),
@@ -205,26 +207,57 @@ public sealed class CareerSessionTests
     }
 
     [Fact]
-    public void RespondToOffer_AcceptingATrial_SignsAClublessPlayer()
+    public void RespondToOffer_AcceptingATrial_SchedulesTrialMatchAndPassingEarnsContract()
     {
         CareerSession session = CareerTestHarness.CreateCareer();
         WorldClub club = session.HumanClub!;
         club.RemovePlayer(session.HumanPlayerId);
         session.HumanPlayer.ClubId = ClubId.None;
 
-        CareerAdvanceResult clubless = session.AdvanceToNextEventOrMatchday();
-        Assert.Equal(CareerEventKind.NeedsClub, clubless.Kind);
         Assert.Equal("Free agent", session.SquadStatus);
 
         CareerInboxMessage invite = session.RequestAmateurTrial();
         Assert.Equal(CareerInboxKind.TrialInvite, invite.Kind);
+        ClubId trialClubId = ((TrialInviteMessage)invite).ClubId;
         Assert.True(session.RespondToOffer(invite.Id, accept: true));
+        Assert.False(session.RespondToOffer(invite.Id, accept: true)); // already resolved → false
+
+        // Stage C3: accepting schedules a playable trial match instead of instant signing.
+        Assert.False(session.HumanPlayer.ClubId.IsValid);
+        Assert.True(session.HasPendingTrialMatch);
+        Assert.Equal(trialClubId, session.PendingTrialClubId);
+
+        CareerAdvanceResult trialEvent = session.AdvanceToNextEventOrMatchday();
+        Assert.Equal(CareerEventKind.TrialMatchday, trialEvent.Kind);
+        Assert.Equal(trialClubId, trialEvent.TrialClubId);
+
+        // Passing trial generates a free-agent contract offer; accepting it signs the player.
+        var passingReport = new LiveMatchReport
+        {
+            FixtureId = MatchId.None,
+            HomeGoals = 2,
+            AwayGoals = 0,
+            HomePlayers = new[]
+            {
+                new PlayerMatchLine(
+                    session.HumanPlayerId, Minutes: 40, Goals: 1, Assists: 0,
+                    Shots: 3, ShotsOnTarget: 2, PassesAttempted: 14, PassesCompleted: 12, Tackles: 1, Saves: 0,
+                    YellowCards: 0, RedCards: 0, Rating: 7.4f, ConditionCost01: 0.08f, EndingStamina01: 0.92f)
+            }
+        };
+        TrialVerdict verdict = session.CommitHumanTrialMatchResult(passingReport);
+        Assert.Equal(TrialVerdictKind.StrongOffer, verdict.Kind);
+        Assert.False(session.HasPendingTrialMatch);
+
+        CareerInboxMessage? offer = session.Inbox.FirstAwaitingResponse(session.Season, session.Date.Week);
+        Assert.NotNull(offer);
+        Assert.Equal(CareerInboxKind.TransferOffer, offer!.Kind);
+        Assert.True(session.RespondToOffer(offer.Id, accept: true));
 
         Assert.True(session.HumanPlayer.ClubId.IsValid);
-        Assert.NotEqual(club.Id, session.HumanPlayer.ClubId);
+        Assert.Equal(trialClubId, session.HumanPlayer.ClubId);
         Assert.True(session.HumanPlayer.Contract.EndSeason >= session.Season);
         Assert.Contains(session.HumanPlayerId, session.HumanClub!.Squad);
-        Assert.False(session.RespondToOffer(invite.Id, accept: true)); // already resolved → false
     }
 
     [Fact]

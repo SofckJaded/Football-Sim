@@ -92,7 +92,9 @@ public static class SquadSelector
 
         FormationKind formation = ResolveFormation(world, club);
         IReadOnlyList<WorldRole> startingRoles = Formations.StartingRoles(formation);
+        IReadOnlyList<PlayerPosition> startingPositions = Formations.StartingPositions(formation);
         IReadOnlyList<WorldRole> benchRoles = Formations.BenchRoles();
+        IReadOnlyList<PlayerPosition> benchPositions = Formations.BenchPositions();
 
         int squadCount = club.Squad.Count;
         var players = new WorldPlayer[squadCount];
@@ -128,13 +130,14 @@ public static class SquadSelector
         for (int slot = 0; slot < SquadSizeRequired; slot++)
         {
             WorldRole role = startingRoles[slot];
+            PlayerPosition position = startingPositions[slot];
             int pick = FindBest(
-                players, available, selected, club, role,
+                players, available, selected, club, position,
                 preferNaturalGoalkeeper: role == WorldRole.Goalkeeper);
             if (pick < 0 && role == WorldRole.Goalkeeper)
             {
                 // No natural keeper is available: the plan allows any remaining player to go in goal.
-                pick = FindBest(players, available, selected, club, role, preferNaturalGoalkeeper: false);
+                pick = FindBest(players, available, selected, club, position, preferNaturalGoalkeeper: false);
             }
 
             if (pick < 0)
@@ -151,7 +154,7 @@ public static class SquadSelector
         var bench = new PlayerId[Formations.BenchSize];
         for (int slot = 0; slot < bench.Length; slot++)
         {
-            int pick = FindBest(players, available, selected, club, benchRoles[slot], preferNaturalGoalkeeper: false);
+            int pick = FindBest(players, available, selected, club, benchPositions[slot], preferNaturalGoalkeeper: false);
             if (pick < 0)
             {
                 throw new InvalidOperationException(
@@ -171,6 +174,36 @@ public static class SquadSelector
     /// <param name="club">His club (supplies manager trust).</param>
     public static float SelectionScore(WorldPlayer player, WorldRole role, WorldClub club) =>
         ScoreBreakdown(player, role, club).Total;
+
+    /// <summary>The weighted selection score of one player for one concrete position slot, 0..1 (Stage C1).</summary>
+    public static float SelectionScore(WorldPlayer player, PlayerPosition position, WorldClub club) =>
+        ScoreBreakdown(player, position, club).Total;
+
+    /// <summary>
+    /// The full selection score breakdown for a concrete <see cref="PlayerPosition"/> slot, weighting
+    /// role suitability by positional familiarity (Stage C1).
+    /// </summary>
+    public static SelectionScoreBreakdown ScoreBreakdown(WorldPlayer player, PlayerPosition position, WorldClub club)
+    {
+        ArgumentNullException.ThrowIfNull(player);
+        ArgumentNullException.ThrowIfNull(club);
+
+        float roleSuitability01 = Math.Clamp(IdentityEvaluator.Suitability(player, position) / 100f, 0f, 1f);
+        float form01 = player.Form.Form01(FormWindow);
+        float condition01 = player.Condition01;
+        float sharpness01 = player.MatchSharpness01;
+        float managerTrust01 = club.ManagerTrustOf(player.Id);
+
+        float total =
+            RoleSuitabilityWeight * roleSuitability01 +
+            FormWeight * form01 +
+            ConditionWeight * condition01 +
+            SharpnessWeight * sharpness01 +
+            ManagerTrustWeight * managerTrust01;
+
+        return new SelectionScoreBreakdown(
+            roleSuitability01, form01, condition01, sharpness01, managerTrust01, total);
+    }
 
     /// <summary>
     /// The full selection score breakdown, so a UI or a test can show exactly why a player was picked.
@@ -332,7 +365,7 @@ public static class SquadSelector
         bool[] available,
         bool[] selected,
         WorldClub club,
-        WorldRole role,
+        PlayerPosition position,
         bool preferNaturalGoalkeeper)
     {
         int best = -1;
@@ -349,7 +382,7 @@ public static class SquadSelector
                 continue;
             }
 
-            float score = SelectionScore(player, role, club);
+            float score = SelectionScore(player, position, club);
             if (best < 0 || score > bestScore || (score == bestScore && player.Id.Value < bestId.Value))
             {
                 best = i;
