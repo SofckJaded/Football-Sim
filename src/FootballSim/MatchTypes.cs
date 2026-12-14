@@ -65,9 +65,9 @@ public enum KickIntentType
     DrivenPass,         // Fast pinged pass
     Cross,              // Pass 3: Whipped aerial cross into the box
     Shot,               // Standard shot
-    CurledShot,         // Shot + High/Finesse modifier: inside-foot curled shot
-    ChipShot,           // Shot + Chip button (RB / V): lofted shot over the keeper
-    TrivelaShot,        // Shot + Sprint held (R2 / Shift): outside-foot curled shot
+    CurledShot,         // Shot + Finesse modifier (RB / Z): inside-foot curled shot
+    ChipShot,           // Shot + Chip modifier (LB / V): lofted shot over the keeper
+    TrivelaShot,        // Shot + Shield/Trivela modifier (LT / Ctrl): outside-foot curled shot
     Header,
     Clearance
 }

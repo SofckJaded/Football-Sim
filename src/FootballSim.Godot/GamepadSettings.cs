@@ -159,27 +159,29 @@ public sealed class GamepadBindings
     }
 
     /// <summary>
-    /// Cross/Tackle share X (with vs without ball); CloseControl/ChipShot share RB (dribbling vs shooting,
-    /// matching FIFA's R1 Technical Dribble + Chip Shot modifier).
+    /// Cross/Tackle share X (with vs without ball); HighModifier/ChipShot share LB (FIFA Classic L1
+    /// lob/chip/give-and-go/send-run modifier).
     /// </summary>
     private static bool CanShareTheSameInput(GamepadAction a, GamepadAction b) =>
         (a == GamepadAction.Cross && b == GamepadAction.Tackle) ||
         (a == GamepadAction.Tackle && b == GamepadAction.Cross) ||
-        (a == GamepadAction.CloseControl && b == GamepadAction.ChipShot) ||
-        (a == GamepadAction.ChipShot && b == GamepadAction.CloseControl);
+        (a == GamepadAction.HighModifier && b == GamepadAction.ChipShot) ||
+        (a == GamepadAction.ChipShot && b == GamepadAction.HighModifier);
 
     public void ResetToDefaults()
     {
         _bindings.Clear();
+        // FIFA Classic layout: RT Sprint, LT Shield/Jockey/Trivela, LB Lob/Chip/One-Two/Run,
+        // RB Finesse/Driven/CloseControl/CallShort, A Pass, Y Through, X Cross/Tackle, B Shoot.
         _bindings[GamepadAction.Sprint] = GamepadBinding.FromAxis(JoyAxis.TriggerRight);
-        _bindings[GamepadAction.Shield] = GamepadBinding.FromButton(JoyButton.LeftShoulder);
+        _bindings[GamepadAction.Shield] = GamepadBinding.FromAxis(JoyAxis.TriggerLeft);
         _bindings[GamepadAction.CloseControl] = GamepadBinding.FromButton(JoyButton.RightShoulder);
-        _bindings[GamepadAction.HighModifier] = GamepadBinding.FromAxis(JoyAxis.TriggerLeft);
+        _bindings[GamepadAction.HighModifier] = GamepadBinding.FromButton(JoyButton.LeftShoulder);
         _bindings[GamepadAction.Pass] = GamepadBinding.FromButton(JoyButton.A);
         _bindings[GamepadAction.ThroughPass] = GamepadBinding.FromButton(JoyButton.Y);
         _bindings[GamepadAction.Cross] = GamepadBinding.FromButton(JoyButton.X);
         _bindings[GamepadAction.Shoot] = GamepadBinding.FromButton(JoyButton.B);
-        _bindings[GamepadAction.ChipShot] = GamepadBinding.FromButton(JoyButton.RightShoulder);
+        _bindings[GamepadAction.ChipShot] = GamepadBinding.FromButton(JoyButton.LeftShoulder);
         _bindings[GamepadAction.Tackle] = GamepadBinding.FromButton(JoyButton.X);
     }
 
@@ -203,29 +205,28 @@ public sealed class GamepadBindings
     /// <summary>Help text generated from the live gamepad bindings.</summary>
     public string Describe()
     {
-        return $"Pad: Pass {Get(GamepadAction.Pass).DisplayName} · " +
+        return $"Pad (FIFA Classic): Pass {Get(GamepadAction.Pass).DisplayName} · " +
                $"Through {Get(GamepadAction.ThroughPass).DisplayName} · " +
-               $"Cross {Get(GamepadAction.Cross).DisplayName} · " +
+               $"Cross/Tackle {Get(GamepadAction.Cross).DisplayName} · " +
                $"Shoot {Get(GamepadAction.Shoot).DisplayName} · " +
-               $"CloseCtrl/Chip {Get(GamepadAction.CloseControl).DisplayName} · " +
-               $"Tackle {Get(GamepadAction.Tackle).DisplayName} · " +
-               $"High {Get(GamepadAction.HighModifier).DisplayName} · " +
+               $"Chip/Lob/1-2/Run {Get(GamepadAction.HighModifier).DisplayName} · " +
+               $"Finesse/Driven/CloseCtrl {Get(GamepadAction.CloseControl).DisplayName} · " +
+               $"Shield/Jockey/Trivela {Get(GamepadAction.Shield).DisplayName} · " +
                $"Sprint {Get(GamepadAction.Sprint).DisplayName} · " +
-               $"Shield/Jockey {Get(GamepadAction.Shield).DisplayName} · " +
-               $"Feint/Knock-On RS";
+               $"Skill RS";
     }
 
     public static string DisplayName(GamepadAction action) => action switch
     {
-        GamepadAction.Sprint => "Sprint",
-        GamepadAction.Shield => "Shield / Jockey",
-        GamepadAction.CloseControl => "Close Control (R1)",
-        GamepadAction.HighModifier => "High / Finesse",
+        GamepadAction.Sprint => "Sprint / Running Jockey",
+        GamepadAction.Shield => "Shield / Jockey / Trivela (LT)",
+        GamepadAction.CloseControl => "Finesse / Driven / Close Ctrl (RB)",
+        GamepadAction.HighModifier => "Lob / Chip / One-Two / Run (LB)",
         GamepadAction.Pass => "Pass",
         GamepadAction.ThroughPass => "Through Pass",
         GamepadAction.Cross => "Cross",
         GamepadAction.Shoot => "Shoot",
-        GamepadAction.ChipShot => "Chip Shot (hold + shoot)",
+        GamepadAction.ChipShot => "Chip Shot (LB + Shoot)",
         GamepadAction.Tackle => "Tackle",
         _ => action.ToString()
     };

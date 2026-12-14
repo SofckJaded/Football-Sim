@@ -745,8 +745,14 @@ public partial class MatchClientNode : Node3D
             : "SPECTATOR — FULL AI SIMULATION";
         string half = $"{_halfDurationSeconds / 60f:F0} min halves";
 
+        string activeMod = human is null ? "OFF"
+            : human.TriggerModifierHeld ? "LB (LOB/CHIP)"
+            : human.ChipShotHeld ? "CHIP"
+            : human.FinesseModifierHeld ? "RB (FINESSE/DRIVEN)"
+            : human.ShieldHeld ? "LT (SHIELD/TRIVELA)"
+            : "OFF";
         string powerLine = human != null
-            ? $"POWER BAR: [{powerBar}] {human.ChargedPower01 * 100f:F0}% | High/Air Modifier: {(human.HighModifierHeld ? "ON" : "OFF")}"
+            ? $"POWER BAR: [{powerBar}] {human.ChargedPower01 * 100f:F0}% | Modifier: {activeMod}"
             : "POWER BAR: — (spectator)";
 
         string status = _engine.Rules.Phase == MatchPhase.FullTime

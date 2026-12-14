@@ -23,8 +23,13 @@ public sealed class HumanControlReader
     private bool _prevTackle;
     private bool _prevFeint;
     private bool _prevPass;
-    private bool _prevShield;
     private bool _prevSprint;
+    private bool _prevTriggerMod;
+    private bool _prevFinesseMod;
+    private float _triggerHoldSeconds;
+    private float _finesseHoldSeconds;
+    private bool _triggerUsedWithKick;
+    private bool _finesseUsedWithKick;
     private float _sprintDoubleTapWindow;
     private bool _rightStickArmed = true;
     private bool _suppressPassUntilRelease;
@@ -32,6 +37,7 @@ public sealed class HumanControlReader
     private bool _suppressCrossUntilRelease;
 
     private const float SprintDoubleTapMaxSeconds = 0.26f;
+    private const float DirectiveTapMaxSeconds = 0.24f;
     private const float RightStickArmThreshold = 0.30f;
     private const float RightStickTriggerThreshold = 0.65f;
 
@@ -90,21 +96,26 @@ public sealed class HumanControlReader
         bool sprintHeld = Held(bindings.Get(ControlAction.Sprint)) || (hasPad && pad.IsHeld(GamepadAction.Sprint, padId));
         human.SprintHeld = sprintHeld;
 
-        // Chip modifier: RB / V. CloseControl shares RB (FIFA R1 Technical Dribble + Chip Shot).
-        // Sprint (RT / Shift) doubles as the trivela modifier when shooting and Running Jockey off-ball.
+        // FIFA Classic modifiers:
+        // LB / L1 (Q / Alt) = TriggerModifier (Chip + Shoot, Lob + Through, One-Two + Pass, Early Cross, Tap = Send Run)
+        // RB / R1 (Z)       = FinesseModifier (Finesse + Shoot, Driven + Pass, Threaded + Through, Low Cross, Hold = Close Control, Tap = Call Short)
+        // LT / L2 (Ctrl)    = Shield / Jockey / Trivela (+ Shoot)
+        // RT / R2 (Shift)   = Sprint / Running Jockey / Double-tap Knock-On
+        bool triggerModHeld = Held(bindings.Get(ControlAction.HighModifier)) ||
+                              Godot.Input.IsPhysicalKeyPressed(Key.Alt) ||
+                              (hasPad && pad.IsHeld(GamepadAction.HighModifier, padId));
+        human.TriggerModifierHeld = triggerModHeld;
+
         human.ChipShotHeld = Held(bindings.Get(ControlAction.ChipShot)) ||
                              (hasPad && pad.IsHeld(GamepadAction.ChipShot, padId));
 
-        human.CloseControlHeld = Held(bindings.Get(ControlAction.CloseControl)) ||
-                                 (hasPad && pad.IsHeld(GamepadAction.CloseControl, padId));
+        bool finesseModHeld = Held(bindings.Get(ControlAction.CloseControl)) ||
+                              (hasPad && pad.IsHeld(GamepadAction.CloseControl, padId));
+        human.FinesseModifierHeld = finesseModHeld;
+        human.CloseControlHeld = finesseModHeld;
 
         bool shieldHeld = Held(bindings.Get(ControlAction.Shield)) || (hasPad && pad.IsHeld(GamepadAction.Shield, padId));
         human.ShieldHeld = shieldHeld;
-
-        // Left Alt is always an extra finesse/modifier key on top of the rebindable ones.
-        human.HighModifierHeld = Held(bindings.Get(ControlAction.HighModifier)) ||
-                                 Godot.Input.IsPhysicalKeyPressed(Key.Alt) ||
-                                 (hasPad && pad.IsHeld(GamepadAction.HighModifier, padId));
 
         bool feintHeld = Held(bindings.Get(ControlAction.Feint));
         bool passHeld = Held(bindings.Get(ControlAction.Pass)) ||
@@ -133,13 +144,13 @@ public sealed class HumanControlReader
 
         bool passJustPressed = passHeld && !_prevPass;
         bool feintJustPressed = feintHeld && !_prevFeint;
-        bool shieldJustPressed = shieldHeld && !_prevShield;
         bool sprintJustPressed = sprintHeld && !_prevSprint;
 
-        // FIFA Fake Shot / Fake Cross: tapping Pass (A/Space/LMB), Shield (LB), or Feint (X) while
+        // FIFA Classic Fake Shot / Fake Cross: tapping Pass (A/Space/LMB) or Feint (X) while
         // charging Shoot (B/F/RMB) or Cross (X/C) cancels the charge cleanly into a body feint / scoop stop.
+        // LT (Shield/Trivela) is deliberately NOT a cancel key so LT + Shoot executes a Trivela cleanly.
         if (human.ChargingIntent is KickIntentType.Shot or KickIntentType.Cross &&
-            (passJustPressed || feintJustPressed || shieldJustPressed))
+            (passJustPressed || feintJustPressed))
         {
             if (human.CancelChargeToFeint())
             {
@@ -155,6 +166,46 @@ public sealed class HumanControlReader
         HandleKickButton(human, throughHeld, KickIntentType.ThroughPass, dt);
         HandleKickButton(human, crossHeld && !_suppressCrossUntilRelease, KickIntentType.Cross, dt);
         HandleKickButton(human, shootHeld && !_suppressShootUntilRelease, KickIntentType.Shot, dt);
+
+        bool anyKickActivity = passHeld || throughHeld || crossHeld || shootHeld ||
+                               human.ChargingIntent != KickIntentType.None;
+
+        // FIFA Classic LB tap = Send Teammate Run; RB tap = Call Teammate Short (when released quickly without a kick).
+        if (triggerModHeld)
+        {
+            if (!_prevTriggerMod)
+            {
+                _triggerHoldSeconds = 0f;
+                _triggerUsedWithKick = false;
+            }
+            _triggerHoldSeconds += dt;
+            if (anyKickActivity) _triggerUsedWithKick = true;
+        }
+        else if (_prevTriggerMod)
+        {
+            if (!_triggerUsedWithKick && !anyKickActivity && _triggerHoldSeconds <= DirectiveTapMaxSeconds)
+                human.RequestTeammateRun();
+            _triggerHoldSeconds = 0f;
+            _triggerUsedWithKick = false;
+        }
+
+        if (finesseModHeld)
+        {
+            if (!_prevFinesseMod)
+            {
+                _finesseHoldSeconds = 0f;
+                _finesseUsedWithKick = false;
+            }
+            _finesseHoldSeconds += dt;
+            if (anyKickActivity) _finesseUsedWithKick = true;
+        }
+        else if (_prevFinesseMod)
+        {
+            if (!_finesseUsedWithKick && !anyKickActivity && _finesseHoldSeconds <= DirectiveTapMaxSeconds)
+                human.RequestTeammateShort();
+            _finesseHoldSeconds = 0f;
+            _finesseUsedWithKick = false;
+        }
 
         // FIFA Double-Tap Sprint (RT / Shift) Knock-On into open grass.
         _sprintDoubleTapWindow = MathF.Max(0f, _sprintDoubleTapWindow - dt);
@@ -225,8 +276,9 @@ public sealed class HumanControlReader
         _prevTackle = tackleHeld;
         _prevFeint = feintHeld;
         _prevPass = passHeld;
-        _prevShield = shieldHeld;
         _prevSprint = sprintHeld;
+        _prevTriggerMod = triggerModHeld;
+        _prevFinesseMod = finesseModHeld;
     }
 
     private static void QueueDirectionalSkillMove(
@@ -291,10 +343,10 @@ public sealed class HumanControlReader
             $"Shoot {ControlBindings.KeyName(keyboard.Get(ControlAction.Shoot))} · " +
             $"Chip {ControlBindings.KeyName(keyboard.Get(ControlAction.ChipShot))} · " +
             $"Tackle {ControlBindings.KeyName(keyboard.Get(ControlAction.Tackle))} · " +
-            $"High {ControlBindings.KeyName(keyboard.Get(ControlAction.HighModifier))} · " +
+            $"Lob/Chip/1-2 {ControlBindings.KeyName(keyboard.Get(ControlAction.HighModifier))} · " +
+            $"Finesse/Driven/CloseCtrl {ControlBindings.KeyName(keyboard.Get(ControlAction.CloseControl))} · " +
+            $"Shield/Jockey/Trivela {ControlBindings.KeyName(keyboard.Get(ControlAction.Shield))} · " +
             $"Sprint {ControlBindings.KeyName(keyboard.Get(ControlAction.Sprint))} · " +
-            $"Shield/Jockey {ControlBindings.KeyName(keyboard.Get(ControlAction.Shield))} · " +
-            $"CloseCtrl {ControlBindings.KeyName(keyboard.Get(ControlAction.CloseControl))} · " +
             $"Feint {ControlBindings.KeyName(keyboard.Get(ControlAction.Feint))}";
 
         string padText = GamepadBindings.PrimaryDeviceId >= 0

@@ -57,7 +57,7 @@ public partial class MatchHud : Control
     private bool _humanControlActive;
     private float _chargedPower01;
     private bool _charging;
-    private bool _highModifier;
+    private string _modifierBadge = string.Empty;
 
     /// <summary>Home side's scoreboard label (the real club name in a career match, "HOME" otherwise).</summary>
     private string _homeLabel = "HOME";
@@ -121,7 +121,17 @@ public partial class MatchHud : Control
         _humanControlActive = humanControlActive && human is { IsSpectatorMode: false };
         _charging = _humanControlActive && human is { ChargingIntent: not KickIntentType.None };
         _chargedPower01 = _charging ? Mathf.Clamp(human!.ChargedPower01, 0f, 1f) : 0f;
-        _highModifier = _humanControlActive && human is { HighModifierHeld: true };
+        _modifierBadge = !_humanControlActive || human is null
+            ? string.Empty
+            : human.TriggerModifierHeld
+                ? "LOB / CHIP"
+                : human.ChipShotHeld
+                    ? "CHIP"
+                    : human.FinesseModifierHeld
+                        ? "FINESSE / DRIVEN"
+                        : human.ShieldHeld
+                            ? "SHIELD / TRIVELA"
+                            : string.Empty;
 
         _hasActiveCard = active is not null;
         if (active is not null)
@@ -243,8 +253,8 @@ public partial class MatchHud : Control
             DrawTextRight(view.TeamLabel, new Vector2(roleX, card.Position.Y + 23f), 7, TextMuted);
             DrawText(view.Tag, new Vector2(card.Position.X + 14f, card.Position.Y + 9f), 7,
                 view.IsHuman ? HomeAccent : TextMuted);
-            if (showCharge && _highModifier)
-                DrawText("HIGH", new Vector2(card.Position.X + 14f, card.Position.Y + 18f), 7, PowerFill);
+            if (showCharge && !string.IsNullOrEmpty(_modifierBadge))
+                DrawText(_modifierBadge, new Vector2(card.Position.X + 14f, card.Position.Y + 18f), 7, PowerFill);
         }
         else
         {
@@ -252,8 +262,8 @@ public partial class MatchHud : Control
             DrawText(view.TeamLabel, new Vector2(roleX, card.Position.Y + 23f), 7, TextMuted);
             DrawTextRight(view.Tag, new Vector2(card.End.X - 14f, card.Position.Y + 9f), 7,
                 view.IsHuman ? HomeAccent : TextMuted);
-            if (showCharge && _highModifier)
-                DrawTextRight("HIGH", new Vector2(card.End.X - 14f, card.Position.Y + 18f), 7, PowerFill);
+            if (showCharge && !string.IsNullOrEmpty(_modifierBadge))
+                DrawTextRight(_modifierBadge, new Vector2(card.End.X - 14f, card.Position.Y + 18f), 7, PowerFill);
         }
 
         float stamina = Mathf.Clamp(view.Stamina01, 0f, 1f);

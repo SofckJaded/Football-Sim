@@ -107,12 +107,12 @@ public sealed class ControlBindings
         ControlAction.ThroughPass => "Through Pass",
         ControlAction.Cross => "Cross",
         ControlAction.Shoot => "Shoot",
-        ControlAction.ChipShot => "Chip Shot (hold + shoot)",
+        ControlAction.ChipShot => "Chip Shot (alt hold + shoot)",
         ControlAction.Tackle => "Tackle",
-        ControlAction.Shield => "Shield / Jockey",
-        ControlAction.CloseControl => "Close Control Dribble",
+        ControlAction.Shield => "Shield / Jockey / Trivela",
+        ControlAction.CloseControl => "Finesse / Driven / Close Ctrl",
         ControlAction.Feint => "Feint / Skill Move",
-        ControlAction.HighModifier => "High / Finesse",
+        ControlAction.HighModifier => "Lob / Chip / One-Two / Run",
         _ => action.ToString()
     };
 
@@ -129,15 +129,15 @@ public static class GameSettings
     private const string SettingsPath = "user://settings.cfg";
 
     /// <summary>Current settings-file schema version written to <c>meta/version</c>.</summary>
-    private const int SettingsVersion = 4;
+    private const int SettingsVersion = 5;
 
     /// <summary>
-    /// Settings-file version that introduced the contextual gamepad X (Cross/Tackle) defaults.
+    /// Settings-file version that introduced the current gamepad defaults (FIFA Classic in v5).
     /// Kept separate from <see cref="SettingsVersion"/> so a later schema bump (such as the pitch
     /// detail key in version 3) never re-runs that one-time migration and silently discards a
     /// user's custom gamepad bindings.
     /// </summary>
-    private const int GamepadDefaultsVersion = 2;
+    private const int GamepadDefaultsVersion = 5;
 
     public const int DefaultWindowWidth = 1280;
     public const int DefaultWindowHeight = 720;
@@ -229,7 +229,7 @@ public static class GameSettings
                 Controls.Assign(action, key);
         }
 
-        // The contextual gamepad X (Cross/Tackle) defaults arrived in file version 2. The gate uses
+        // Reset gamepad bindings once when upgrading from an older defaults layout; the gate uses
         // its own constant so later schema bumps never re-trigger it and wipe custom bindings.
         int version = (int)config.GetValue("meta", "version", 1);
         if (version < GamepadDefaultsVersion)

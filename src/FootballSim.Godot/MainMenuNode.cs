@@ -9,7 +9,7 @@ namespace FootballSim.GodotClient;
 
 /// <summary>
 /// Start-up menu: Match (position + half length), Practice (drills), Settings (resolution plus
-/// keyboard and gamepad bindings) and Exit.
+/// keyboard and gamepad bindings), Help (read-only controls reference) and Exit.
 /// </summary>
 public partial class MainMenuNode : Control
 {
@@ -18,13 +18,21 @@ public partial class MainMenuNode : Control
         Main,
         MatchSetup,
         Practice,
-        Settings
+        Settings,
+        Help
     }
 
     private enum SettingsTab
     {
         Keyboard,
         Gamepad
+    }
+
+    private enum HelpTab
+    {
+        Gamepad,
+        Keyboard,
+        MatchAndDebug
     }
 
     /// <summary>Display order of the persisted pitch detail tiers in Settings.</summary>
@@ -40,8 +48,10 @@ public partial class MainMenuNode : Control
     private readonly Color _mutedColor = new(0.60f, 0.71f, 0.62f);
 
     private VBoxContainer _pageHost = null!;
+    private ScrollContainer? _helpScroll;
     private Page _page = Page.Main;
     private SettingsTab _settingsTab = SettingsTab.Keyboard;
+    private HelpTab _helpTab = HelpTab.Gamepad;
     private ControlAction? _awaitingBinding;
     private GamepadAction? _awaitingGamepadBinding;
 
@@ -53,6 +63,21 @@ public partial class MainMenuNode : Control
 
         BuildChrome();
         ShowMainMenu();
+    }
+
+    public override void _Process(double delta)
+    {
+        if (_page != Page.Help || _helpScroll is null || !GodotObject.IsInstanceValid(_helpScroll))
+            return;
+
+        int padId = GamepadBindings.PrimaryDeviceId;
+        if (padId < 0) return;
+
+        float rsY = Godot.Input.GetJoyAxis(padId, JoyAxis.RightY);
+        if (MathF.Abs(rsY) > 0.25f)
+        {
+            _helpScroll.ScrollVertical = Math.Max(0, _helpScroll.ScrollVertical + (int)MathF.Round(rsY * 420f * (float)delta));
+        }
     }
 
     public override void _Input(InputEvent @event)
@@ -238,7 +263,8 @@ public partial class MainMenuNode : Control
         AddMenuButton("3.  Practice", ShowPractice);
         AddMenuButton("4.  Debug: One-Two (2v1)", StartOneTwoDebugScenario);
         AddMenuButton("5.  Settings", ShowSettings);
-        AddMenuButton("6.  Exit", () => GetTree().Quit());
+        AddMenuButton("6.  Help", OpenHelp);
+        AddMenuButton("7.  Exit", () => GetTree().Quit());
 
         if (GameSession.HasActiveCareer)
         {
@@ -718,6 +744,307 @@ public partial class MainMenuNode : Control
             button.GrabFocus();
 
         column.AddChild(row);
+    }
+
+    // ---------------------------------------------------------------------
+    // Help (read-only controls reference)
+    // ---------------------------------------------------------------------
+
+    private void OpenHelp()
+    {
+        _helpTab = GamepadBindings.PrimaryDeviceId >= 0 ? HelpTab.Gamepad : HelpTab.Keyboard;
+        ShowHelp();
+    }
+
+    private void ShowHelp()
+    {
+        _awaitingBinding = null;
+        _awaitingGamepadBinding = null;
+        BeginPage(Page.Help, "HELP — CONTROLS");
+
+        AddParagraph(
+            "Read-only reference showing your current bindings. Use Settings to rebind keys or buttons.",
+            13, _mutedColor);
+
+        var tabs = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        tabs.AddThemeConstantOverride("separation", 8);
+        _pageHost.AddChild(tabs);
+        AddTabButton(tabs, "Gamepad", _helpTab == HelpTab.Gamepad,
+            () => SwitchHelpTab(HelpTab.Gamepad));
+        AddTabButton(tabs, "Keyboard & Mouse", _helpTab == HelpTab.Keyboard,
+            () => SwitchHelpTab(HelpTab.Keyboard));
+        AddTabButton(tabs, "Match & Debug", _helpTab == HelpTab.MatchAndDebug,
+            () => SwitchHelpTab(HelpTab.MatchAndDebug));
+
+        var scroll = new ScrollContainer
+        {
+            CustomMinimumSize = new Vector2(0f, 385f),
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled
+        };
+        _pageHost.AddChild(scroll);
+        _helpScroll = scroll;
+
+        var content = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        content.AddThemeConstantOverride("separation", 6);
+        scroll.AddChild(content);
+
+        switch (_helpTab)
+        {
+            case HelpTab.Gamepad:
+                BuildGamepadHelp(content);
+                break;
+            case HelpTab.Keyboard:
+                BuildKeyboardHelp(content);
+                break;
+            case HelpTab.MatchAndDebug:
+                BuildMatchAndDebugHelp(content);
+                break;
+        }
+
+        AddMenuButton("Back", ShowMainMenu);
+        FocusFirstButtonDeferred();
+    }
+
+    private void SwitchHelpTab(HelpTab tab)
+    {
+        _helpTab = tab;
+        ShowHelp();
+    }
+
+    private void BuildGamepadHelp(VBoxContainer host)
+    {
+        GamepadBindings pad = GameSettings.Gamepad;
+        string pass = pad.Get(GamepadAction.Pass).DisplayName;
+        string through = pad.Get(GamepadAction.ThroughPass).DisplayName;
+        string cross = pad.Get(GamepadAction.Cross).DisplayName;
+        string shoot = pad.Get(GamepadAction.Shoot).DisplayName;
+        string tackle = pad.Get(GamepadAction.Tackle).DisplayName;
+        string sprint = pad.Get(GamepadAction.Sprint).DisplayName;
+        string shield = pad.Get(GamepadAction.Shield).DisplayName;
+        string finesse = pad.Get(GamepadAction.CloseControl).DisplayName;
+        string trigger = pad.Get(GamepadAction.HighModifier).DisplayName;
+        string chip = pad.Get(GamepadAction.ChipShot).DisplayName;
+        string chipCombo = string.Equals(chip, trigger, StringComparison.Ordinal)
+            ? $"{trigger} + {shoot}"
+            : $"{trigger} / {chip} + {shoot}";
+
+        AddHelpSection(host, "MOVEMENT & DRIBBLING", new[]
+        {
+            ("Move / Aim", "Left Stick  /  D-Pad"),
+            ("Sprint", $"Hold {sprint}"),
+            ("Knock-On (burst into space)", $"Double-tap {sprint}  or  RS Forward"),
+            ("Close Control Dribble", $"Hold {finesse}"),
+            ("Shield Ball", $"Hold {shield}"),
+            ("Body Feint", "RS Left / Right  (steer LS to exit)"),
+            ("Drag-Back / Cut-Back", "RS Back"),
+            ("Fake Shot / Fake Cross", $"Tap {pass} while charging {shoot} / {cross}")
+        });
+
+        AddHelpSection(host, "PASSING & CROSSING", new[]
+        {
+            ("Ground Pass", pass),
+            ("Driven Ground Pass", $"{finesse} + {pass}"),
+            ("Give-and-Go (One-Two)", $"{trigger} + {pass}"),
+            ("Through Pass", through),
+            ("Lobbed Through Pass", $"{trigger} + {through}"),
+            ("Threaded Through Pass", $"{finesse} + {through}"),
+            ("Cross (on ball)", cross),
+            ("Early / Lofted Cross", $"{trigger} + {cross}"),
+            ("Low / Driven Cross", $"{finesse} + {cross}")
+        });
+
+        AddHelpSection(host, "SHOOTING", new[]
+        {
+            ("Normal Shot", $"{shoot}  (hold to charge)"),
+            ("Finesse (Curled) Shot", $"{finesse} + {shoot}"),
+            ("Chip Shot", chipCombo),
+            ("Trivela (Outside-Foot) Shot", $"{shield} + {shoot}"),
+            ("Jump Header", "Any kick button on high ball")
+        });
+
+        AddHelpSection(host, "TEAMMATES & DEFENDING", new[]
+        {
+            ("Send Teammate on Run", $"Quick tap {trigger}  (on ball)"),
+            ("Call Teammate Short", $"Quick tap {finesse}  (on ball)"),
+            ("Call for Pass (off ball)", $"{pass}  or  {through}"),
+            ("Standing Tackle (off ball)", tackle),
+            ("Jockey", $"Hold {shield}"),
+            ("Running Jockey", $"Hold {shield} + {sprint}")
+        });
+    }
+
+    private void BuildKeyboardHelp(VBoxContainer host)
+    {
+        ControlBindings kb = GameSettings.Controls;
+        string K(ControlAction a) => ControlBindings.KeyName(kb.Get(a));
+
+        string move = $"{K(ControlAction.MoveUp)} / {K(ControlAction.MoveLeft)} / {K(ControlAction.MoveDown)} / {K(ControlAction.MoveRight)}  or  Arrows";
+        string sprint = K(ControlAction.Sprint);
+        string pass = K(ControlAction.Pass);
+        string through = K(ControlAction.ThroughPass);
+        string cross = K(ControlAction.Cross);
+        string shoot = K(ControlAction.Shoot);
+        string chip = K(ControlAction.ChipShot);
+        string tackle = K(ControlAction.Tackle);
+        string shield = K(ControlAction.Shield);
+        string finesse = K(ControlAction.CloseControl);
+        string feint = K(ControlAction.Feint);
+        string trigger = K(ControlAction.HighModifier);
+
+        AddHelpSection(host, "MOVEMENT & DRIBBLING", new[]
+        {
+            ("Move", move),
+            ("Aim", "Move direction  (or Mouse cursor)"),
+            ("Sprint", $"Hold {sprint}"),
+            ("Knock-On (burst into space)", $"Double-tap {sprint}  or  {feint} + {sprint} + Fwd"),
+            ("Close Control Dribble", $"Hold {finesse}"),
+            ("Shield Ball", $"Hold {shield}"),
+            ("Body Feint", $"{feint} + Side  (neutral {feint} = auto)"),
+            ("Drag-Back / Cut-Back", $"{feint} + Back"),
+            ("Fake Shot / Fake Cross", $"Tap {pass} / {feint} while charging {shoot} / {cross}")
+        });
+
+        AddHelpSection(host, "PASSING & CROSSING", new[]
+        {
+            ("Ground Pass", $"{pass}  /  Left Click"),
+            ("Driven Ground Pass", $"{finesse} + {pass}"),
+            ("Give-and-Go (One-Two)", $"{trigger} / Alt + {pass}"),
+            ("Through Pass", through),
+            ("Lobbed Through Pass", $"{trigger} / Alt + {through}"),
+            ("Threaded Through Pass", $"{finesse} + {through}"),
+            ("Cross", cross),
+            ("Early / Lofted Cross", $"{trigger} / Alt + {cross}"),
+            ("Low / Driven Cross", $"{finesse} + {cross}")
+        });
+
+        AddHelpSection(host, "SHOOTING", new[]
+        {
+            ("Normal Shot", $"{shoot}  /  Right Click  (hold to charge)"),
+            ("Finesse (Curled) Shot", $"{finesse} + {shoot}"),
+            ("Chip Shot", $"{trigger} / Alt / {chip} + {shoot}"),
+            ("Trivela (Outside-Foot) Shot", $"{shield} + {shoot}"),
+            ("Jump Header", "Any kick key on high ball")
+        });
+
+        AddHelpSection(host, "TEAMMATES & DEFENDING", new[]
+        {
+            ("Send Teammate on Run", $"Quick tap {trigger} / Alt  (on ball)"),
+            ("Call Teammate Short", $"Quick tap {finesse}  (on ball)"),
+            ("Call for Pass (off ball)", $"{pass}  /  {through}  /  Left Click"),
+            ("Standing Tackle", tackle),
+            ("Jockey", $"Hold {shield}"),
+            ("Running Jockey", $"Hold {shield} + {sprint}")
+        });
+    }
+
+    private void BuildMatchAndDebugHelp(VBoxContainer host)
+    {
+        AddHelpSection(host, "CAMERA & MATCH", new[]
+        {
+            ("Camera Zoom In / Out", "Mouse Wheel  or  = / -"),
+            ("Pause / Return to Menu", "Esc"),
+            ("Menu Confirm / Back (Pad)", "A  /  B"),
+            ("Scroll Help List (Pad)", "Right Stick Up / Down")
+        });
+
+        AddHelpSection(host, "AI DEBUG OVERLAY", new[]
+        {
+            ("Toggle AI Debug Overlay", "F5"),
+            ("Playback Speed (Slow / Pause / Fast)", "F1  /  F2  /  F3"),
+            ("Switch Inspected Team", "F4"),
+            ("Toggle Decision Rays", "F6"),
+            ("Toggle Off-Ball Jobs", "F7"),
+            ("Toggle Spatial Territory Grid", "F8"),
+            ("Inspect Player", "Left Click on player")
+        });
+
+        AddHelpSection(host, "DEBUG SCENARIOS", new[]
+        {
+            ("Reset Current Scenario", "F9"),
+            ("Next Scenario Variant", "F10"),
+            ("Save Scenario Report", "F11")
+        });
+    }
+
+    private void AddHelpSection(VBoxContainer host, string title, IReadOnlyList<(string Action, string Input)> rows)
+    {
+        var sectionBox = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        sectionBox.AddThemeConstantOverride("separation", 3);
+
+        var header = new Label { Text = title };
+        header.AddThemeFontSizeOverride("font_size", 13);
+        header.AddThemeColorOverride("font_color", _accent);
+        sectionBox.AddChild(header);
+
+        var pillStyle = new StyleBoxFlat
+        {
+            BgColor = new Color(0.08f, 0.16f, 0.10f),
+            BorderColor = new Color(0.18f, 0.40f, 0.25f),
+            BorderWidthLeft = 1,
+            BorderWidthTop = 1,
+            BorderWidthRight = 1,
+            BorderWidthBottom = 1
+        };
+        pillStyle.SetCornerRadiusAll(5);
+        pillStyle.ContentMarginLeft = 8f;
+        pillStyle.ContentMarginRight = 8f;
+        pillStyle.ContentMarginTop = 2f;
+        pillStyle.ContentMarginBottom = 2f;
+
+        var rowOddBg = new StyleBoxFlat { BgColor = new Color(0.07f, 0.13f, 0.085f, 0.55f) };
+        rowOddBg.SetCornerRadiusAll(4);
+        rowOddBg.ContentMarginLeft = 6f;
+        rowOddBg.ContentMarginRight = 6f;
+        rowOddBg.ContentMarginTop = 2f;
+        rowOddBg.ContentMarginBottom = 2f;
+
+        var rowEvenBg = new StyleBoxEmpty
+        {
+            ContentMarginLeft = 6f,
+            ContentMarginRight = 6f,
+            ContentMarginTop = 2f,
+            ContentMarginBottom = 2f
+        };
+
+        for (int i = 0; i < rows.Count; i++)
+        {
+            (string actionText, string inputText) = rows[i];
+
+            var rowPanel = new PanelContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+            rowPanel.AddThemeStyleboxOverride("panel", i % 2 == 0 ? rowOddBg : rowEvenBg);
+
+            var row = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+            row.AddThemeConstantOverride("separation", 12);
+
+            var actionLabel = new Label
+            {
+                Text = actionText,
+                VerticalAlignment = VerticalAlignment.Center,
+                SizeFlagsHorizontal = SizeFlags.ExpandFill
+            };
+            actionLabel.AddThemeFontSizeOverride("font_size", 13);
+            actionLabel.AddThemeColorOverride("font_color", _textColor);
+            row.AddChild(actionLabel);
+
+            var inputPill = new PanelContainer();
+            inputPill.AddThemeStyleboxOverride("panel", pillStyle);
+            var inputLabel = new Label
+            {
+                Text = inputText,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            inputLabel.AddThemeFontSizeOverride("font_size", 12);
+            inputLabel.AddThemeColorOverride("font_color", new Color(0.84f, 1f, 0.86f));
+            inputPill.AddChild(inputLabel);
+            row.AddChild(inputPill);
+
+            rowPanel.AddChild(row);
+            sectionBox.AddChild(rowPanel);
+        }
+
+        host.AddChild(sectionBox);
     }
 
     // ---------------------------------------------------------------------

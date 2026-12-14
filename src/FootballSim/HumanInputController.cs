@@ -7,6 +7,16 @@ using FootballSim.Rules;
 
 namespace FootballSim.Input;
 
+/// <summary>Directed teammate off-ball request issued by a FIFA LB/RB tap.</summary>
+public enum HumanTeammateDirectiveKind : byte
+{
+    None = 0,
+    /// <summary>LB / L1 tap: trigger the aimed teammate to sprint forward into depth.</summary>
+    SendRun = 1,
+    /// <summary>RB / R1 tap: call the aimed teammate short toward the carrier for support.</summary>
+    CallShort = 2
+}
+
 /// <summary>
 /// Per-match communication state shared between the locked human controller and the
 /// AI controllers of the same engine. Owning it on the match (instead of in statics)
@@ -32,6 +42,15 @@ public sealed class MatchCommunicationContext
     /// never change this team's release timing (audit: a home call bypassed the away carrier's delay).
     /// </summary>
     public TeamId? HumanCallForPassTeam { get; private set; }
+
+    /// <summary>Team that issued the active human teammate directive (LB Send Run / RB Call Short).</summary>
+    public TeamId? HumanDirectiveTeam { get; private set; }
+    /// <summary>Teammate id targeted by the active human directive.</summary>
+    public int? HumanDirectiveTargetPlayerId { get; private set; }
+    /// <summary>Active human teammate directive kind.</summary>
+    public HumanTeammateDirectiveKind HumanDirectiveKind { get; private set; }
+    /// <summary>Remaining lifetime in seconds of the active human teammate directive.</summary>
+    public float HumanDirectiveTimer { get; private set; }
 
     /// <summary>
     /// The team's run advertisement board (A5.3). One channel, extended rather than duplicated: the same
@@ -97,6 +116,54 @@ public sealed class MatchCommunicationContext
         HumanCalledThroughBall = false;
         HumanCallForPassTeam = null;
     }
+
+    public bool HasActiveDirectiveFor(TeamId team, int playerId, out HumanTeammateDirectiveKind kind)
+    {
+        if (HumanDirectiveTimer > 0f &&
+            HumanDirectiveTeam == team &&
+            HumanDirectiveTargetPlayerId == playerId &&
+            HumanDirectiveKind != HumanTeammateDirectiveKind.None)
+        {
+            kind = HumanDirectiveKind;
+            return true;
+        }
+
+        kind = HumanTeammateDirectiveKind.None;
+        return false;
+    }
+
+    public void IssueTeammateDirective(
+        TeamId team,
+        int targetPlayerId,
+        HumanTeammateDirectiveKind kind,
+        float durationSeconds = 3.0f)
+    {
+        if (kind == HumanTeammateDirectiveKind.None || targetPlayerId <= 0 || durationSeconds <= 0f)
+        {
+            ClearTeammateDirective();
+            return;
+        }
+
+        HumanDirectiveTeam = team;
+        HumanDirectiveTargetPlayerId = targetPlayerId;
+        HumanDirectiveKind = kind;
+        HumanDirectiveTimer = durationSeconds;
+    }
+
+    public void TickDirectiveTimer(float dt)
+    {
+        if (HumanDirectiveTimer <= 0f) return;
+        HumanDirectiveTimer = MathF.Max(0f, HumanDirectiveTimer - dt);
+        if (HumanDirectiveTimer <= 0f) ClearTeammateDirective();
+    }
+
+    public void ClearTeammateDirective()
+    {
+        HumanDirectiveTeam = null;
+        HumanDirectiveTargetPlayerId = null;
+        HumanDirectiveKind = HumanTeammateDirectiveKind.None;
+        HumanDirectiveTimer = 0f;
+    }
 }
 
 public sealed class HumanInputController : IFootballerController
@@ -122,16 +189,32 @@ public sealed class HumanInputController : IFootballerController
     /// </summary>
     public Vector2? AimPointXZ { get; set; }
 
-    /// <summary>Chip-shot modifier held (RB / V). Resolves a shot into a lofted chip.</summary>
+    /// <summary>Chip-shot modifier held (dedicated V key or legacy test flag; LB also chips).</summary>
     public bool ChipShotHeld { get; set; }
 
-    /// <summary>Close-control / technical dribble modifier held (RB / Z — FIFA R1 controlled dribble).</summary>
+    /// <summary>Close-control / technical dribble modifier held (RB / Z — FIFA Classic R1).</summary>
     public bool CloseControlHeld { get; set; }
+
+    /// <summary>
+    /// FIFA Classic LB / L1 (Q / Alt) trigger modifier:
+    /// + Shoot = Chip Shot, + Through = Lobbed Through Pass, + Pass = Give-and-Go (One-Two),
+    /// + Cross = Early/Lofted Cross, Tap on ball = Send Teammate Run.
+    /// </summary>
+    public bool TriggerModifierHeld { get; set; }
+
+    /// <summary>
+    /// FIFA Classic RB / R1 (Z) finesse/driven modifier:
+    /// + Shoot = Finesse (Curled) Shot, + Pass = Driven Ground Pass, + Through = Threaded Through Pass,
+    /// + Cross = Low Driven Cross, Hold on ball = Close Control Dribble, Tap on ball = Call Teammate Short.
+    /// </summary>
+    public bool FinesseModifierHeld { get; set; }
 
     public bool SprintHeld { get; set; }
     public bool ShieldHeld { get; set; }
-    public bool HighModifierHeld { get; set; } // Modifies Pass/ThroughPass to High/Air, and Shot to Curled Shot
-    public bool CurveModifierHeld { get => HighModifierHeld; set => HighModifierHeld = value; }
+    /// <summary>Alias for <see cref="TriggerModifierHeld"/> (LB / L1 lob &amp; chip modifier).</summary>
+    public bool HighModifierHeld { get => TriggerModifierHeld; set => TriggerModifierHeld = value; }
+    /// <summary>Alias for <see cref="FinesseModifierHeld"/> (RB / R1 finesse/curve modifier).</summary>
+    public bool CurveModifierHeld { get => FinesseModifierHeld; set => FinesseModifierHeld = value; }
     public float ChargedPower01 { get; set; } = 0.0f;
     public KickIntentType ChargingIntent { get; private set; } = KickIntentType.None;
 
@@ -207,6 +290,10 @@ public sealed class HumanInputController : IFootballerController
     private bool _bufferedAutoFeint;
     private int _lastPassTick = int.MinValue;
     private int _lastPassReceiverId;
+    private bool _bufferedThreadedThrough;
+    private bool _bufferedCrossVariant;
+    private bool _bufferedOneTwo;
+    private HumanTeammateDirectiveKind _pendingTeammateDirective = HumanTeammateDirectiveKind.None;
 
     /// <summary>
     /// Match-owned communication state. Audit F19: this used to be static, so one
@@ -269,22 +356,54 @@ public sealed class HumanInputController : IFootballerController
 
     public void ReleaseChargedKick(KickIntentType baseIntent, float power01)
     {
+        bool chipActive = TriggerModifierHeld || ChipShotHeld;
+        bool finesseActive = FinesseModifierHeld;
+
+        _bufferedThreadedThrough = false;
+        _bufferedCrossVariant = false;
+        _bufferedOneTwo = false;
+
         KickIntentType resolved = baseIntent switch
         {
-            KickIntentType.GroundPass => HighModifierHeld ? KickIntentType.LoftedPass : KickIntentType.GroundPass,
-            KickIntentType.ThroughPass => HighModifierHeld ? KickIntentType.LobbedThroughPass : KickIntentType.ThroughPass,
-            KickIntentType.Cross => KickIntentType.Cross,
-            // Shot modifiers (priority: chip > finesse > trivela). Sprint doubles as the trivela
-            // modifier, matching "hold R2 while shooting"; the right stick is not an aim input.
-            KickIntentType.Shot => ChipShotHeld
+            // FIFA Classic Pass (A / Space):
+            // RB + A = Driven Ground Pass; LB + A = Ground Pass with Give-and-Go (One-Two); plain = Ground Pass.
+            KickIntentType.GroundPass => finesseActive
+                ? KickIntentType.DrivenPass
+                : KickIntentType.GroundPass,
+
+            // FIFA Classic Through Pass (Y / E):
+            // LB + Y = Lobbed Through Pass; RB + Y = Threaded Through Pass (faster/deeper); plain = Through Pass.
+            KickIntentType.ThroughPass => TriggerModifierHeld
+                ? KickIntentType.LobbedThroughPass
+                : KickIntentType.ThroughPass,
+
+            // FIFA Classic Cross (X / C):
+            // RB + X = Low Driven Cross; LB + X = High/Early Lofted Cross; plain = Whipped Cross.
+            KickIntentType.Cross => finesseActive
+                ? KickIntentType.DrivenPass
+                : TriggerModifierHeld
+                    ? KickIntentType.LoftedPass
+                    : KickIntentType.Cross,
+
+            // FIFA Classic Shot (B / F), priority: Chip (LB / V) > Finesse (RB / Z) > Trivela (LT / Ctrl) > Shot.
+            KickIntentType.Shot => chipActive
                 ? KickIntentType.ChipShot
-                : HighModifierHeld
+                : finesseActive
                     ? KickIntentType.CurledShot
-                    : SprintHeld
+                    : ShieldHeld
                         ? KickIntentType.TrivelaShot
                         : KickIntentType.Shot,
             _ => baseIntent
         };
+
+        if (baseIntent == KickIntentType.GroundPass && TriggerModifierHeld && !finesseActive)
+            _bufferedOneTwo = true;
+
+        if (baseIntent == KickIntentType.ThroughPass && finesseActive && !TriggerModifierHeld)
+            _bufferedThreadedThrough = true;
+
+        if (baseIntent == KickIntentType.Cross)
+            _bufferedCrossVariant = true;
 
         if (baseIntent == KickIntentType.Shot)
         {
@@ -322,6 +441,12 @@ public sealed class HumanInputController : IFootballerController
     }
 
     public void QueueTackle() => _bufferedTackleTimer = 0.25f;
+
+    /// <summary>FIFA Classic LB / L1 tap: send the aimed teammate on a forward depth sprint.</summary>
+    public void RequestTeammateRun() => _pendingTeammateDirective = HumanTeammateDirectiveKind.SendRun;
+
+    /// <summary>FIFA Classic RB / R1 tap: call the aimed teammate short toward the carrier.</summary>
+    public void RequestTeammateShort() => _pendingTeammateDirective = HumanTeammateDirectiveKind.CallShort;
 
     /// <summary>
     /// Buffers a one-shot dribble move (BodyFeintLeft/Right, CutBack, KnockOn) for 0.22 s so a
@@ -406,6 +531,10 @@ public sealed class HumanInputController : IFootballerController
         _bufferedAutoFeint = false;
         _lastPassTick = int.MinValue;
         _lastPassReceiverId = 0;
+        _bufferedThreadedThrough = false;
+        _bufferedCrossVariant = false;
+        _bufferedOneTwo = false;
+        _pendingTeammateDirective = HumanTeammateDirectiveKind.None;
         _chargeDurationSeconds = 0f;
         _bufferedAimDirectionXZ = Vector2.Zero;
         ChargingIntent = KickIntentType.None;
@@ -473,9 +602,15 @@ public sealed class HumanInputController : IFootballerController
         _bufferedTackleTimer = MathF.Max(0f, _bufferedTackleTimer - dt);
         _bufferedDribbleTimer = MathF.Max(0f, _bufferedDribbleTimer - dt);
         Communication.TickCallForPassTimer(dt);
+        Communication.TickDirectiveTimer(dt);
 
         if (_bufferedKickTimer <= 0f)
+        {
             _bufferedKick = KickIntentType.None;
+            _bufferedThreadedThrough = false;
+            _bufferedCrossVariant = false;
+            _bufferedOneTwo = false;
+        }
         if (_bufferedDribbleTimer <= 0f)
         {
             _bufferedDribbleMove = DribbleKind.None;
@@ -555,8 +690,32 @@ public sealed class HumanInputController : IFootballerController
         if (ShieldHeld && !HasBallAtFeet)
             faceDir = SimMath.SafeNormalize(ballXZ - selfXZ, faceDir);
 
+        // Drop our team's active teammate directive immediately on turnover so it never leaks into
+        // the next possession spell.
+        if (observation.PossessingTeam != observation.SelfTeam &&
+            Communication.HumanDirectiveTeam == observation.SelfTeam)
+        {
+            Communication.ClearTeammateDirective();
+        }
+
+        // FIFA Classic LB (Send Run) / RB (Call Short) teammate directive when the human is on the ball.
+        if (_pendingTeammateDirective != HumanTeammateDirectiveKind.None)
+        {
+            HumanTeammateDirectiveKind directive = _pendingTeammateDirective;
+            _pendingTeammateDirective = HumanTeammateDirectiveKind.None;
+            bool humanCarrying = HasBallAtFeet || observation.BallControllingPlayerId == observation.SelfId;
+            if (observation.PossessingTeam == observation.SelfTeam &&
+                humanCarrying &&
+                TryFindTeammateForDirective(observation, selfXZ, rawAimDir, out int targetMateId))
+            {
+                Communication.IssueTeammateDirective(observation.SelfTeam, targetMateId, directive, 3.0f);
+            }
+        }
+
         // Off-ball Call for Pass when teammate has possession
-        if (_bufferedKick is KickIntentType.GroundPass or KickIntentType.LoftedPass or KickIntentType.ThroughPass or KickIntentType.LobbedThroughPass &&
+        if (!_bufferedCrossVariant &&
+            _bufferedKick is KickIntentType.GroundPass or KickIntentType.DrivenPass or KickIntentType.LoftedPass
+                or KickIntentType.ThroughPass or KickIntentType.LobbedThroughPass &&
             distToBall > 2.8f && observation.PossessingTeam == observation.SelfTeam)
         {
             Communication.RaiseCallForPass(
@@ -583,6 +742,9 @@ public sealed class HumanInputController : IFootballerController
             {
                 _bufferedKick = KickIntentType.None;
                 _bufferedKickTimer = 0f;
+                _bufferedThreadedThrough = false;
+                _bufferedCrossVariant = false;
+                _bufferedOneTwo = false;
             }
         }
 
@@ -596,25 +758,60 @@ public sealed class HumanInputController : IFootballerController
         if (_bufferedKick != KickIntentType.None && (inStrikeRange || immediateKick))
         {
             activeKick = _bufferedKick;
+            bool isCrossVariant = _bufferedCrossVariant || activeKick == KickIntentType.Cross;
+            bool isThreadedThrough = _bufferedThreadedThrough;
+            bool isOneTwoPass = _bufferedOneTwo || TriggerModifierHeld;
 
-            // A shot resolves against the modifiers held at execution time too, so pressing shoot a
-            // frame before the chip/finesse modifier still does what the player intended.
+            // A shot also checks live modifiers at execution time so pressing shoot a frame before
+            // the chip/finesse/trivela modifier still upgrades it, without downgrading a modifier
+            // that was already latched when the shot button was released.
             if (activeKick is KickIntentType.Shot or KickIntentType.CurledShot
                 or KickIntentType.ChipShot or KickIntentType.TrivelaShot)
             {
-                activeKick = ChipShotHeld
-                    ? KickIntentType.ChipShot
-                    : HighModifierHeld
-                        ? KickIntentType.CurledShot
-                        : SprintHeld
-                            ? KickIntentType.TrivelaShot
-                            : KickIntentType.Shot;
+                if (TriggerModifierHeld || ChipShotHeld)
+                    activeKick = KickIntentType.ChipShot;
+                else if (FinesseModifierHeld)
+                    activeKick = KickIntentType.CurledShot;
+                else if (ShieldHeld)
+                    activeKick = KickIntentType.TrivelaShot;
             }
 
-            if (activeKick is KickIntentType.GroundPass or KickIntentType.LoftedPass)
+            if (isCrossVariant)
             {
-                // Pass Type 1 (Assisted to Feet): Tap = closest teammate in aim direction; Hold = further teammate in aim direction
-                if (TryFindPassToFeetTarget(observation, selfXZ, rawAimDir, finalPower01,
+                // FIFA Classic Cross (X = whipped, RB + X = low driven, LB + X = early/lofted)
+                Vector2 boxTarget = FindBestCrossTargetInBox(observation, selfXZ, finalPower01, out intendedReceiverId);
+                finalKickAimXZ = SimMath.SafeNormalize(boxTarget - selfXZ, rawAimDir);
+                float crossDist = Vector2.Distance(selfXZ, boxTarget);
+                if (activeKick == KickIntentType.DrivenPass)
+                {
+                    float arrivalSeconds = Math.Clamp(crossDist / 18.0f, 0.35f, 1.50f);
+                    if (RaisedPassModel.Default.TryPowerForArrival(
+                            RaisedPassProfile.Driven, crossDist, arrivalSeconds,
+                            out float solvedPower, out _, out _))
+                    {
+                        finalPower01 = solvedPower;
+                    }
+                    else
+                    {
+                        finalPower01 = Math.Clamp(0.45f + finalPower01 * 0.50f, 0.45f, 0.96f);
+                    }
+                }
+                else
+                {
+                    RaisedPassProfile profile = activeKick == KickIntentType.LoftedPass
+                        ? RaisedPassProfile.Lofted
+                        : RaisedPassProfile.Cross;
+                    if (RaisedPassModel.Default.TryPowerForLanding(
+                            profile, crossDist, out float solvedPower, out _, out _))
+                    {
+                        finalPower01 = solvedPower;
+                    }
+                }
+            }
+            else if (activeKick is KickIntentType.GroundPass or KickIntentType.DrivenPass or KickIntentType.LoftedPass)
+            {
+                // Pass Type 1 (Assisted to Feet): plain GroundPass, RB+A DrivenPass, or LoftedPass
+                if (TryFindPassToFeetTarget(observation, selfXZ, rawAimDir, finalPower01, activeKick,
                     out Vector2 assistedDir, out float assistedPower, out int receiverId))
                 {
                     finalKickAimXZ = assistedDir;
@@ -623,23 +820,18 @@ public sealed class HumanInputController : IFootballerController
                     _lastPassTick = observation.Tick;
                     _lastPassReceiverId = receiverId;
 
-                    // Batch 4.3 (FIFA LB + A / Ctrl + Space Give-and-Go): holding Shield while playing
+                    // FIFA Classic LB + A (Q + Space) Give-and-Go: holding TriggerModifier while playing
                     // a ground pass publishes a tight OneTwo contract with dynamic live return lead.
-                    if (activeKick == KickIntentType.GroundPass && ShieldHeld)
+                    if (activeKick == KickIntentType.GroundPass && isOneTwoPass)
                         PublishHumanOneTwo(observation, selfXZ, receiverId, moveDir);
                 }
             }
             else if (activeKick is KickIntentType.ThroughPass or KickIntentType.LobbedThroughPass)
             {
-                // Pass Type 2 (Semi-Assisted Through Pass): Preserves your tap/hold power and aim direction
+                // Pass Type 2 (Semi-Assisted Through Pass): plain Y, LB+Y lobbed, RB+Y threaded
                 ComputeSemiAssistedThroughPass(observation, selfXZ, rawAimDir, finalPower01,
+                    activeKick, isThreadedThrough,
                     out finalKickAimXZ, out finalPower01, out intendedReceiverId);
-            }
-            else if (activeKick == KickIntentType.Cross)
-            {
-                // Pass Type 3: Cross into the opponent penalty box
-                Vector2 boxTarget = FindBestCrossTargetInBox(observation, selfXZ, finalPower01, out intendedReceiverId);
-                finalKickAimXZ = SimMath.SafeNormalize(boxTarget - selfXZ, rawAimDir);
             }
             else if (activeKick is KickIntentType.Shot or KickIntentType.CurledShot
                      or KickIntentType.ChipShot or KickIntentType.TrivelaShot)
@@ -661,6 +853,9 @@ public sealed class HumanInputController : IFootballerController
 
             _bufferedKick = KickIntentType.None;
             _bufferedKickTimer = 0f;
+            _bufferedThreadedThrough = false;
+            _bufferedCrossVariant = false;
+            _bufferedOneTwo = false;
         }
 
         bool jumpHeader = activeKick != KickIntentType.None && observation.PerceivedBallPosition.Y > 1.25f;
@@ -717,7 +912,7 @@ public sealed class HumanInputController : IFootballerController
                 dribbleIntent = new DribbleIntent(previewKind, _bufferedDribbleExitDirXZ);
             }
         }
-        else if (CloseControlHeld && !ShieldHeld && HasBallAtFeet && activeKick == KickIntentType.None)
+        else if ((CloseControlHeld || FinesseModifierHeld) && !ShieldHeld && HasBallAtFeet && activeKick == KickIntentType.None)
         {
             dribbleIntent = new DribbleIntent(DribbleKind.CloseControl, moveDir);
         }
@@ -775,7 +970,7 @@ public sealed class HumanInputController : IFootballerController
         if (ShieldHeld)
             return new ReceptionIntent(ReceptionTouchKind.Shield) { MeetingPointXZ = ballXZ };
 
-        if (CloseControlHeld || stickDir.LengthSquared() < 1e-4f)
+        if (CloseControlHeld || FinesseModifierHeld || stickDir.LengthSquared() < 1e-4f)
             return new ReceptionIntent(ReceptionTouchKind.Kill) { MeetingPointXZ = ballXZ };
 
         // If an opponent is within 3.5 m and the human pushes the stick away from him, take an escape touch.
@@ -934,11 +1129,49 @@ public sealed class HumanInputController : IFootballerController
     /// </summary>
     private const float MinAssistedLaneClearance01 = 0.45f;
 
+    private static bool TryFindTeammateForDirective(
+        in FootballerObservation obs,
+        Vector2 selfXZ,
+        Vector2 aimDir,
+        out int targetPlayerId)
+    {
+        targetPlayerId = 0;
+        float bestScore = float.NegativeInfinity;
+
+        for (int i = 0; i < obs.VisiblePlayers.Count; i++)
+        {
+            PerceivedEntity mate = obs.VisiblePlayers[i];
+            if (mate.Team != obs.SelfTeam ||
+                mate.PlayerId == obs.SelfId ||
+                mate.PlayerId == obs.BallControllingPlayerId ||
+                mate.Role == TacticalRole.Goalkeeper)
+                continue;
+
+            Vector2 mateXZ = new(mate.EstimatedPosition.X, mate.EstimatedPosition.Z);
+            Vector2 toMate = mateXZ - selfXZ;
+            float dist = toMate.Length();
+            if (dist < 2.5f || dist > 45.0f) continue;
+
+            float cosAngle = Vector2.Dot(aimDir, toMate / dist);
+            if (cosAngle < 0.40f) continue;
+
+            float score = cosAngle * 2.5f - dist / 45.0f;
+            if (score > bestScore)
+            {
+                bestScore = score;
+                targetPlayerId = mate.PlayerId;
+            }
+        }
+
+        return targetPlayerId > 0;
+    }
+
     private bool TryFindPassToFeetTarget(
         in FootballerObservation obs,
         Vector2 selfXZ,
         Vector2 rawAimDir,
         float userPower01,
+        KickIntentType intent,
         out Vector2 assistedDir,
         out float assistedPower,
         out int receiverId)
@@ -954,12 +1187,11 @@ public sealed class HumanInputController : IFootballerController
         Vector2 ballXZ = new(obs.PerceivedBallPosition.X, obs.PerceivedBallPosition.Z);
 
         // A4.12: rank the team-mates in the aim cone by the *ball that would actually be played*, and take
-        // the best one that is physically playable — preferring a lane that is open. Before this the assist
-        // picked one receiver from the cone and gave up if his pass was not playable, leaving the raw stick
-        // aim and the charge power: an imprecise aim then produced a ball at nobody, which a player reports
-        // as "none of my passes land".
-        PassPlan bestOpenPlan = default;
-        PassPlan bestPlan = default;
+        // the best one that is physically playable — preferring a lane that is open.
+        Vector2 bestOpenAim = rawAimDir;
+        float bestOpenPower = userPower01;
+        Vector2 bestAim = rawAimDir;
+        float bestPower = userPower01;
         float bestOpenScore = float.NegativeInfinity;
         float bestScore = float.NegativeInfinity;
         int bestOpenId = 0;
@@ -969,8 +1201,6 @@ public sealed class HumanInputController : IFootballerController
         {
             if (mate.Team != obs.SelfTeam) continue;
 
-            // The planner leads the receiver by the modelled flight time, so the selection point is his
-            // actual position: adding a second, fixed 0.25 s lead here double-counted the run (A4.11).
             Vector3 targetPos = mate.EstimatedPosition;
             Vector2 mateXZ = new(targetPos.X, targetPos.Z);
             Vector2 toMate = mateXZ - selfXZ;
@@ -986,60 +1216,98 @@ public sealed class HumanInputController : IFootballerController
             float score;
             if (isQuickTap)
             {
-                // One tap: strongly prefer the CLOSEST teammate in the aimed direction
                 score = cosAngle * 1.8f - (dist / 12.0f) * 1.5f;
             }
             else
             {
-                // Held button: prefer the teammate in the aimed direction whose distance matches your hold power
                 float distDiff = MathF.Abs(dist - desiredDist);
                 score = cosAngle * 2.0f - (distDiff / 18.0f) * 1.4f;
             }
 
-            PassPlan plan = _passPlanner.PlanGroundPass(
-                ballXZ,
-                mate.PlayerId,
-                mateXZ,
-                new Vector2(mate.EstimatedVelocity.X, mate.EstimatedVelocity.Z),
-                MaxReceivableSpeed,
-                // The human is passing to a human-shaped receiver: aim no further ahead than the bound even
-                // if he would run past it, because a human may stop. A4.11 bounded the default lead; this
-                // flag keeps the friendly hedge that the old 60 m default accidentally provided.
-                freezeReceiverAtLeadBound: true);
+            Vector2 aimDir;
+            float solvedPower;
+            Vector2 targetXZ;
 
-            if (!plan.Feasible) continue;
+            if (intent == KickIntentType.DrivenPass)
+            {
+                float estFlight = Math.Clamp(dist / 17.5f, 0.20f, 1.80f);
+                Vector2 velXZ = new(mate.EstimatedVelocity.X, mate.EstimatedVelocity.Z);
+                Vector2 leadOffset = velXZ * MathF.Min(estFlight, 0.45f);
+                if (leadOffset.LengthSquared() > 9f) leadOffset = Vector2.Normalize(leadOffset) * 3f;
+                targetXZ = mateXZ + leadOffset;
+                float targetDist = Vector2.Distance(ballXZ, targetXZ);
+                aimDir = SimMath.SafeNormalize(targetXZ - ballXZ, dirToMate);
+                if (!RaisedPassModel.Default.TryPowerForArrival(
+                        RaisedPassProfile.Driven, targetDist, Math.Clamp(targetDist / 17.5f, 0.25f, 1.80f),
+                        out solvedPower, out _, out _))
+                {
+                    solvedPower = Math.Clamp(0.35f + targetDist / 42.0f, 0.35f, 0.96f);
+                }
+            }
+            else if (intent == KickIntentType.LoftedPass)
+            {
+                Vector2 velXZ = new(mate.EstimatedVelocity.X, mate.EstimatedVelocity.Z);
+                float estFlight = Math.Clamp(dist / 15.0f, 0.55f, 2.20f);
+                Vector2 leadOffset = velXZ * MathF.Min(estFlight, 0.70f);
+                if (leadOffset.LengthSquared() > 16f) leadOffset = Vector2.Normalize(leadOffset) * 4f;
+                targetXZ = mateXZ + leadOffset;
+                float targetDist = Vector2.Distance(ballXZ, targetXZ);
+                aimDir = SimMath.SafeNormalize(targetXZ - ballXZ, dirToMate);
+                if (!RaisedPassModel.Default.TryPowerForLanding(
+                        RaisedPassProfile.Lofted, targetDist, out solvedPower, out _, out _))
+                {
+                    solvedPower = Math.Clamp(0.25f + targetDist / 46.0f, 0.25f, 0.96f);
+                }
+            }
+            else
+            {
+                PassPlan plan = _passPlanner.PlanGroundPass(
+                    ballXZ,
+                    mate.PlayerId,
+                    mateXZ,
+                    new Vector2(mate.EstimatedVelocity.X, mate.EstimatedVelocity.Z),
+                    MaxReceivableSpeed,
+                    freezeReceiverAtLeadBound: true);
+
+                if (!plan.Feasible) continue;
+                aimDir = plan.AimDirectionXZ;
+                solvedPower = plan.Power01;
+                targetXZ = plan.TargetXZ;
+            }
 
             if (score > bestScore)
             {
                 bestScore = score;
-                bestPlan = plan;
+                bestAim = aimDir;
+                bestPower = solvedPower;
                 bestMateId = mate.PlayerId;
             }
 
-            float lane = FootballSim.AI.CandidateGenerator.EvaluateLaneClearance(
-                ballXZ, plan.TargetXZ, obs.VisiblePlayers, obs.SelfTeam);
+            float lane = intent == KickIntentType.LoftedPass
+                ? 1.0f
+                : FootballSim.AI.CandidateGenerator.EvaluateLaneClearance(
+                    ballXZ, targetXZ, obs.VisiblePlayers, obs.SelfTeam);
             if (lane >= MinAssistedLaneClearance01 && score > bestOpenScore)
             {
                 bestOpenScore = score;
-                bestOpenPlan = plan;
+                bestOpenAim = aimDir;
+                bestOpenPower = solvedPower;
                 bestOpenId = mate.PlayerId;
             }
         }
 
         if (bestOpenId != 0)
         {
-            assistedDir = bestOpenPlan.AimDirectionXZ;
-            assistedPower = bestOpenPlan.Power01;
+            assistedDir = bestOpenAim;
+            assistedPower = bestOpenPower;
             receiverId = bestOpenId;
             return true;
         }
 
         if (bestMateId == 0) return false;
 
-        // Nothing had a clean lane: still play the best playable ball rather than the raw aim and the
-        // charge power, which is what used to happen and what a player sees as a pass to nobody.
-        assistedDir = bestPlan.AimDirectionXZ;
-        assistedPower = bestPlan.Power01;
+        assistedDir = bestAim;
+        assistedPower = bestPower;
         receiverId = bestMateId;
         return true;
     }
@@ -1049,16 +1317,21 @@ public sealed class HumanInputController : IFootballerController
         Vector2 selfXZ,
         Vector2 rawAimDir,
         float userPower01,
+        KickIntentType intent,
+        bool threaded,
         out Vector2 semiAssistedDir,
         out float semiAssistedPower,
         out int? runnerId)
     {
-        // Keep the user's exact tap/hold power (Tap = 0.20f minimal power, Hold = up to 0.96f)
-        semiAssistedPower = userPower01;
+        // Keep the user's tap/hold power; FIFA Classic RB+Y threaded through boosts pace & depth.
+        float effectivePower = threaded
+            ? Math.Clamp(userPower01 + 0.22f, 0.50f, 0.98f)
+            : userPower01;
+        semiAssistedPower = effectivePower;
         semiAssistedDir = rawAimDir;
         runnerId = null;
 
-        float targetPassDistance = 6.0f + userPower01 * 32.0f;
+        float targetPassDistance = 6.0f + effectivePower * 32.0f;
         float bestScore = -999f;
         Vector2 bestSpaceSpotXZ = Vector2.Zero;
         bool foundRunner = false;
@@ -1069,9 +1342,9 @@ public sealed class HumanInputController : IFootballerController
             if (mate.Team != obs.SelfTeam || mate.Role == TacticalRole.Goalkeeper) continue;
 
             // Project a space spot ahead of the teammate along the attacking direction
-            float leadMeters = 3.0f + userPower01 * 7.0f;
+            float leadMeters = (threaded ? 6.0f : 3.0f) + effectivePower * 7.0f;
             Vector3 spacePos = mate.EstimatedPosition
-                             + mate.EstimatedVelocity * 0.55f
+                             + mate.EstimatedVelocity * (threaded ? 0.70f : 0.55f)
                              + new Vector3(obs.AttackingDirectionX * leadMeters, 0f, 0f);
 
             spacePos.X = Math.Clamp(spacePos.X, -50f, 50f);
@@ -1105,6 +1378,16 @@ public sealed class HumanInputController : IFootballerController
             // Semi-assisted: blend at most 30% toward the runner's lane, keeping 70% pure user aim
             semiAssistedDir = Vector2.Normalize(Vector2.Lerp(rawAimDir, idealDir, 0.30f));
             runnerId = bestRunnerId;
+
+            if (intent == KickIntentType.LobbedThroughPass)
+            {
+                float lobDist = Vector2.Distance(selfXZ, bestSpaceSpotXZ);
+                if (RaisedPassModel.Default.TryPowerForLanding(
+                        RaisedPassProfile.Lofted, lobDist, out float solvedLobPower, out _, out _))
+                {
+                    semiAssistedPower = solvedLobPower;
+                }
+            }
         }
     }
 
@@ -1143,7 +1426,13 @@ public sealed class HumanInputController : IFootballerController
     {
         if (IsSpectatorMode) return $"Human(#{LockedPlayerId}):SPECTATOR";
         if (ChargingIntent != KickIntentType.None)
-            return $"CHARGING {ChargingIntent}{(HighModifierHeld ? "+HIGH" : "")}: {ChargedPower01 * 100f:F0}%";
+        {
+            string mod = (TriggerModifierHeld || ChipShotHeld) ? "+LB/CHIP"
+                : FinesseModifierHeld ? "+RB/FINESSE"
+                : ShieldHeld ? "+LT/TRIVELA"
+                : "";
+            return $"CHARGING {ChargingIntent}{mod}: {ChargedPower01 * 100f:F0}%";
+        }
         if (Communication.HumanCallForPassPlayerId == LockedPlayerId) return $"Human(#{LockedPlayerId}):CallForPass!";
         return $"Human(#{LockedPlayerId}):Ready";
     }

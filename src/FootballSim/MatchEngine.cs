@@ -1215,6 +1215,7 @@ public sealed class MatchSimulationEngine
         // old picture must not survive it. The board is empty by construction at half time; clearing on
         // every reset is the honest statement rather than an assumption about timing.
         _communication.Calls.ClearAll();
+        _communication.ClearTeammateDirective();
 
         // A8.1: a contract is a promise about a passage of play; a restart or an interval ends it. Clearing
         // on every reset is the honest statement rather than an assumption about how long the promise would

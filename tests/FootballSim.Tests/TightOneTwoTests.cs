@@ -136,22 +136,22 @@ public sealed class TightOneTwoTests
         // Use the engine's actual HumanInputController instance wired by the scenario.
         var activeHuman = Assert.IsType<HumanInputController>(engine.GetController(10));
 
-        // Tick 1: FIFA LB + A (Shield + GroundPass) aimed toward #9 at (+6, +5).
+        // Tick 1: FIFA Classic LB + A (TriggerModifier + GroundPass) aimed toward #9 at (+6, +5).
         activeHuman.MoveStickXZ = Vector2.Normalize(new Vector2(6f, 5f));
-        activeHuman.ShieldHeld = true;
+        activeHuman.TriggerModifierHeld = true;
         activeHuman.ReleaseChargedKick(KickIntentType.GroundPass, 0.35f);
         engine.StepTick();
 
         Assert.True(engine.Communication.Combinations.TryGetInitiatorContract(
                 TeamId.Home, 10, engine.CurrentTick, out CombinationContract contract),
-            "Human Shield + Pass (LB + A) must publish a OneTwo contract");
+            "Human LB + Pass (TriggerModifier + A) must publish a OneTwo contract");
         Assert.Equal(CombinationKind.OneTwo, contract.Kind);
         Assert.Equal(9, contract.ReceiverId);
         Assert.True(contract.DynamicReturnLead, "Human OneTwo must enable DynamicReturnLead");
         Assert.Equal(contract.CreatedTick + CombinationCoordinator.TightWallPassDelayTicks, contract.VisibleTick);
 
         // Human now sprints diagonally forward-left (+X, -Z) into open space; AI #9 must return the ball.
-        activeHuman.ShieldHeld = false;
+        activeHuman.TriggerModifierHeld = false;
         activeHuman.SprintHeld = true;
         activeHuman.MoveStickXZ = Vector2.Normalize(new Vector2(1f, -0.35f));
 

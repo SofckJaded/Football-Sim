@@ -151,8 +151,9 @@ public sealed class TrainingSession
                 ResetPlayer(player, actor.Position, actor.FacingXZ, actor.Team);
         }
 
-        // A call-for-pass belongs to one repetition; never leak it into the next one.
+        // A call-for-pass or teammate directive belongs to one repetition; never leak it into the next one.
         _communication.ClearCallForPass();
+        _communication.ClearTeammateDirective();
 
         // A1.5: AI working state belongs to one repetition too. A commitment or a tackle cooldown from
         // the previous attempt would make the next one start from a decision it never made.

@@ -268,26 +268,26 @@ public sealed partial class AuditRegressionTests
     }
 
     /// <summary>
-    /// The shot modifiers resolve in the documented order: chip (RB/V) &gt; finesse (LT/Q) &gt;
-    /// trivela (sprint/R2) &gt; plain shot.
+    /// FIFA Classic shot modifiers resolve in priority order: chip (LB/Q/V) &gt; finesse (RB/Z) &gt;
+    /// trivela (LT/Ctrl) &gt; plain shot.
     /// </summary>
     [Fact]
     public void F16_ShotModifiers_ResolveChipFinesseAndTrivela()
     {
-        KickIntentType Resolve(bool chip, bool high, bool sprint)
+        KickIntentType Resolve(bool triggerOrChip, bool finesse, bool shield)
         {
             var (human, _, _, observation) = ShootingScenario();
-            human.ChipShotHeld = chip;
-            human.HighModifierHeld = high;
-            human.SprintHeld = sprint;
+            human.TriggerModifierHeld = triggerOrChip;
+            human.FinesseModifierHeld = finesse;
+            human.ShieldHeld = shield;
             human.ReleaseChargedKick(KickIntentType.Shot, 0.6f);
             return human.Decide(observation, Dt).KickType;
         }
 
-        Assert.Equal(KickIntentType.ChipShot, Resolve(chip: true, high: true, sprint: true));
-        Assert.Equal(KickIntentType.CurledShot, Resolve(chip: false, high: true, sprint: true));
-        Assert.Equal(KickIntentType.TrivelaShot, Resolve(chip: false, high: false, sprint: true));
-        Assert.Equal(KickIntentType.Shot, Resolve(chip: false, high: false, sprint: false));
+        Assert.Equal(KickIntentType.ChipShot, Resolve(triggerOrChip: true, finesse: true, shield: true));
+        Assert.Equal(KickIntentType.CurledShot, Resolve(triggerOrChip: false, finesse: true, shield: true));
+        Assert.Equal(KickIntentType.TrivelaShot, Resolve(triggerOrChip: false, finesse: false, shield: true));
+        Assert.Equal(KickIntentType.Shot, Resolve(triggerOrChip: false, finesse: false, shield: false));
     }
 
     /// <summary>

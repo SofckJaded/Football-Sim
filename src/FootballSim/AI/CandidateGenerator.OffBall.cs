@@ -231,6 +231,15 @@ public sealed partial class CandidateGenerator
         if (_ai.EnableCombinations)
             AddCombinationCandidates(obs, offsideLineProjX);
 
+        // FIFA Classic LB (Send Run) / RB (Call Short) human teammate directive: the targeted AI teammate
+        // immediately makes a forward depth sprint or checks short toward the carrier for support.
+        if (obs.PossessingTeam == obs.SelfTeam &&
+            _communication is not null &&
+            _communication.HasActiveDirectiveFor(obs.SelfTeam, obs.SelfId, out HumanTeammateDirectiveKind directive))
+        {
+            AddHumanDirectiveCandidate(obs, selfXZ, ballXZ, offsideLineProjX, directive);
+        }
+
         // 2. Job-directed movement (audit F04). The team assigns a persistent job (outlet, third
         //    player, depth run, width, overlap, cover, marker, the defensive line...); score a couple
         //    of reachable target points around its anchor instead of a single formation step.
@@ -996,6 +1005,69 @@ public sealed partial class CandidateGenerator
 
         Vector2 away = SimMath.SafeNormalize(targetXZ - nearestOpponentXZ, new Vector2(obs.AttackingDirectionX, 0f));
         return targetXZ + away * (6f - nearestDistance);
+    }
+
+    private void AddHumanDirectiveCandidate(
+        in FootballerObservation obs,
+        Vector2 selfXZ,
+        Vector2 ballXZ,
+        float? offsideLineProjX,
+        HumanTeammateDirectiveKind directive)
+    {
+        float halfLen = _pitch.Length * 0.5f - 2.0f;
+        float halfWid = _pitch.Width * 0.5f - 2.0f;
+        Vector2 carrierXZ = TryGetCarrierXZ(obs);
+
+        Vector2 targetXZ;
+        bool sprint;
+        string name;
+        string tag;
+
+        if (directive == HumanTeammateDirectiveKind.SendRun)
+        {
+            float targetX = selfXZ.X + obs.AttackingDirectionX * 14.0f;
+            if (offsideLineProjX is float offsideProj)
+            {
+                float maxOnsideProj = OffsideTactics.MaxAttackingProjection(offsideProj);
+                if (targetX * obs.AttackingDirectionX > maxOnsideProj)
+                    targetX = obs.AttackingDirectionX * maxOnsideProj;
+            }
+
+            targetXZ = new Vector2(
+                Math.Clamp(targetX, -halfLen, halfLen),
+                Math.Clamp(selfXZ.Y, -halfWid, halfWid));
+            sprint = true;
+            name = "HumanDirective:SendRun";
+            tag = "human-send-run";
+        }
+        else
+        {
+            Vector2 awayFromCarrier = SimMath.SafeNormalize(
+                selfXZ - carrierXZ,
+                new Vector2(-obs.AttackingDirectionX, 0f));
+            Vector2 rawTarget = carrierXZ + awayFromCarrier * 6.5f;
+            targetXZ = new Vector2(
+                Math.Clamp(rawTarget.X, -halfLen, halfLen),
+                Math.Clamp(rawTarget.Y, -halfWid, halfWid));
+            sprint = Vector2.Distance(selfXZ, targetXZ) > 4.0f;
+            name = "HumanDirective:CallShort";
+            tag = "human-call-short";
+        }
+
+        Vector2 toTarget = targetXZ - selfXZ;
+        float dist = toTarget.Length();
+        Vector2 moveDir = dist > 0.35f ? toTarget / dist : Vector2.Zero;
+        Vector2 faceDir = SimMath.SafeNormalize(ballXZ - selfXZ, obs.SelfFacingXZ);
+
+        var command = new FootballerCommand(
+            moveDir, faceDir, sprint, false, false, false, false, Vector3.Zero,
+            KickIntentType.None, Vector3.UnitX, 0f, 0f);
+
+        _lastCandidates.Add(new UtilityCandidate(name, 1.85f, command)
+        {
+            TargetXZ = new Vector3(targetXZ.X, 0f, targetXZ.Y),
+            Key = new CandidateKey(CandidateKind.Job, TargetTag: tag)
+        });
     }
 
     private static float JobBaseUtility(TacticalJob job) => job switch
