@@ -27,6 +27,34 @@ public enum RestartOption
     Deliver
 }
 
+/// <summary>
+/// Stage SP4 delivery shape for a restart routine: distinguishes short play, whipped box zones
+/// (near-post, central, far-post, edge-of-box), and direct free-kick shots.
+/// </summary>
+public enum RestartDeliveryKind
+{
+    /// <summary>Unspecified / default pass delivery.</summary>
+    None = 0,
+
+    /// <summary>Short pass or safe short/backward throw-in.</summary>
+    Short,
+
+    /// <summary>Whipped delivery aimed toward the near-post corridor.</summary>
+    WhippedNearPost,
+
+    /// <summary>Whipped delivery aimed toward the central 6-yard / penalty-spot corridor.</summary>
+    WhippedCentral,
+
+    /// <summary>Whipped delivery aimed toward the far-post corridor.</summary>
+    WhippedFarPost,
+
+    /// <summary>Cutback / lofted delivery toward the edge-of-box rebounder.</summary>
+    EdgeOfBox,
+
+    /// <summary>Direct shot at goal from a free kick in shooting range.</summary>
+    DirectShot
+}
+
 /// <summary>What one player's part in a live restart routine is.</summary>
 public enum RestartRole
 {
@@ -102,7 +130,8 @@ public readonly record struct RestartRoutine(
     int ExpiresTick,
     float Confidence01,
     float ReceiverSpace01,
-    float Progression01)
+    float Progression01,
+    RestartDeliveryKind DeliveryKind = RestartDeliveryKind.None)
 {
     /// <summary>True while the routine's own window is open.</summary>
     public bool IsLiveAt(int tick) => tick <= ExpiresTick;
@@ -153,7 +182,8 @@ public readonly record struct RestartRoutineContext(
     Vector2 ReceiverXZ,
     int CreatedTick,
     int ExpiresTick,
-    float Confidence01)
+    float Confidence01,
+    RestartDeliveryKind DeliveryKind = RestartDeliveryKind.None)
 {
     /// <summary>No live routine: the neutral picture of every pre-A8.5 fixture.</summary>
     public static RestartRoutineContext None => default;
@@ -365,7 +395,8 @@ public sealed class RestartCoordinator
         return new RestartRoutineContext(
             routine.RoutineId, routine.Kind, routine.Option, role,
             routine.TakerId, routine.SupportId, routine.TargetId,
-            routine.BallXZ, routine.ReceiverXZ, routine.CreatedTick, routine.ExpiresTick, routine.Confidence01);
+            routine.BallXZ, routine.ReceiverXZ, routine.CreatedTick, routine.ExpiresTick, routine.Confidence01,
+            routine.DeliveryKind);
     }
 
     /// <summary>The live routine, if any (diagnostics and tests).</summary>
@@ -425,7 +456,8 @@ public sealed class RestartCoordinator
             ExpiresTick: tick + RoutineDurationTicks,
             Confidence01: Math.Clamp(plan.Confidence01, 0f, 1f),
             ReceiverSpace01: Math.Clamp(plan.ReceiverSpace01, 0f, 1f),
-            Progression01: Math.Clamp(plan.Progression01, 0f, 1f));
+            Progression01: Math.Clamp(plan.Progression01, 0f, 1f),
+            DeliveryKind: plan.DeliveryKind);
 
         _entry = new Entry { Occupied = true, Routine = routine };
         RaisedCount++;

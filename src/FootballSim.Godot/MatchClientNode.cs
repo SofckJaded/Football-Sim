@@ -11,6 +11,7 @@ using FootballSim.Input;
 using FootballSim.Locomotion;
 using FootballSim.Physics;
 using FootballSim.Presentation;
+using FootballSim.Rules;
 using FootballSim.Scenarios;
 using FootballSim.World.Bridge;
 using FootballSim.World.Career;
@@ -54,6 +55,12 @@ public partial class MatchClientNode : Node3D
     private Label _legacyHudLabel = null!;
     private MatchHud _hud = null!;
     private MatchDebugView _debugView = null!;
+    private SetPieceOverlayNode _setPieceOverlay = null!;
+    private int _lastStoppageCutCount;
+    private bool _preferSetPieceBroadcastCamera;
+    private bool _prevCameraToggleHeld;
+    private bool _prevSpectatorSkipHeld;
+    private Vector3 _setPieceCameraLookTarget;
     private bool _debugMode;
 
     // Debug-only review controls (F1 slow / F2 pause / F3 fast). They change how many fixed ticks run per
@@ -277,6 +284,12 @@ public partial class MatchClientNode : Node3D
             CameraZoomHeight = Mathf.Clamp(CameraZoomHeight + 15f * frameDelta,
                 BroadcastCamera.MinZoomHeight, BroadcastCamera.MaxZoomHeight);
 
+        bool camToggleHeld = Godot.Input.IsPhysicalKeyPressed(Key.B);
+        if (camToggleHeld && !_prevCameraToggleHeld)
+            _preferSetPieceBroadcastCamera = !_preferSetPieceBroadcastCamera;
+        _prevCameraToggleHeld = camToggleHeld;
+        _hud.AdvanceBroadcastWipe(frameDelta);
+
         // Cursor aiming (audit F16): active for a couple of seconds after the mouse is used, then
         // keyboard/stick aim takes over again, so an idle cursor cannot hijack movement aim.
         bool mouseInUse = MouseAim.HasRecentMotion() ||
@@ -299,7 +312,25 @@ public partial class MatchClientNode : Node3D
             return;
         }
 
-        _controls.Read(_engine.LockedHumanController, frameDelta, mouseAimPoint);
+        _controls.Read(_engine.LockedHumanController, frameDelta, mouseAimPoint, _engine.Rules.IsInteractiveSkipReady);
+
+        // Allow spectator / AI-only matches to skip stoppages with Space / Enter / Gamepad A or Start.
+        bool isSpectating = _engine.LockedHumanController is null || _engine.LockedHumanController.IsSpectatorMode;
+        if (isSpectating)
+        {
+            int padId = GamepadBindings.PrimaryDeviceId;
+            bool spectatorSkipHeld = Godot.Input.IsPhysicalKeyPressed(Key.Space) ||
+                                     Godot.Input.IsPhysicalKeyPressed(Key.Enter) ||
+                                     (padId >= 0 && (Godot.Input.IsJoyButtonPressed(padId, JoyButton.A) ||
+                                                     Godot.Input.IsJoyButtonPressed(padId, JoyButton.Start)));
+            if (_engine.Rules.IsInteractiveSkipReady && spectatorSkipHeld && !_prevSpectatorSkipHeld)
+                _engine.RequestSkipStoppage();
+            _prevSpectatorSkipHeld = spectatorSkipHeld;
+        }
+        else
+        {
+            _prevSpectatorSkipHeld = false;
+        }
 
         double timeScale = _engine.IsSpectatorFastForwardActive ? 4.0 : 1.0;
         if (_debugMode)
@@ -656,9 +687,12 @@ public partial class MatchClientNode : Node3D
         _visuals.Settings.MotionIntensity = MotionIntensity;
         _visuals.UpdateMatch(_engine, alpha, simulatedDelta);
 
-        // Aim arrow follows the resolved aim direction from the human controller.
+        // Aim arrow follows the resolved aim direction from the human controller (hidden when
+        // SetPieceOverlayNode renders dedicated set-piece reticles).
         HumanInputController? humanController = _engine.LockedHumanController;
-        if (humanController is { IsSpectatorMode: false } && _humanPlayerId.HasValue)
+        bool usingSetPieceOverlay = humanController is { IsSpectatorMode: false, IsInSetPieceControlMode: true }
+            && _engine.Rules.SubPhase == StoppageSubPhase.Ready;
+        if (!usingSetPieceOverlay && humanController is { IsSpectatorMode: false } && _humanPlayerId.HasValue)
         {
             FootballerState? humanPlayer = _engine.Players.FirstOrDefault(p => p.Id == humanController.LockedPlayerId);
             if (humanPlayer is not null)
@@ -677,7 +711,87 @@ public partial class MatchClientNode : Node3D
             _humanAimArrow.Visible = false;
         }
 
-        BroadcastCamera.Follow(_camera, bPos, CameraZoomHeight, deltaSeconds);
+        _setPieceOverlay.Refresh(_engine, humanController);
+        UpdateCamera(bPos, humanController, deltaSeconds);
+    }
+
+    private void UpdateCamera(
+        System.Numerics.Vector3 interpolatedBallPos,
+        HumanInputController? humanController,
+        float deltaSeconds)
+    {
+        MatchRulesEngine rules = _engine.Rules;
+        bool useBehindTaker = humanController is { IsSpectatorMode: false, IsInSetPieceControlMode: true }
+            && !_preferSetPieceBroadcastCamera
+            && rules.SubPhase is StoppageSubPhase.Ready or StoppageSubPhase.RunUp
+            && rules.ActiveRestart is RestartKind.CornerKick or RestartKind.FreeKick
+                or RestartKind.IndirectFreeKick or RestartKind.PenaltyKick;
+
+        // Skip / timeout cut: trigger a crisp 0.20 s broadcast wipe and snap camera cleanly.
+        if (rules.StoppageTransitionCutCount != _lastStoppageCutCount)
+        {
+            _lastStoppageCutCount = rules.StoppageTransitionCutCount;
+            _hud.TriggerBroadcastWipe(0.20f);
+            if (useBehindTaker && humanController is not null)
+            {
+                System.Numerics.Vector2 snapAim = humanController.IsSetPieceAimInitialized
+                    ? humanController.SetPieceAimDirectionXZ
+                    : rules.TakerSetupFacingXZ;
+                BroadcastCamera.SnapToSetPieceBehindTaker(
+                    _camera,
+                    rules.RestartSpot,
+                    snapAim,
+                    rules.ActiveRestart,
+                    out _setPieceCameraLookTarget);
+            }
+            else
+            {
+                BroadcastCamera.SnapTo(
+                    _camera,
+                    new Vector3(interpolatedBallPos.X * 0.72f, 0f, interpolatedBallPos.Z * 0.60f),
+                    CameraZoomHeight);
+                _setPieceCameraLookTarget = new Vector3(interpolatedBallPos.X, 0.5f, interpolatedBallPos.Z);
+            }
+            return;
+        }
+
+        // Goal scored aftermath: gently zoom/frame the scorer while celebrating.
+        if (rules.Phase == MatchPhase.GoalScored && rules.SubPhase == StoppageSubPhase.Aftermath)
+        {
+            System.Numerics.Vector3 focusPos = interpolatedBallPos;
+            if (rules.LastGoalScorerId.HasValue)
+            {
+                FootballerState? scorer = FindPlayer(rules.LastGoalScorerId.Value);
+                if (scorer is not null) focusPos = scorer.Position;
+            }
+            BroadcastCamera.FollowGoalAftermath(_camera, focusPos, CameraZoomHeight, deltaSeconds);
+            _setPieceCameraLookTarget = new Vector3(focusPos.X, 0.8f, focusPos.Z);
+            return;
+        }
+
+        // Human set-piece taker framing (corners, free kicks, penalties -> behind-taker; throw-in/kickoff -> zoomed broadcast).
+        if (useBehindTaker && humanController is not null)
+        {
+            BroadcastCamera.FollowSetPieceBehindTaker(
+                _camera,
+                rules.RestartSpot,
+                humanController.SetPieceAimDirectionXZ,
+                rules.ActiveRestart,
+                deltaSeconds,
+                ref _setPieceCameraLookTarget);
+            return;
+        }
+
+        if (humanController is { IsSpectatorMode: false, IsInSetPieceControlMode: true }
+            && rules.SubPhase is StoppageSubPhase.Ready or StoppageSubPhase.RunUp)
+        {
+            BroadcastCamera.FollowSetPieceBroadcast(_camera, rules.RestartSpot, CameraZoomHeight, deltaSeconds);
+            _setPieceCameraLookTarget = new Vector3(rules.RestartSpot.X, 0.5f, rules.RestartSpot.Z);
+            return;
+        }
+
+        BroadcastCamera.Follow(_camera, interpolatedBallPos, CameraZoomHeight, deltaSeconds);
+        _setPieceCameraLookTarget = new Vector3(interpolatedBallPos.X, 0.5f, interpolatedBallPos.Z);
     }
 
     /// <summary>
@@ -694,6 +808,13 @@ public partial class MatchClientNode : Node3D
         HumanInputController? human = _engine.LockedHumanController;
         bool humanControlActive = human is { IsSpectatorMode: false };
 
+        FootballerState? setPieceTaker = _engine.Rules.DesignatedSetPieceTakerId.HasValue
+            ? FindPlayer(_engine.Rules.DesignatedSetPieceTakerId.Value)
+            : null;
+        FootballerState? goalScorer = _engine.Rules.LastGoalScorerId.HasValue
+            ? FindPlayer(_engine.Rules.LastGoalScorerId.Value)
+            : null;
+
         _hud.Refresh(
             _engine.Rules,
             active,
@@ -701,7 +822,9 @@ public partial class MatchClientNode : Node3D
             human,
             humanControlActive,
             IsBallCarrier(active),
-            IsBallCarrier(focus));
+            IsBallCarrier(focus),
+            setPieceTaker,
+            goalScorer);
 
         if (_debugMode)
             _debugView.Refresh(_engine, active, _visuals);
@@ -1007,6 +1130,8 @@ public partial class MatchClientNode : Node3D
     private void BuildCameraAndHud()
     {
         _camera = BroadcastCamera.Create(this, CameraZoomHeight);
+        _setPieceOverlay = new SetPieceOverlayNode(this);
+        _lastStoppageCutCount = _engine.Rules.StoppageTransitionCutCount;
 
         var canvas = new CanvasLayer();
         AddChild(canvas);

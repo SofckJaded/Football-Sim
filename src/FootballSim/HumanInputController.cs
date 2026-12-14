@@ -52,6 +52,9 @@ public sealed class MatchCommunicationContext
     /// <summary>Remaining lifetime in seconds of the active human teammate directive.</summary>
     public float HumanDirectiveTimer { get; private set; }
 
+    /// <summary>Pending locked-human request to take the active set piece (Stage SP3).</summary>
+    public int? PendingTakeSetPiecePlayerId { get; private set; }
+
     /// <summary>
     /// The team's run advertisement board (A5.3). One channel, extended rather than duplicated: the same
     /// match-owned object that carries the human's call for the pass now carries the AI's announcements of
@@ -117,6 +120,32 @@ public sealed class MatchCommunicationContext
         HumanCallForPassTeam = null;
     }
 
+    /// <summary>Queues an in-match opt-in request for <paramref name="playerId"/> to take the active set piece (Stage SP3).</summary>
+    public void RequestTakeSetPiece(int playerId)
+    {
+        if (playerId > 0)
+            PendingTakeSetPiecePlayerId = playerId;
+    }
+
+    /// <summary>Consumes a pending take-set-piece request once, if any.</summary>
+    public bool TryConsumeTakeSetPieceRequest(out int playerId)
+    {
+        if (PendingTakeSetPiecePlayerId is int id)
+        {
+            PendingTakeSetPiecePlayerId = null;
+            playerId = id;
+            return true;
+        }
+        playerId = 0;
+        return false;
+    }
+
+    /// <summary>Clears any unconsumed take-set-piece request.</summary>
+    public void ClearTakeSetPieceRequest()
+    {
+        PendingTakeSetPiecePlayerId = null;
+    }
+
     public bool HasActiveDirectiveFor(TeamId team, int playerId, out HumanTeammateDirectiveKind kind)
     {
         if (HumanDirectiveTimer > 0f &&
@@ -166,7 +195,7 @@ public sealed class MatchCommunicationContext
     }
 }
 
-public sealed class HumanInputController : IFootballerController
+public sealed partial class HumanInputController : IFootballerController
 {
     private const float MaxReceivableSpeed = 8.0f;
 
@@ -541,6 +570,9 @@ public sealed class HumanInputController : IFootballerController
         ChargedPower01 = 0f;
         _immediateKickRequested = false;
         _immediateTackleRequested = false;
+        PendingSkipStoppage = false;
+        PendingTakeSetPieceRequest = false;
+        ResetSetPieceAimState();
     }
 
     /// <summary>
@@ -628,6 +660,28 @@ public sealed class HumanInputController : IFootballerController
         if (observation.SelfFacingXZ.LengthSquared() > 1e-4f)
             LastSelfFacingXZ = Vector2.Normalize(observation.SelfFacingXZ);
 
+        // Stage SP5: mirror stoppage status for HUD/input reader and route designated human takers
+        // into dedicated per-restart set-piece control mode during Ready / RunUp.
+        LastStoppageSubPhase = observation.StoppageSubPhase;
+        LastActiveRestart = observation.TacticalContext.Restart.Kind;
+        LastCanSkipStoppage = observation.CanSkipStoppage;
+        LastCanTakeSetPiece = !observation.IsSetPieceTaker &&
+                              observation.StoppageSubPhase is StoppageSubPhase.Aftermath or StoppageSubPhase.TransitionJog &&
+                              observation.TacticalContext.Restart.IsFor(observation.SelfTeam) &&
+                              (observation.TacticalContext.Restart.Kind != RestartKind.GoalKick ||
+                               observation.SelfRole == TacticalRole.Goalkeeper);
+
+        bool inSetPieceTakerMode = observation.IsSetPieceTaker &&
+                                   observation.StoppageSubPhase is StoppageSubPhase.Ready or StoppageSubPhase.RunUp &&
+                                   observation.TacticalContext.Restart.IsFor(observation.SelfTeam);
+        if (inSetPieceTakerMode)
+        {
+            return DecideSetPieceTaker(observation, dt, selfXZ, ballXZ, moveDir, immediateKick);
+        }
+
+        if (IsInSetPieceControlMode)
+            ResetSetPieceAimState();
+
         // Audit F16: one current aim source, in priority order — mouse cursor raycast, then the
         // dedicated aim stick, then movement direction, then the buffered charge aim, then facing.
         // "hasDirectionalAim" distinguishes a real aim request from the facing fallback (which is
@@ -712,11 +766,14 @@ public sealed class HumanInputController : IFootballerController
             }
         }
 
-        // Off-ball Call for Pass when teammate has possession
+        // Off-ball Call for Pass when teammate has possession or is taking an own-team set piece (SP5).
+        bool isOffBallOwnRestart = !observation.IsSetPieceTaker &&
+                                   observation.StoppageSubPhase == StoppageSubPhase.Ready &&
+                                   observation.TacticalContext.Restart.IsFor(observation.SelfTeam);
         if (!_bufferedCrossVariant &&
             _bufferedKick is KickIntentType.GroundPass or KickIntentType.DrivenPass or KickIntentType.LoftedPass
                 or KickIntentType.ThroughPass or KickIntentType.LobbedThroughPass &&
-            distToBall > 2.8f && observation.PossessingTeam == observation.SelfTeam)
+            (isOffBallOwnRestart || (distToBall > 2.8f && observation.PossessingTeam == observation.SelfTeam)))
         {
             Communication.RaiseCallForPass(
                 observation.SelfTeam,

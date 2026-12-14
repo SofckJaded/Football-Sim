@@ -101,6 +101,9 @@ public static partial class Program
             case "--routines":
                 return RunRestartEvidence(args) ? 0 : 1;
 
+            case "--setpieces":
+                return RunSetPiecesProbe(args) ? 0 : 1;
+
             case "--styles":
                 return RunStyleEvidence(args) ? 0 : 1;
 
@@ -141,6 +144,7 @@ public static partial class Program
                 Console.WriteLine("  dotnet run --project src/FootballSim.Headless -- --switches [seeds] [halfSeconds]");
                 Console.WriteLine("  dotnet run --project src/FootballSim.Headless -- --traps [seeds] [halfSeconds]");
                 Console.WriteLine("  dotnet run --project src/FootballSim.Headless -- --routines [seeds] [halfSeconds]");
+                Console.WriteLine("  dotnet run --project src/FootballSim.Headless -- --setpieces [seeds] [halfSeconds]");
                 Console.WriteLine("  dotnet run --project src/FootballSim.Headless -- --styles [seeds] [halfSeconds]");
                 Console.WriteLine("  dotnet run --project src/FootballSim.Headless -- --ablations [seeds] [halfSeconds]");
                 Console.WriteLine("  dotnet run --project src/FootballSim.Headless -- --world-soak [seasons=20] [seed=20261127]");

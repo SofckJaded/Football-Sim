@@ -25,7 +25,8 @@ public readonly record struct RestartPlan(
     Vector2 ReceiverXZ,
     float Confidence01,
     float ReceiverSpace01,
-    float Progression01)
+    float Progression01,
+    RestartDeliveryKind DeliveryKind = RestartDeliveryKind.None)
 {
     /// <summary>The player the chosen option is played to, or 0 when that option named nobody.</summary>
     public int ReceiverId => Option == RestartOption.Short ? SupportId : TargetId;
@@ -103,6 +104,15 @@ public static class RestartPolicy
     public const float CornerSupportMeters = 14f;
     public const float FreeKickSupportMeters = 22f;
     public const float GoalKickSupportMeters = 32f;
+
+    /// <summary>Minimum space around a throw-in receiver to count as open (Stage SP4).</summary>
+    public const float ThrowInMinOpenSpace01 = 0.35f;
+
+    /// <summary>Hard exclusion radius around a throw-in receiver: an opponent inside this blocks the throw.</summary>
+    public const float ThrowInReceiverExclusionMeters = 2.2f;
+
+    /// <summary>Maximum distance from opponent goal for a direct free-kick shot attempt (Stage SP4).</summary>
+    public const float DirectFreeKickMaxShotMeters = 28.0f;
 
     /// <summary>Composite confidence below which no routine is raised. Gates before weights, then one floor.</summary>
     public const float MinRoutineConfidence01 = 0.30f;
@@ -192,6 +202,14 @@ public static class RestartPolicy
         if (!TryGetPlayer(players, taker, out FootballerState takerPlayer)) return false;
         if (takerPlayer.Team != team || !takerPlayer.IsActiveOnPitch) return false;
 
+        // Stage SP4: Dedicated throw-in evaluation with overhead lane clearance, receiver separation,
+        // and safe backward outlet priority so AI never gifts throw-ins into a marked lane.
+        if (kind == RestartKind.ThrowIn)
+        {
+            return EvaluateThrowInOption(
+                team, ballXZ, taker, players, opponents, profile, attackDirX, out plan);
+        }
+
         // Gate 2 -- the law: the believed offside line for the restarts that are not exempt, computed the way
         // every other pass in the match computes it. This is the one legality test the library adds.
         float ballProj = ballXZ.X * attackDirX;
@@ -265,6 +283,13 @@ public static class RestartPolicy
                 float norm = Math.Clamp((mateProj - minProj) / progressionSpan, 0f, 1f);
                 float space = Space01(opponents, mateXZ);
                 float rank = TargetProgressionWeight * norm + TargetSpaceWeight * space;
+                if (kind == RestartKind.CornerKick)
+                {
+                    // Stage SP4: on corners, favour strong/aerial box attackers (CBs, Strikers) with space.
+                    float aerialBonus = 0.22f * mate.Attributes.Strength01 +
+                        (mate.Role is TacticalRole.CenterBack or TacticalRole.Striker ? 0.12f : 0f);
+                    rank += aerialBonus;
+                }
                 if (rank <= targetRank) continue;
 
                 targetId = mate.Id;
@@ -345,6 +370,15 @@ public static class RestartPolicy
             break;
         }
 
+        RestartDeliveryKind deliveryKind = ClassifyDeliveryKind(
+            kind, option, ballXZ, receiverXZ, takerPlayer, opponents, attackDirX, pitch,
+            ref confidence, ref receiverSpace01, ref chosenProgression01);
+        if (deliveryKind == RestartDeliveryKind.DirectShot)
+        {
+            option = RestartOption.Deliver;
+            receiverXZ = new Vector2(attackDirX * pitch.HalfLength, 0f);
+        }
+
         plan = new RestartPlan(
             Kind: kind,
             Option: option,
@@ -355,8 +389,367 @@ public static class RestartPolicy
             ReceiverXZ: receiverXZ,
             Confidence01: confidence,
             ReceiverSpace01: receiverSpace01,
-            Progression01: chosenProgression01);
+            Progression01: chosenProgression01,
+            DeliveryKind: deliveryKind);
         return true;
+    }
+
+    /// <summary>
+    /// Stage SP4 dedicated throw-in routine evaluator: checks overhead lane clearance (ignoring
+    /// opponents near the thrower in the first 40% of flight, but rejecting opponents within 2.2 m
+    /// of the receiver or along the final 60% of the flight path), enforces receiver separation, and
+    /// prioritizes a safe backward outlet whenever forward/square options are tightly marked.
+    /// </summary>
+    private static bool EvaluateThrowInOption(
+        TeamId team,
+        Vector2 ballXZ,
+        int takerId,
+        IReadOnlyList<FootballerState> players,
+        TeamBelief opponents,
+        TeamTacticalProfile profile,
+        float attackDirX,
+        out RestartPlan plan)
+    {
+        plan = default;
+        float ballProj = ballXZ.X * attackDirX;
+
+        int openSupportId = 0;
+        float openSupportDist = float.PositiveInfinity;
+        float openSupportProj = float.NegativeInfinity;
+        float openSupportSpace01 = 0f;
+
+        int safeBackId = 0;
+        float safeBackScore = float.NegativeInfinity;
+        float safeBackDist = float.PositiveInfinity;
+        float safeBackSpace01 = 0f;
+
+        int fallbackId = 0;
+        float fallbackScore = float.NegativeInfinity;
+        float fallbackSpace01 = 0f;
+
+        float minProj = float.PositiveInfinity;
+        float maxProj = float.NegativeInfinity;
+        int legalReceivers = 0;
+
+        for (int i = 0; i < players.Count; i++)
+        {
+            FootballerState mate = players[i];
+            if (!IsEligibleReceiver(mate, team, takerId)) continue;
+
+            Vector2 mateXZ = new(mate.Position.X, mate.Position.Z);
+            float distance = Vector2.Distance(ballXZ, mateXZ);
+            if (distance < MinReceiverMeters || distance > MaxReceiverMeters) continue;
+
+            legalReceivers++;
+            float mateProj = mateXZ.X * attackDirX;
+            if (mateProj < minProj) minProj = mateProj;
+            if (mateProj > maxProj) maxProj = mateProj;
+
+            float space01 = Space01(opponents, mateXZ);
+            bool laneOpen = EvaluateThrowInLaneOpen(opponents, ballXZ, mateXZ);
+            bool isOpen = laneOpen && space01 >= ThrowInMinOpenSpace01;
+
+            // Track safest fallback in case every teammate is tightly marked (prefer deepest safe backward).
+            float backSafety = mateProj < ballProj ? 0.30f : 0f;
+            float fbScore = space01 + (laneOpen ? 0.35f : 0f) + backSafety - MathF.Min(distance, 26f) * 0.01f;
+            if (fbScore > fallbackScore)
+            {
+                fallbackScore = fbScore;
+                fallbackId = mate.Id;
+                fallbackSpace01 = space01;
+            }
+
+            if (!isOpen) continue;
+
+            if (distance <= ThrowInSupportMeters && distance < openSupportDist)
+            {
+                openSupportId = mate.Id;
+                openSupportDist = distance;
+                openSupportProj = mateProj;
+                openSupportSpace01 = space01;
+            }
+
+            if (distance <= 24f && mateProj < ballProj - 1.0f)
+            {
+                float roleBonus = mate.Role is TacticalRole.FullBack or TacticalRole.CenterBack
+                    or TacticalRole.DefensiveMidfielder ? 0.15f : 0f;
+                float bScore = space01 + roleBonus - distance * 0.015f;
+                if (bScore > safeBackScore)
+                {
+                    safeBackScore = bScore;
+                    safeBackId = mate.Id;
+                    safeBackDist = distance;
+                    safeBackSpace01 = space01;
+                }
+            }
+        }
+
+        if (legalReceivers == 0) return false;
+
+        // Scan 2: open forward/down-the-line target.
+        float progressionSpan = maxProj - minProj;
+        int openTargetId = 0;
+        float openTargetProj = float.NegativeInfinity;
+        float openTargetSpace01 = 0f;
+        float openTargetNorm = 0f;
+        float openTargetRank = float.NegativeInfinity;
+
+        if (progressionSpan > 1f)
+        {
+            for (int i = 0; i < players.Count; i++)
+            {
+                FootballerState mate = players[i];
+                if (!IsEligibleReceiver(mate, team, takerId)) continue;
+
+                Vector2 mateXZ = new(mate.Position.X, mate.Position.Z);
+                float distance = Vector2.Distance(ballXZ, mateXZ);
+                if (distance < MinTargetMeters || distance > MaxReceiverMeters) continue;
+
+                float space01 = Space01(opponents, mateXZ);
+                if (space01 < ThrowInMinOpenSpace01 || !EvaluateThrowInLaneOpen(opponents, ballXZ, mateXZ))
+                    continue;
+
+                float mateProj = mateXZ.X * attackDirX;
+                float norm = Math.Clamp((mateProj - minProj) / progressionSpan, 0f, 1f);
+                float rank = TargetProgressionWeight * norm + TargetSpaceWeight * space01;
+                if (rank <= openTargetRank) continue;
+
+                openTargetId = mate.Id;
+                openTargetProj = mateProj;
+                openTargetSpace01 = space01;
+                openTargetNorm = norm;
+                openTargetRank = rank;
+            }
+        }
+
+        int supportId = openSupportId != 0 ? openSupportId : safeBackId;
+        float supportDistance = openSupportId != 0 ? openSupportDist : safeBackDist;
+        float supportProj = openSupportId != 0 ? openSupportProj : float.NegativeInfinity;
+        float supportSpace01 = openSupportId != 0 ? openSupportSpace01 : safeBackSpace01;
+
+        int targetId = openTargetId;
+        if (targetId != 0 && supportId != 0 && (targetId == supportId || openTargetProj <= supportProj))
+        {
+            targetId = 0;
+            openTargetNorm = 0f;
+        }
+
+        // If all forward/square options are tightly marked, fall back to safe backward outlet or deepest fallback.
+        if (supportId == 0 && targetId == 0)
+        {
+            if (safeBackId != 0)
+            {
+                supportId = safeBackId;
+                supportDistance = safeBackDist;
+                supportSpace01 = safeBackSpace01;
+            }
+            else if (fallbackId != 0)
+            {
+                supportId = fallbackId;
+                supportDistance = MinReceiverMeters + 4f;
+                supportSpace01 = fallbackSpace01;
+            }
+            else
+            {
+                return false;
+            }
+        }
+
+        float closeness01 = supportId != 0
+            ? 1f - Math.Clamp((supportDistance - MinReceiverMeters) / ShortBallSpanMeters, 0f, 1f)
+            : 0f;
+        float shortBias = 1f - Math.Clamp(profile.Directness01, 0f, 1f);
+        float longBias = Math.Clamp(profile.Directness01, 0f, 1f);
+
+        float shortScore = supportId != 0
+            ? WeightSpace * supportSpace01 + WeightCloseness * closeness01 + WeightShortBias * shortBias
+            : float.NegativeInfinity;
+        float deliverScore = targetId != 0
+            ? WeightSpace * openTargetSpace01 + WeightProgression * openTargetNorm + WeightLongBias * longBias
+            : float.NegativeInfinity;
+
+        RestartOption option;
+        int receiverId;
+        float confidence;
+        float receiverSpace01;
+        float chosenProgression01;
+        if (shortScore >= deliverScore)
+        {
+            option = RestartOption.Short;
+            receiverId = supportId;
+            confidence = shortScore;
+            receiverSpace01 = supportSpace01;
+            chosenProgression01 = closeness01;
+        }
+        else
+        {
+            option = RestartOption.Deliver;
+            receiverId = targetId;
+            confidence = deliverScore;
+            receiverSpace01 = openTargetSpace01;
+            chosenProgression01 = openTargetNorm;
+        }
+
+        if (confidence < MinRoutineConfidence01) return false;
+
+        Vector2 receiverXZ = Vector2.Zero;
+        for (int i = 0; i < players.Count; i++)
+        {
+            if (players[i].Id != receiverId) continue;
+            receiverXZ = new Vector2(players[i].Position.X, players[i].Position.Z);
+            break;
+        }
+
+        plan = new RestartPlan(
+            Kind: RestartKind.ThrowIn,
+            Option: option,
+            Team: team,
+            TakerId: takerId,
+            SupportId: supportId,
+            TargetId: targetId,
+            ReceiverXZ: receiverXZ,
+            Confidence01: confidence,
+            ReceiverSpace01: receiverSpace01,
+            Progression01: chosenProgression01,
+            DeliveryKind: option == RestartOption.Short ? RestartDeliveryKind.Short : RestartDeliveryKind.None);
+        return true;
+    }
+
+    /// <summary>
+    /// Stage SP4 throw-in overhead lane test against believed opponents: clears a touchline marker
+    /// in the first 40% of a medium/long throw, but rejects any opponent within 2.2 m of the receiver
+    /// or blocking the final 60% of the flight segment.
+    /// </summary>
+    public static bool EvaluateThrowInLaneOpen(TeamBelief opponents, Vector2 ballXZ, Vector2 mateXZ)
+    {
+        Vector2 seg = mateXZ - ballXZ;
+        float segLenSq = seg.LengthSquared();
+        if (segLenSq < 1e-4f) return false;
+        float segLen = MathF.Sqrt(segLenSq);
+
+        IReadOnlyList<TeamBelief.Opponent> opps = opponents.Opponents;
+        for (int i = 0; i < opps.Count; i++)
+        {
+            Vector2 oppXZ = opps[i].PositionXZ;
+            if (Vector2.Distance(oppXZ, mateXZ) < ThrowInReceiverExclusionMeters)
+                return false;
+
+            float t = Vector2.Dot(oppXZ - ballXZ, seg) / segLenSq;
+            if (t >= 0.40f && t <= 1.05f)
+            {
+                Vector2 closest = ballXZ + seg * Math.Clamp(t, 0f, 1f);
+                if (Vector2.Distance(oppXZ, closest) < 1.75f)
+                    return false;
+            }
+            else if (segLen < 5.5f && t > 0.15f && t < 0.40f)
+            {
+                Vector2 closest = ballXZ + seg * t;
+                if (Vector2.Distance(oppXZ, closest) < 1.25f)
+                    return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Classifies the concrete delivery shape (short, whipped near/central/far post, edge-of-box,
+    /// or direct free-kick shot) for corners and free kicks.
+    /// </summary>
+    private static RestartDeliveryKind ClassifyDeliveryKind(
+        RestartKind kind,
+        RestartOption option,
+        Vector2 ballXZ,
+        Vector2 receiverXZ,
+        FootballerState taker,
+        TeamBelief opponents,
+        float attackDirX,
+        PitchDimensions pitch,
+        ref float confidence,
+        ref float receiverSpace01,
+        ref float chosenProgression01)
+    {
+        if (kind == RestartKind.FreeKick)
+        {
+            Vector2 oppGoalXZ = new(attackDirX * pitch.HalfLength, 0f);
+            float distToGoal = Vector2.Distance(ballXZ, oppGoalXZ);
+            if (distToGoal <= DirectFreeKickMaxShotMeters && MathF.Abs(ballXZ.Y) <= 18.0f)
+            {
+                float shotUtility = EvaluateDirectFreeKickShotUtility(ballXZ, oppGoalXZ, taker, opponents);
+                if (shotUtility >= MathF.Max(confidence, 0.52f))
+                {
+                    confidence = shotUtility;
+                    receiverSpace01 = 1f;
+                    chosenProgression01 = 1f;
+                    return RestartDeliveryKind.DirectShot;
+                }
+            }
+        }
+
+        if (option == RestartOption.Short)
+            return RestartDeliveryKind.Short;
+
+        if (kind is RestartKind.CornerKick or RestartKind.FreeKick or RestartKind.IndirectFreeKick)
+        {
+            float distFromOppGoalLine = pitch.HalfLength - receiverXZ.X * attackDirX;
+            bool isCorner = kind == RestartKind.CornerKick;
+            bool isWideFk = !isCorner &&
+                            (pitch.HalfLength - ballXZ.X * attackDirX) <= 34.0f &&
+                            MathF.Abs(ballXZ.Y) > 14.0f;
+
+            if (isCorner || isWideFk)
+            {
+                if (distFromOppGoalLine > 16.5f)
+                    return RestartDeliveryKind.EdgeOfBox;
+
+                float ballSideSign = ballXZ.Y >= 0f ? 1f : -1f;
+                float relZ = receiverXZ.Y * ballSideSign;
+                if (relZ > 2.0f && distFromOppGoalLine <= 11.5f)
+                    return RestartDeliveryKind.WhippedNearPost;
+                if (relZ < -2.0f && distFromOppGoalLine <= 13.5f)
+                    return RestartDeliveryKind.WhippedFarPost;
+                return RestartDeliveryKind.WhippedCentral;
+            }
+        }
+
+        return RestartDeliveryKind.None;
+    }
+
+    /// <summary>
+    /// Scores direct free-kick shot utility from taker accuracy, shot power, distance, angle, and
+    /// believed wall density along the ball-to-goal corridor.
+    /// </summary>
+    public static float EvaluateDirectFreeKickShotUtility(
+        Vector2 ballXZ,
+        Vector2 oppGoalXZ,
+        FootballerState taker,
+        TeamBelief opponents)
+    {
+        Vector2 toGoal = oppGoalXZ - ballXZ;
+        float dist = toGoal.Length();
+        if (dist < 14f || dist > DirectFreeKickMaxShotMeters) return 0f;
+
+        float distScore = 1f - Math.Clamp((dist - 16f) / (DirectFreeKickMaxShotMeters - 16f), 0f, 1f);
+        float angleCos = MathF.Abs(toGoal.X) / dist;
+        float angleScore = Math.Clamp((angleCos - 0.55f) / 0.45f, 0f, 1f);
+        float powerNorm = Math.Clamp((taker.Attributes.ShotPowerMax - 22f) / 14f, 0f, 1f);
+        float skillScore = 0.60f * taker.Attributes.FootAccuracy01 + 0.40f * powerNorm;
+
+        // Count believed wall players between 7.5 m and 11.5 m along the ray to goal.
+        Vector2 ray = toGoal / dist;
+        int wallCount = 0;
+        IReadOnlyList<TeamBelief.Opponent> opps = opponents.Opponents;
+        for (int i = 0; i < opps.Count; i++)
+        {
+            Vector2 rel = opps[i].PositionXZ - ballXZ;
+            float along = Vector2.Dot(rel, ray);
+            if (along < 7.0f || along > 12.0f) continue;
+            float perp = MathF.Abs(rel.X * -ray.Y + rel.Y * ray.X);
+            if (perp <= 2.4f) wallCount++;
+        }
+
+        float wallPenalty = Math.Clamp(wallCount * 0.03f, 0f, 0.15f);
+        return Math.Clamp(0.32f + 0.30f * distScore + 0.18f * angleScore + 0.25f * skillScore - wallPenalty, 0f, 1f);
     }
 
     /// <summary>

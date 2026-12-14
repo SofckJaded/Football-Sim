@@ -69,7 +69,9 @@ public enum KickIntentType
     ChipShot,           // Shot + Chip modifier (LB / V): lofted shot over the keeper
     TrivelaShot,        // Shot + Shield/Trivela modifier (LT / Ctrl): outside-foot curled shot
     Header,
-    Clearance
+    Clearance,
+    /// <summary>Two-handed overhead throw-in from outside the touchline (Law 15, SP2).</summary>
+    ThrowIn
 }
 
 /// <summary>
@@ -86,7 +88,8 @@ public static class KickIntents
         KickIntentType.ThroughPass or
         KickIntentType.LobbedThroughPass or
         KickIntentType.DrivenPass or
-        KickIntentType.Cross;
+        KickIntentType.Cross or
+        KickIntentType.ThrowIn;
 
     public static bool IsShot(KickIntentType intent) => intent is
         KickIntentType.Shot or
@@ -558,4 +561,88 @@ public enum MatchPeriod
 {
     FirstHalf,
     SecondHalf
+}
+
+/// <summary>
+/// Fine-grained lifecycle stage of a dead-ball stoppage or post-goal sequence (Stage SP1).
+/// Replaces the legacy binary world-freeze pause with live aftermath, real-time jogging,
+/// ready setup, and committed run-up phases.
+/// </summary>
+public enum StoppageSubPhase
+{
+    /// <summary>Open live play.</summary>
+    None = 0,
+    /// <summary>Post-whistle / post-goal live window where the ball settles and players react/celebrate.</summary>
+    Aftermath = 1,
+    /// <summary>Players jog in real time toward their set-piece or kickoff anchors; skippable at any tick.</summary>
+    TransitionJog = 2,
+    /// <summary>Taker is at the spot, encroachment barriers are enforced, awaiting a lawful restart execution.</summary>
+    Ready = 3,
+    /// <summary>Brief committed approach before foot-to-ball impact on a penalty, free kick, or corner.</summary>
+    RunUp = 4
+}
+
+/// <summary>
+/// Controls how the simulation transitions through stoppages and goals (Stage SP1).
+/// </summary>
+public enum StoppageTransitionMode
+{
+    /// <summary>Full FIFA-style Aftermath -> TransitionJog -> Ready -> (RunUp) -> Live, skippable on demand.</summary>
+    RealTimeSkippable = 0,
+    /// <summary>Skips Aftermath and TransitionJog directly into Ready while enforcing all dead-ball laws.</summary>
+    InstantReady = 1
+}
+
+/// <summary>
+/// Controls whether a locked human player is automatically designated as their team's set-piece
+/// taker or only when their role and attributes qualify (Stage SP3).
+/// </summary>
+public enum HumanSetPiecePreference
+{
+    /// <summary>Use normal specialist selection (human takes set pieces when their role/attributes win).</summary>
+    RoleAppropriate = 0,
+    /// <summary>Automatically designate the locked human for team set pieces (excluding GK goal kicks unless human is GK).</summary>
+    AlwaysTakeTeamSetPieces = 1,
+    /// <summary>Avoid auto-designating the locked human unless no other eligible active teammate exists.</summary>
+    NeverAutoTake = 2
+}
+
+/// <summary>
+/// Distinguishes why a player is authoritatively holding the ball (Stage SP2) so goalkeeper-hand
+/// timers and rules never collide with an overhead throw-in hold.
+/// </summary>
+public enum BallHoldKind
+{
+    None = 0,
+    /// <summary>Goalkeeper holding a caught ball in their hands inside the penalty area.</summary>
+    KeeperHands = 1,
+    /// <summary>Throw-in taker holding the ball overhead outside the touchline awaiting release.</summary>
+    ThrowInOverhead = 2
+}
+
+/// <summary>
+/// Lightweight authoritative snapshot of the active restart and double-touch state passed into
+/// <see cref="Locomotion.FootballerExecutionSystem"/> each tick (Stage SP2).
+/// </summary>
+public readonly record struct RestartExecutionContext(
+    StoppageSubPhase SubPhase,
+    RestartKind ActiveRestart,
+    int? DesignatedTakerId,
+    TeamId RestartTeam,
+    Vector3 RestartSpot,
+    int? DoubleTouchRestrictedPlayerId,
+    float DoubleTouchSelfExclusionTimer = 0f,
+    float HomeAttackDirX = 1f)
+{
+    public static RestartExecutionContext OpenPlay => new(
+        StoppageSubPhase.None,
+        RestartKind.None,
+        null,
+        TeamId.Home,
+        Vector3.Zero,
+        null,
+        0f,
+        1f);
+
+    public bool IsDeadBall => SubPhase != StoppageSubPhase.None;
 }

@@ -121,6 +121,10 @@ public sealed class RestartScenarioTests
         engine.StepTick();
         Assert.Equal(MatchPhase.ThrowIn, engine.Rules.Phase);
 
+        // SP1: skip the real-time aftermath/jog window cleanly into Ready so the 60-tick loop
+        // evaluates the live throw-in routine immediately.
+        engine.RequestSkipStoppage();
+
         RestartRoutine? found = null;
         int? takerWhenRaised = null;
         for (int tick = 0; tick < 60 && found is null; tick++)

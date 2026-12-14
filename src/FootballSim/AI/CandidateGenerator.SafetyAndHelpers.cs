@@ -276,6 +276,35 @@ public sealed partial class CandidateGenerator
         Vector2 mateVelocityXZ = new(mate.EstimatedVelocity.X, mate.EstimatedVelocity.Z);
         float distance = Vector2.Distance(ballXZ, mateXZ);
 
+        // Stage SP2 / SP4: Throw-ins must be executed as overhead throws via ThrowInLaunchModel
+        // with true overhead lane clearance (clears a 2 m touchline marker near the thrower, never
+        // an opponent within 2.2 m of the receiver or along the final 60% of the flight path).
+        if (obs.TacticalContext.Restart.IsFor(obs.SelfTeam) &&
+            obs.TacticalContext.Restart.Kind == RestartKind.ThrowIn)
+        {
+            if (distance > 26.0f) return false;
+            float touchSign = obs.SelfPosition.Z >= 0f ? 1f : -1f;
+            float estPower = ThrowInLaunchModel.SolvePowerForDistance(distance, obs.SelfAttributes.Strength01);
+            KickLaunch estLaunch = ThrowInLaunchModel.ComputeLaunch(
+                estPower, mateXZ - ballXZ, touchSign, obs.SelfAttributes.Strength01);
+            float horizSpeed = MathF.Max(6.5f, new Vector2(estLaunch.Velocity.X, estLaunch.Velocity.Z).Length());
+            float flightSeconds = Math.Clamp(distance / horizSpeed, 0.20f, 1.35f);
+            float mateSpeed = mateVelocityXZ.Length();
+            float leadDist = MathF.Min(mateSpeed * flightSeconds * 0.75f, 3.0f);
+            Vector2 targetXZ = mateXZ + (mateSpeed > 1e-4f ? mateVelocityXZ * (leadDist / mateSpeed) : Vector2.Zero);
+            targetXZ.X = Math.Clamp(targetXZ.X, -_pitch.HalfLength + 1.5f, _pitch.HalfLength - 1.5f);
+            targetXZ.Y = Math.Clamp(targetXZ.Y, -_pitch.HalfWidth + 1.5f, _pitch.HalfWidth - 1.5f);
+
+            float targetDistance = Vector2.Distance(ballXZ, targetXZ);
+            if (targetDistance > 26.5f) return false;
+
+            float throwPower = ThrowInLaunchModel.SolvePowerForDistance(targetDistance, obs.SelfAttributes.Strength01);
+            Vector2 throwAim = ThrowInLaunchModel.ClampInwardAim(targetXZ - ballXZ, touchSign);
+            laneOpen = EvaluateThrowInLaneOpen(ballXZ, targetXZ, mateXZ, obs.VisiblePlayers, obs.SelfTeam);
+            command = BuildPassCommand(throwAim, throwPower, KickIntentType.ThrowIn, mate.PlayerId);
+            return true;
+        }
+
         PassPlan ground = _passPlanner.PlanGroundPass(
             ballXZ, mate.PlayerId, mateXZ, mateVelocityXZ, MaxReceivableSpeed,
             extraLeadMeters: 0f, extraLeadDirection: Vector2.Zero,
@@ -316,6 +345,56 @@ public sealed partial class CandidateGenerator
 
         Vector2 aim = SimMath.SafeNormalize(aimPoint - ballXZ, new Vector2(obs.AttackingDirectionX, 0f));
         command = BuildPassCommand(aim, raised.Power01, KickIntentType.LoftedPass, mate.PlayerId);
+        return true;
+    }
+
+    /// <summary>
+    /// Stage SP4 overhead throw-in lane & receiver separation test: an overhead arc can clear an
+    /// opponent standing right next to the thrower (first 40% of flight when throw > 5.5 m), but
+    /// rejects any opponent within 2.2 m of the receiver, closer to the target than the receiver,
+    /// or blocking the final 60% of the flight path.
+    /// </summary>
+    internal static bool EvaluateThrowInLaneOpen(
+        Vector2 fromXZ,
+        Vector2 targetXZ,
+        Vector2 mateXZ,
+        IReadOnlyList<PerceivedEntity> visiblePlayers,
+        TeamId passerTeam)
+    {
+        Vector2 seg = targetXZ - fromXZ;
+        float segLenSq = seg.LengthSquared();
+        if (segLenSq < 1e-4f) return false;
+        float segLen = MathF.Sqrt(segLenSq);
+        float mateDistToTarget = Vector2.Distance(mateXZ, targetXZ);
+
+        for (int i = 0; i < visiblePlayers.Count; i++)
+        {
+            PerceivedEntity entity = visiblePlayers[i];
+            if (entity.Team == passerTeam) continue;
+
+            Vector2 oppXZ = new(entity.EstimatedPosition.X, entity.EstimatedPosition.Z);
+            float distOppToMate = Vector2.Distance(oppXZ, mateXZ);
+            if (distOppToMate < 2.2f) return false;
+
+            float distOppToTarget = Vector2.Distance(oppXZ, targetXZ);
+            if (distOppToTarget < 2.2f || distOppToTarget + 0.35f < mateDistToTarget)
+                return false;
+
+            float t = Vector2.Dot(oppXZ - fromXZ, seg) / segLenSq;
+            if (t >= 0.40f && t <= 1.05f)
+            {
+                Vector2 closest = fromXZ + seg * Math.Clamp(t, 0f, 1f);
+                if (Vector2.Distance(oppXZ, closest) < 1.75f)
+                    return false;
+            }
+            else if (segLen < 5.5f && t > 0.15f && t < 0.40f)
+            {
+                Vector2 closest = fromXZ + seg * t;
+                if (Vector2.Distance(oppXZ, closest) < 1.25f)
+                    return false;
+            }
+        }
+
         return true;
     }
 

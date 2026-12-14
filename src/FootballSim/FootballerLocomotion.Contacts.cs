@@ -15,12 +15,17 @@ public sealed partial class FootballerExecutionSystem
         SeededRandom rng,
         float dt,
         Func<int, int, Vector3, float, bool>? onTackleContactCallback,
-        float homeAttackDirX = 1f)
+        float homeAttackDirX = 1f,
+        RestartExecutionContext restartCtx = default)
     {
         ContactAttempts.Clear();
 
-        // Audit F03: a held ball can only be released by its holder, and only with a kick once the
-        // hold delay has elapsed. No opponent tackle, deflection or foot contact may win it.
+        // SP2 Law 1: No ball contacts during Aftermath or TransitionJog.
+        if (restartCtx.SubPhase is StoppageSubPhase.Aftermath or StoppageSubPhase.TransitionJog)
+            return;
+
+        // Audit F03 / SP2: a held ball (keeper catch or overhead throw-in) can only be released
+        // by its holder via a lawful release intent. No opponent tackle, deflection or foot contact may win it.
         if (ball.HeldByPlayerId is int heldById)
         {
             FootballerState? holder = FindActivePlayer(players, heldById);
@@ -30,7 +35,25 @@ public sealed partial class FootballerExecutionSystem
                 return;
             }
 
+            if (ball.HoldKind == BallHoldKind.ThrowInOverhead)
+            {
+                bool mayThrow = holder.LastCommand.KickType == KickIntentType.ThrowIn &&
+                                holder.AvailableToKick;
+                if (!mayThrow)
+                {
+                    RecordWantedAttempts(players, ContactRejectionReason.BallHeld);
+                    return;
+                }
+
+                RecordWantedAttempts(players, ContactRejectionReason.BallHeld, holder.Id);
+                NoteAttempt(holder, ContactRejectionReason.None, true);
+                ExecuteBallContact(holder, players, ball, rng, restartCtx);
+                MarkAttemptExecuted(holder.Id);
+                return;
+            }
+
             bool keeperMayRelease = holder.LastCommand.KickType != KickIntentType.None &&
+                                    holder.LastCommand.KickType != KickIntentType.ThrowIn &&
                                     holder.AvailableToKick &&
                                     ball.HeldReleaseDelaySeconds <= 0f;
             if (!keeperMayRelease)
@@ -42,10 +65,13 @@ public sealed partial class FootballerExecutionSystem
             RecordWantedAttempts(players, ContactRejectionReason.BallHeld, holder.Id);
             NoteAttempt(holder, ContactRejectionReason.None,
                 holder.LastCommand.KickType != KickIntentType.None || holder.LastCommand.RequestTackle);
-            ExecuteBallContact(holder, players, ball, rng);
+            ExecuteBallContact(holder, players, ball, rng, restartCtx);
             MarkAttemptExecuted(holder.Id);
             return;
         }
+
+        bool isDeadBallRestart = restartCtx.SubPhase is StoppageSubPhase.Ready or StoppageSubPhase.RunUp &&
+                                 restartCtx.ActiveRestart != RestartKind.None;
 
         FootballerState? bestChallenger = null;
         bool bestIsReflexShotBlock = false;
@@ -67,6 +93,36 @@ public sealed partial class FootballerExecutionSystem
         foreach (var p in players)
         {
             if (!p.IsActiveOnPitch) continue;
+
+            // SP2 Law 2: During Ready / RunUp, only the designated taker may interact with the dead
+            // ball, and only with a lawful restart action (never a plain touch/dribble or wrong intent).
+            if (isDeadBallRestart)
+            {
+                if (restartCtx.DesignatedTakerId is int takerId && p.Id != takerId)
+                    continue;
+                if (p.LastCommand.KickType == KickIntentType.None || p.LastCommand.RequestTackle)
+                    continue;
+                if (restartCtx.ActiveRestart == RestartKind.ThrowIn &&
+                    p.LastCommand.KickType != KickIntentType.ThrowIn)
+                    continue;
+                if (restartCtx.ActiveRestart != RestartKind.ThrowIn &&
+                    p.LastCommand.KickType == KickIntentType.ThrowIn)
+                    continue;
+            }
+            else
+            {
+                // ThrowIn intent is only lawful on a throw-in restart.
+                if (p.LastCommand.KickType == KickIntentType.ThrowIn)
+                    continue;
+
+                // SP2 Law 3: short post-launch self-touch exclusion window prevents accidental next-tick
+                // self-contact after launching a restart; once expired, a deliberate second touch by the
+                // taker before another player touches the ball is caught by MatchRulesEngine as an IFAB
+                // double-touch indirect free kick.
+                if (restartCtx.DoubleTouchRestrictedPlayerId == p.Id &&
+                    restartCtx.DoubleTouchSelfExclusionTimer > 0f)
+                    continue;
+            }
 
             bool wantedContact = p.LastCommand.KickType != KickIntentType.None || p.LastCommand.RequestTackle;
 
@@ -419,7 +475,7 @@ public sealed partial class FootballerExecutionSystem
                         if (bestNonTackleIsReflexShotBlock)
                             ExecuteReflexShotBlock(bestNonTackleFallback, ball, homeAttackDirX);
                         else
-                            ExecuteBallContact(bestNonTackleFallback, players, ball, rng);
+                            ExecuteBallContact(bestNonTackleFallback, players, ball, rng, restartCtx);
                         MarkAttemptExecuted(bestNonTackleFallback.Id);
                     }
                     else
@@ -491,7 +547,7 @@ public sealed partial class FootballerExecutionSystem
         if (bestIsReflexShotBlock)
             ExecuteReflexShotBlock(bestChallenger, ball, homeAttackDirX);
         else
-            ExecuteBallContact(bestChallenger, players, ball, rng);
+            ExecuteBallContact(bestChallenger, players, ball, rng, restartCtx);
         MarkAttemptExecuted(bestChallenger.Id);
     }
 

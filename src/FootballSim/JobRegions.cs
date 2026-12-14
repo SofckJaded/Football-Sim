@@ -82,6 +82,14 @@ public static class JobRegionScoring
         TacticalJob.Overlap => 5f,
         TacticalJob.FarSideWidth => 6f,
         TacticalJob.DepthRun => 6f,
+        TacticalJob.SetPieceTaker => 1.0f,
+        TacticalJob.SetPieceWall => 1.0f,
+        TacticalJob.SetPieceBoxAttack => 2.5f,
+        TacticalJob.SetPieceShortOption => 2.5f,
+        TacticalJob.SetPieceRestDefence => 3.5f,
+        TacticalJob.SetPieceBoxMark => 2.0f,
+        TacticalJob.SetPieceBoxZone => 2.5f,
+        TacticalJob.SetPieceThrowSupport => 3.0f,
         _ => 5f
     };
 
@@ -95,7 +103,8 @@ public static class JobRegionScoring
     /// <summary>Duties whose whole point is being findable by a teammate with the ball.</summary>
     public static bool IsReceiving(TacticalJob job) => job is TacticalJob.NearOutlet
         or TacticalJob.ThirdPlayerOption or TacticalJob.FarSideWidth or TacticalJob.DepthRun
-        or TacticalJob.Overlap or TacticalJob.BallResponder;
+        or TacticalJob.Overlap or TacticalJob.BallResponder
+        or TacticalJob.SetPieceShortOption or TacticalJob.SetPieceThrowSupport or TacticalJob.SetPieceBoxAttack;
 
     /// <summary>
     /// Minimum centre-to-centre distance a refined target may leave to a teammate's already-assigned

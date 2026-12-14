@@ -48,7 +48,9 @@ public sealed partial class CandidateGenerator
     /// </summary>
     public static bool IsDefensiveJob(TacticalJob job) => job is
         TacticalJob.ProtectGap or TacticalJob.CoverDefender or TacticalJob.Marker
-        or TacticalJob.DefensiveCover or TacticalJob.DefensiveLine;
+        or TacticalJob.DefensiveCover or TacticalJob.DefensiveLine
+        or TacticalJob.SetPieceRestDefence or TacticalJob.SetPieceWall
+        or TacticalJob.SetPieceBoxMark or TacticalJob.SetPieceBoxZone;
 
     /// <summary>
     /// AIB-09: maps a 0–1 defensive metric onto the half-credit scale the defensive score sums. The duty

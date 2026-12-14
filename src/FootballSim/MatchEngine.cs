@@ -225,7 +225,10 @@ public sealed class MatchSimulationEngine
         _ballResponderElection = new BallResponderElection(_pitch);
         _communication = new MatchCommunicationContext(_config.Ai);
         _teamJobs = new TeamJobCoordinator(_pitch, _config.Ai);
-        _rulesEngine = new MatchRulesEngine(_pitch, _ballSolver.Parameters.Radius);
+        _rulesEngine = new MatchRulesEngine(_pitch, _ballSolver.Parameters.Radius, _config.StoppageTransitionMode);
+        _rulesEngine.ConfigureSetPieceContext(
+            _teamJobs, _config.HomeProfile, _config.AwayProfile,
+            _config.DesignatedHumanPlayerId, _config.HumanSetPiecePreference);
         // A9.3 part 2: one delegate for the match instead of a fresh capturing lambda per tick.
         _tackleFoulCallback = EvaluateTackleFoulForContact;
         Analytics = new MatchAnalyticsSummary();
@@ -240,6 +243,10 @@ public sealed class MatchSimulationEngine
             };
 
             InitializeSquads();
+            _rulesEngine.ConfigureSetPieceContext(
+                _teamJobs, _config.HomeProfile, _config.AwayProfile,
+                LockedHumanController?.LockedPlayerId ?? _config.DesignatedHumanPlayerId,
+                _config.HumanSetPiecePreference);
             _rulesEngine.StartMatch(_players, Ball);
             _tacticalCoordinator.AssignFormations(
                 _players, _config.PlayersPerTeam, fromPositions: false,
@@ -249,6 +256,10 @@ public sealed class MatchSimulationEngine
         {
             Ball = scenario.CreateBallState(_ballSolver.Parameters.Radius);
             InitializeScenarioSquads(scenario);
+            _rulesEngine.ConfigureSetPieceContext(
+                _teamJobs, _config.HomeProfile, _config.AwayProfile,
+                LockedHumanController?.LockedPlayerId ?? _config.DesignatedHumanPlayerId,
+                _config.HumanSetPiecePreference);
             _rulesEngine.StartScenario(
                 scenario.MatchClockSeconds, scenario.Period, scenario.HomeScore, scenario.AwayScore,
                 $"Scenario '{scenario.Name}'");
@@ -777,7 +788,19 @@ public sealed class MatchSimulationEngine
             }
             if (humanPlayer is not null && !humanPlayer.IsActiveOnPitch)
                 LockedHumanController.NotifyPlayerUnavailableForMatch();
+
+            // Stage SP5: poll one-shot human stoppage requests deterministically at the start of the tick.
+            if (!LockedHumanController.IsSpectatorMode)
+            {
+                if (LockedHumanController.ConsumePendingTakeSetPieceRequest())
+                    RequestTakeSetPiece();
+                if (LockedHumanController.ConsumePendingSkipStoppage())
+                    RequestSkipStoppage();
+            }
         }
+
+        if (_communication.TryConsumeTakeSetPieceRequest(out int pendingTakePlayerId))
+            _rulesEngine.RequestTakeSetPiece(pendingTakePlayerId, _players, Ball);
 
         float homeDirX = _rulesEngine.GetHomeAttackDirectionX();
 
@@ -789,9 +812,11 @@ public sealed class MatchSimulationEngine
         _tacticalCoordinator.ObserveRestart(
             _rulesEngine.ActiveRestart, _rulesEngine.RestartTeam, Ball, homeDirX);
 
-        // Audit F06: a whistle/setup delay is not live play. Decisions, contacts and ball physics
-        // are frozen; only the rules clock advances, so the restart can resume.
+        // Audit F06 / SP1: distinguish open/ready play from live stoppage sub-phases
+        // (Aftermath and TransitionJog) and legacy InstantReady pause windows.
+        StoppageSubPhase subPhase = _rulesEngine.SubPhase;
         bool livePlay = !_rulesEngine.IsPlaySuspended;
+        RestartExecutionContext restartCtx = _rulesEngine.BuildExecutionContext();
 
         if (livePlay)
         {
@@ -888,17 +913,30 @@ public sealed class MatchSimulationEngine
                 awayTrapCoverId = liveAwayTrap.CoverId;
             }
 
-            _teamJobs.Update(
-                _players, Ball, possession, possessingTeam,
-                _ballResponderElection.GetResponder(TeamId.Home),
-                _ballResponderElection.GetResponder(TeamId.Away),
-                homeDirX, CurrentTick, _config.HomeProfile, _config.AwayProfile,
-                _homeBelief, _awayBelief,
-                _tacticalCoordinator.HomeFormation, _tacticalCoordinator.AwayFormation,
-                _tacticalCoordinator.HomeContext, _tacticalCoordinator.AwayContext,
-                homeLineCallShift, awayLineCallShift, humanPlayerId,
-                homeTrapScreenId, awayTrapScreenId,
-                homeTrapCoverId, awayTrapCoverId);
+            bool activeSetPieceSetup = _rulesEngine.ActiveRestart != RestartKind.None &&
+                                       _rulesEngine.SubPhase is StoppageSubPhase.Ready or StoppageSubPhase.RunUp;
+            if (activeSetPieceSetup)
+            {
+                if (_rulesEngine.DesignatedSetPieceTakerId is int spTakerId &&
+                    _teamJobs.Get(spTakerId)?.Job != TacticalJob.SetPieceTaker)
+                {
+                    _rulesEngine.RefreshSetPieceShape(_players, CurrentTick);
+                }
+            }
+            else
+            {
+                _teamJobs.Update(
+                    _players, Ball, possession, possessingTeam,
+                    _ballResponderElection.GetResponder(TeamId.Home),
+                    _ballResponderElection.GetResponder(TeamId.Away),
+                    homeDirX, CurrentTick, _config.HomeProfile, _config.AwayProfile,
+                    _homeBelief, _awayBelief,
+                    _tacticalCoordinator.HomeFormation, _tacticalCoordinator.AwayFormation,
+                    _tacticalCoordinator.HomeContext, _tacticalCoordinator.AwayContext,
+                    homeLineCallShift, awayLineCallShift, humanPlayerId,
+                    homeTrapScreenId, awayTrapScreenId,
+                    homeTrapCoverId, awayTrapCoverId);
+            }
 
             int? homeEffectivePresser = homeHumanPressing ? humanPlayerId : _ballResponderElection.GetResponder(TeamId.Home);
             int? awayEffectivePresser = awayHumanPressing ? humanPlayerId : _ballResponderElection.GetResponder(TeamId.Away);
@@ -983,7 +1021,11 @@ public sealed class MatchSimulationEngine
                     // board for the same reason: the taker's delivery and the keeper's goal-kick distribution both
                     // read the routine from the observation, never from the board.
                     _communication.Restarts.ContextFor(p.Team, p.Id, CurrentTick),
-                    visibleBuffer);
+                    visibleBuffer,
+                    subPhase,
+                    _rulesEngine.SubPhaseTimer,
+                    _rulesEngine.RestartSpot,
+                    _rulesEngine.CanSkipCurrentStoppage);
                 _latestObservations[p.Id] = obs;
 
                 // AUD-13c: the player's own shout is published after the whole observation pass, never here.
@@ -993,6 +1035,65 @@ public sealed class MatchSimulationEngine
                 // The publication loop below keeps the same per-player order and tick stamp.
 
                 var cmd = _controllers[p.Id].Decide(obs, dt);
+
+                // Stage SP4/SP5: when a designated taker (AI or human) in Ready emits a kick from their
+                // run-up mark behind the ball (penalty, corner, or free kick), commit a deterministic RunUp
+                // so they sprint into the ball and strike on impact reach.
+                if (subPhase == StoppageSubPhase.Ready &&
+                    _rulesEngine.DesignatedSetPieceTakerId == p.Id &&
+                    cmd.KickType != KickIntentType.None &&
+                    _rulesEngine.ActiveRestart is RestartKind.PenaltyKick or RestartKind.CornerKick
+                        or RestartKind.FreeKick or RestartKind.IndirectFreeKick or RestartKind.GoalKick)
+                {
+                    Vector2 toSpot = new(_rulesEngine.RestartSpot.X - p.Position.X, _rulesEngine.RestartSpot.Z - p.Position.Z);
+                    float distToSpot = toSpot.Length();
+                    float kickReach = BallContactRules.ReachRadius(
+                        p.Attributes.ReachRadius, keeperHandling: false, isDiving: false,
+                        requestingTackle: false, receivingOrDribbling: false);
+                    if (distToSpot > kickReach)
+                    {
+                        float runUpDuration = _rulesEngine.ActiveRestart == RestartKind.PenaltyKick ? 1.45f : 0.95f;
+                        if (_rulesEngine.CommitRunUp(p.Id, cmd, runUpDuration))
+                        {
+                            subPhase = _rulesEngine.SubPhase;
+                            restartCtx = _rulesEngine.BuildExecutionContext();
+                        }
+                    }
+                }
+
+                // SP1 RunUp: when the designated taker has committed a run-up kick, accelerate
+                // along the run-up vector and fire the committed command strictly inside kickReach.
+                if (subPhase == StoppageSubPhase.RunUp &&
+                    _rulesEngine.DesignatedSetPieceTakerId == p.Id &&
+                    _rulesEngine.CommittedRunUpCommand is FootballerCommand committed)
+                {
+                    Vector2 toSpot = new(_rulesEngine.RestartSpot.X - p.Position.X, _rulesEngine.RestartSpot.Z - p.Position.Z);
+                    float distToSpot = toSpot.Length();
+                    float kickReach = BallContactRules.ReachRadius(
+                        p.Attributes.ReachRadius, keeperHandling: false, isDiving: false,
+                        requestingTackle: false, receivingOrDribbling: false);
+                    float strikeTriggerDist = MathF.Max(0.45f, kickReach - 0.08f);
+                    Vector2 approachDir = distToSpot > 1e-4f
+                        ? toSpot / distToSpot
+                        : SimMath.SafeNormalize(p.FacingXZ, Vector2.UnitX);
+
+                    if (distToSpot <= strikeTriggerDist || _rulesEngine.SubPhaseTimer >= _rulesEngine.SubPhaseMaxDuration)
+                    {
+                        // Keep advancing into the ball while striking so a marginal-reach taker never brakes short.
+                        cmd = committed with
+                        {
+                            DesiredMoveDirectionXZ = approachDir,
+                            Sprint = true
+                        };
+                    }
+                    else
+                    {
+                        cmd = new FootballerCommand(
+                            approachDir, approachDir, true, false, false, false, false, Vector3.Zero,
+                            KickIntentType.None, Vector3.Zero, 0f, 0f);
+                    }
+                }
+
                 p.LastCommand = cmd;
 
                 if (DecisionTrace.IsEnabled)
@@ -1018,7 +1119,8 @@ public sealed class MatchSimulationEngine
                 _tackleFoulCallback,
                 CurrentTick,
                 new ReceptionAssistContext(possession.State, possession.IntendedReceiverId, humanPlayerId),
-                homeDirX);
+                homeDirX,
+                restartCtx);
 
             // Audit F14: the first touch after a restart IS the restart's play. Stamp it with the
             // restart kind so the rules engine can apply the Law 11 exemptions (no offside from a
@@ -1057,11 +1159,24 @@ public sealed class MatchSimulationEngine
         }
         else
         {
-            // A restart/pause is not play: ownership cannot survive it.
+            // A restart/pause is not open play: ownership and pass chains cannot survive it.
             _possessionTracker.Reset();
             _statistics.ResetPassPhase();
             PlayerStats.ResetPassPhase(CurrentTick);
+
+            if (subPhase == StoppageSubPhase.Aftermath)
+            {
+                StepAftermathLocomotionAndBall(dt, homeDirX, restartCtx);
+            }
+            else if (subPhase == StoppageSubPhase.TransitionJog)
+            {
+                StepTransitionJogLocomotion(dt, restartCtx);
+            }
         }
+
+        // Stage SP3: process any queued human take-set-piece opt-in before stepping stoppages/rules.
+        if (_communication.TryConsumeTakeSetPieceRequest(out int requestedTakerId))
+            _rulesEngine.RequestTakeSetPiece(requestedTakerId, _players, Ball);
 
         // Audit F08: hand this tick's plays to the rules engine, then drain them so a restart
         // triggered by an offside offence cannot be re-evaluated twice.
@@ -1086,6 +1201,163 @@ public sealed class MatchSimulationEngine
             _executionSystem.ContactEvents.Clear();
 
         RecordTickAnalytics(homeDirX, livePlay);
+    }
+
+    /// <summary>
+    /// Deterministic skip trigger (Stage SP1): while the active stoppage is in
+    /// <see cref="StoppageSubPhase.Aftermath"/> or <see cref="StoppageSubPhase.TransitionJog"/>,
+    /// snaps all players cleanly to their legal <see cref="StoppageSubPhase.Ready"/> positions,
+    /// spots the ball, clears residual velocity, and increments
+    /// <see cref="MatchRulesEngine.StoppageTransitionCutCount"/>.
+    /// </summary>
+    public bool RequestSkipStoppage() => _rulesEngine.RequestSkipStoppage(_players, Ball);
+
+    /// <summary>
+    /// Stage SP3 in-match opt-in: designates the locked human player as the active set-piece taker
+    /// during <see cref="StoppageSubPhase.Aftermath"/> or <see cref="StoppageSubPhase.TransitionJog"/>
+    /// when they are an eligible active player on the restarting team (never overriding GK goal kicks
+    /// unless the locked human is the goalkeeper).
+    /// </summary>
+    public bool RequestTakeSetPiece()
+    {
+        if (LockedHumanController?.LockedPlayerId is not int humanId)
+            return false;
+
+        return _rulesEngine.RequestTakeSetPiece(humanId, _players, Ball);
+    }
+
+    private void StepAftermathLocomotionAndBall(float dt, float homeDirX, in RestartExecutionContext restartCtx)
+    {
+        int? humanId = LockedHumanController?.LockedPlayerId;
+        bool isGoal = _rulesEngine.Phase == MatchPhase.GoalScored;
+        TeamId? scoringTeam = _rulesEngine.LastGoalScoringTeam;
+        int? scorerId = _rulesEngine.LastGoalScorerId;
+
+        Vector3? scorerPos = null;
+        if (isGoal && scorerId is int sid)
+        {
+            for (int i = 0; i < _players.Count; i++)
+            {
+                if (_players[i].Id == sid && _players[i].IsActiveOnPitch)
+                {
+                    scorerPos = _players[i].Position;
+                    break;
+                }
+            }
+        }
+
+        for (int i = 0; i < _players.Count; i++)
+        {
+            FootballerState p = _players[i];
+            if (!p.IsActiveOnPitch) continue;
+
+            // Pre-match human lock invariant: AI never writes commands for the locked human player.
+            if (humanId == p.Id && LockedHumanController is not null)
+            {
+                p.LastCommand = LockedHumanController.DecideStoppageJog(
+                    p, _rulesEngine.SubPhase, _rulesEngine.ActiveRestart, _rulesEngine.RestartTeam,
+                    _rulesEngine.RestartSpot, _rulesEngine.CanSkipCurrentStoppage,
+                    _rulesEngine.DesignatedSetPieceTakerId == p.Id, dt);
+                continue;
+            }
+
+            if (isGoal && scoringTeam.HasValue && p.Team == scoringTeam.Value)
+            {
+                Vector2 targetXZ;
+                if (p.Id == scorerId)
+                {
+                    // Scorer peels off toward the near corner flag in celebration.
+                    float cornerSignZ = p.Position.Z >= 0f ? 1f : -1f;
+                    float attackDirX = p.Team == TeamId.Home ? homeDirX : -homeDirX;
+                    targetXZ = new Vector2(attackDirX * (_pitch.HalfLength - 4.0f), cornerSignZ * (_pitch.HalfWidth - 4.0f));
+                }
+                else if (scorerPos.HasValue)
+                {
+                    targetXZ = new Vector2(scorerPos.Value.X, scorerPos.Value.Z);
+                }
+                else
+                {
+                    targetXZ = new Vector2(p.Position.X, p.Position.Z);
+                }
+
+                Vector2 toTarget = targetXZ - new Vector2(p.Position.X, p.Position.Z);
+                float dist = toTarget.Length();
+                Vector2 dir = dist > 2.0f ? toTarget / dist : Vector2.Zero;
+                Vector2 facing = dist > 1e-4f ? toTarget / dist : p.FacingXZ;
+                p.LastCommand = new FootballerCommand(
+                    dir * 0.70f, facing, false, false, false, false, false, Vector3.Zero,
+                    KickIntentType.None, Vector3.Zero, 0f, 0f);
+            }
+            else
+            {
+                // Decelerate smoothly while turning toward the ball / centre.
+                Vector2 toBall = new(Ball.Position.X - p.Position.X, Ball.Position.Z - p.Position.Z);
+                Vector2 facing = toBall.LengthSquared() > 1e-4f ? Vector2.Normalize(toBall) : p.FacingXZ;
+                p.LastCommand = new FootballerCommand(
+                    Vector2.Zero, facing, false, false, false, false, false, Vector3.Zero,
+                    KickIntentType.None, Vector3.Zero, 0f, 0f);
+            }
+        }
+
+        _executionSystem.UpdateLocomotionOnly(_players, Ball, dt, restartCtx);
+        _ballSolver.Step(Ball, dt);
+    }
+
+    private void StepTransitionJogLocomotion(float dt, in RestartExecutionContext restartCtx)
+    {
+        int? humanId = LockedHumanController?.LockedPlayerId;
+
+        for (int i = 0; i < _players.Count; i++)
+        {
+            FootballerState p = _players[i];
+            if (!p.IsActiveOnPitch) continue;
+
+            // Pre-match human lock invariant: never overwrite locked human movement with AI.
+            if (humanId == p.Id && LockedHumanController is not null)
+            {
+                p.LastCommand = LockedHumanController.DecideStoppageJog(
+                    p, _rulesEngine.SubPhase, _rulesEngine.ActiveRestart, _rulesEngine.RestartTeam,
+                    _rulesEngine.RestartSpot, _rulesEngine.CanSkipCurrentStoppage,
+                    _rulesEngine.DesignatedSetPieceTakerId == p.Id, dt);
+                continue;
+            }
+
+            if (_rulesEngine.TryGetStoppageAnchor(p.Id, out Vector3 anchor))
+            {
+                Vector2 toAnchor = new(anchor.X - p.Position.X, anchor.Z - p.Position.Z);
+                float dist = toAnchor.Length();
+                bool isTaker = _rulesEngine.DesignatedSetPieceTakerId == p.Id;
+
+                if (dist > 0.25f)
+                {
+                    Vector2 moveDir = toAnchor / dist;
+                    float throttle = dist > 2.0f ? 1.0f : Math.Clamp(dist / 2.0f, 0.30f, 1.0f);
+                    bool sprint = (isTaker && dist > 3.0f) || dist > 8.0f;
+                    p.LastCommand = new FootballerCommand(
+                        moveDir * throttle, moveDir, sprint, false, false, false, false, Vector3.Zero,
+                        KickIntentType.None, Vector3.Zero, 0f, 0f);
+                }
+                else
+                {
+                    Vector2 facing = isTaker
+                        ? _rulesEngine.TakerSetupFacingXZ
+                        : SimMath.SafeNormalize(
+                            new Vector2(_rulesEngine.RestartSpot.X - p.Position.X, _rulesEngine.RestartSpot.Z - p.Position.Z),
+                            p.FacingXZ);
+                    p.LastCommand = new FootballerCommand(
+                        Vector2.Zero, facing, false, false, false, false, false, Vector3.Zero,
+                        KickIntentType.None, Vector3.Zero, 0f, 0f);
+                }
+            }
+            else
+            {
+                p.LastCommand = new FootballerCommand(
+                    Vector2.Zero, p.FacingXZ, false, false, false, false, false, Vector3.Zero,
+                    KickIntentType.None, Vector3.Zero, 0f, 0f);
+            }
+        }
+
+        _executionSystem.UpdateLocomotionOnly(_players, Ball, dt, restartCtx);
     }
 
     private static bool IsDeadBallStoppage(MatchPhase phase) => phase is
@@ -1453,6 +1725,7 @@ public sealed class MatchSimulationEngine
         // every reset is the honest statement rather than an assumption about timing.
         _communication.Calls.ClearAll();
         _communication.ClearTeammateDirective();
+        _communication.ClearTakeSetPieceRequest();
 
         // A8.1: a contract is a promise about a passage of play; a restart or an interval ends it. Clearing
         // on every reset is the honest statement rather than an assumption about how long the promise would

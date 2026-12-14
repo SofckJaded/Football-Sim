@@ -881,6 +881,16 @@ public sealed partial class CandidateGenerator
         if (defensiveJob) return;
 
         Vector2 selfXZ = new(obs.SelfPosition.X, obs.SelfPosition.Z);
+        if (obs.TacticalJob == TacticalJob.SetPieceThrowSupport &&
+            obs.TacticalContext.Restart.IsFor(obs.SelfTeam) &&
+            obs.TacticalContext.Restart.Kind == RestartKind.ThrowIn)
+        {
+            Vector2 separationXZ = ComputeThrowInSeparationTarget(obs, jobTargetXZ, selfXZ);
+            if (Vector2.Distance(jobTargetXZ, separationXZ) > 1.0f)
+                AddJobCandidate(obs, adjusted: true, separationXZ, baseUtility + 0.04f);
+            return;
+        }
+
         Vector2 alternativeXZ = StepOutOfCoverShadow(obs, jobTargetXZ, selfXZ);
         if (Vector2.Distance(jobTargetXZ, alternativeXZ) > 1.5f)
             AddJobCandidate(obs, adjusted: true, alternativeXZ, baseUtility - 0.03f);
@@ -916,7 +926,9 @@ public sealed partial class CandidateGenerator
         {
             sprint = obs.TacticalJob is TacticalJob.DepthRun or TacticalJob.Overlap
                 ? distance > 4.0f
-                : distance > 10.0f;
+                : (obs.TacticalJob == TacticalJob.SetPieceThrowSupport && adjusted)
+                    ? distance > 1.2f
+                    : distance > 10.0f;
         }
 
         // AIB-09: one scale, two rules. Both families score the job's own usefulness in [0, 0.60] on top
@@ -978,6 +990,49 @@ public sealed partial class CandidateGenerator
 
         // The ball itself is the best available reference for a loose ball or a pass in flight.
         return new Vector2(obs.PerceivedBallPosition.X, obs.PerceivedBallPosition.Z);
+    }
+
+    /// <summary>
+    /// Stage SP4: quick 2-3 m lateral/checking dart away from the nearest marker when holding
+    /// <see cref="TacticalJob.SetPieceThrowSupport"/> during a throw-in so the receiver creates a
+    /// clean throwing lane during Ready.
+    /// </summary>
+    private Vector2 ComputeThrowInSeparationTarget(
+        in FootballerObservation obs,
+        Vector2 anchorXZ,
+        Vector2 selfXZ)
+    {
+        Vector2 ballXZ = new(obs.PerceivedBallPosition.X, obs.PerceivedBallPosition.Z);
+        float nearestDist = 5.0f;
+        Vector2 nearestOppXZ = Vector2.Zero;
+        bool hasMarker = false;
+
+        for (int i = 0; i < obs.VisiblePlayers.Count; i++)
+        {
+            PerceivedEntity entity = obs.VisiblePlayers[i];
+            if (entity.Team == obs.SelfTeam) continue;
+            Vector2 oppXZ = new(entity.EstimatedPosition.X, entity.EstimatedPosition.Z);
+            float d = Vector2.Distance(selfXZ, oppXZ);
+            if (d < nearestDist)
+            {
+                nearestDist = d;
+                nearestOppXZ = oppXZ;
+                hasMarker = true;
+            }
+        }
+
+        if (!hasMarker) return anchorXZ;
+
+        Vector2 awayFromMarker = SimMath.SafeNormalize(selfXZ - nearestOppXZ, new Vector2(-obs.AttackingDirectionX, 0f));
+        Vector2 fromBall = SimMath.SafeNormalize(selfXZ - ballXZ, new Vector2(0f, ballXZ.Y >= 0f ? -1f : 1f));
+        Vector2 lateral = new(-fromBall.Y, fromBall.X);
+        float phaseSign = ((obs.Tick / 45 + obs.SelfId) & 1) == 0 ? 1f : -1f;
+        Vector2 dartDir = SimMath.SafeNormalize(awayFromMarker * 0.72f + lateral * (0.28f * phaseSign), awayFromMarker);
+
+        Vector2 candidate = anchorXZ + dartDir * 2.8f;
+        candidate.X = Math.Clamp(candidate.X, -_pitch.HalfLength + 3.0f, _pitch.HalfLength - 3.0f);
+        candidate.Y = Math.Clamp(candidate.Y, -_pitch.HalfWidth + 2.5f, _pitch.HalfWidth - 2.5f);
+        return candidate;
     }
 
     /// <summary>
@@ -1081,6 +1136,14 @@ public sealed partial class CandidateGenerator
         TacticalJob.CoverDefender => 0.99f,
         TacticalJob.ProtectGap => 0.98f,
         TacticalJob.Marker => 0.97f,
+        TacticalJob.SetPieceTaker => 1.05f,
+        TacticalJob.SetPieceWall => 1.04f,
+        TacticalJob.SetPieceBoxMark => 1.03f,
+        TacticalJob.SetPieceBoxZone => 1.02f,
+        TacticalJob.SetPieceBoxAttack => 1.02f,
+        TacticalJob.SetPieceShortOption => 1.02f,
+        TacticalJob.SetPieceThrowSupport => 1.02f,
+        TacticalJob.SetPieceRestDefence => 1.00f,
         _ => 0.90f
     };
 

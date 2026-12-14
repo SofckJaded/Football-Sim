@@ -46,6 +46,7 @@ public readonly record struct UtilityCandidate(
 public sealed class TacticalUtilityAiController : IFootballerController, IAiStateResettable
 {
     private readonly PitchDimensions _pitch;
+    private readonly MatchCommunicationContext? _communication;
     private readonly CandidateGenerator _generator;
     private readonly AiRuntimeConfig _ai;
     private readonly AiScheduler _scheduler;
@@ -75,6 +76,7 @@ public sealed class TacticalUtilityAiController : IFootballerController, IAiStat
         ulong decisionSeed = 0UL)
     {
         _pitch = pitch;
+        _communication = communication;
         _generator = new CandidateGenerator(pitch, communication, ai);
         _ai = ai ?? AiRuntimeConfig.Default;
         _scheduler = new AiScheduler(_ai);
@@ -251,7 +253,7 @@ public sealed class TacticalUtilityAiController : IFootballerController, IAiStat
                       && obs.AvailableToKick
                       && ballAtFeetHeight;
 
-        if (obs.IsSetPieceTaker && distToBall < 4.5f)
+        if (obs.IsSetPieceTaker && distToBall < 6.0f)
         {
             var restartCmd = EvaluateSetPieceRestart(obs, oppGoalCenter);
             _debugSummaryOverride = $"SetPieceRestart ({obs.CurrentMatchPhase})";
@@ -644,7 +646,16 @@ public sealed class TacticalUtilityAiController : IFootballerController, IAiStat
             isDiving: false,
             requestingTackle: false,
             receivingOrDribbling);
-        if (distToBall > kickReach)
+        RestartContext restart = obs.TacticalContext.Restart;
+        bool isOwnRestart = restart.IsFor(obs.SelfTeam);
+        bool isThrowIn = isOwnRestart && restart.Kind == RestartKind.ThrowIn;
+        bool readyThrowIn = isThrowIn && obs.StoppageSubPhase == StoppageSubPhase.Ready;
+        bool isRunUpRestart = isOwnRestart &&
+                              obs.StoppageSubPhase == StoppageSubPhase.Ready &&
+                              restart.Kind is RestartKind.PenaltyKick or RestartKind.CornerKick
+                                  or RestartKind.FreeKick or RestartKind.IndirectFreeKick;
+
+        if (!readyThrowIn && !isRunUpRestart && distToBall > kickReach)
         {
             Vector2 toBall = distToBall > 1e-4f
                 ? (ballXZ - selfXZ) / distToBall
@@ -654,35 +665,85 @@ public sealed class TacticalUtilityAiController : IFootballerController, IAiStat
                 KickIntentType.None, new Vector3(toBall.X, 0f, toBall.Y), 0f, 0f);
         }
 
-        // M5: the phase checks below used to be dead — a restart's pause resets the phase before the first
-        // live tick, so a controller never observes MatchPhase.PenaltyKick or CornerKick. The armed restart
-        // is what the player actually knows he is taking.
-        RestartContext restart = obs.TacticalContext.Restart;
-        if (restart.IsFor(obs.SelfTeam) && restart.Kind == RestartKind.PenaltyKick)
+        // Stage SP4: Penalty kick — deterministic corner & power selection scaled by composure/accuracy.
+        if (isOwnRestart && restart.Kind == RestartKind.PenaltyKick)
         {
-            Vector2 goalAim = Vector2.Normalize(new Vector2(oppGoalCenter.X - selfXZ.X, 2.1f - selfXZ.Y));
-            return new FootballerCommand(
-                goalAim, goalAim, false, false, false, false, false, Vector3.Zero,
-                KickIntentType.Shot, new Vector3(goalAim.X, 0f, goalAim.Y), 0.78f, 0.35f);
+            return PlanPenaltyKickCommand(obs, selfXZ, oppGoalCenter);
         }
 
-        // A8.5: a live restart routine is the team's choice of option — play the short ball to the support, or
-        // deliver to the target. The taker plays it when the delivery to that receiver can actually be planned
-        // from his own picture; otherwise he keeps the A4.9 heuristic below, so a routine never strands a restart.
-        if (obs.Routine.IsTaker &&
-            TryPlanRestartRoutineDelivery(obs, obs.Routine, out FootballerCommand routineCommand))
+        // Stage SP5: Off-ball human CallForPass priority on attacking corners, throw-ins, and free kicks
+        // when the lane/space is genuinely playable (still rejecting suicidal throws into a defender).
+        if (isOwnRestart &&
+            restart.Kind is RestartKind.ThrowIn or RestartKind.CornerKick or RestartKind.FreeKick or RestartKind.IndirectFreeKick &&
+            TryPlanHumanCallForPassSetPieceDelivery(obs, selfXZ, ballXZ, restart.Kind, out FootballerCommand humanCallCmd))
         {
-            return routineCommand;
+            return humanCallCmd;
+        }
+
+        // Stage SP4: Direct free-kick shot when elected by routine or in direct shooting range.
+        if (isOwnRestart && restart.Kind == RestartKind.FreeKick &&
+            TryPlanDirectFreeKickShot(obs, ballXZ, oppGoalCenter, out FootballerCommand directFkShot))
+        {
+            return directFkShot;
+        }
+
+        // Stage SP4: Corner kick whipped delivery (inswinger/outswinger) or short-corner routine.
+        if (isOwnRestart && restart.Kind == RestartKind.CornerKick &&
+            TryPlanCornerKickCommand(obs, ballXZ, oppGoalCenter, out FootballerCommand cornerCmd))
+        {
+            return cornerCmd;
+        }
+
+        // Stage SP4: Wide free kick whipped cross into onside box runners.
+        if (isOwnRestart && restart.Kind is RestartKind.FreeKick or RestartKind.IndirectFreeKick &&
+            TryPlanWideFreeKickCross(obs, ballXZ, oppGoalCenter, out FootballerCommand wideFkCross))
+        {
+            return wideFkCross;
+        }
+
+        // A8.5 / SP4: Play the live restart routine only when the delivery lane is genuinely open
+        // (never discard laneOpen). For throw-ins, if the primary target became blocked during Ready,
+        // wait up to 1.8 s for SetPieceThrowSupport separation checks before falling back to an open outlet.
+        if (obs.Routine.IsTaker)
+        {
+            bool routineFound = TryPlanRestartRoutineDelivery(
+                obs, obs.Routine, out FootballerCommand routineCommand, out bool routineLaneOpen);
+            if (routineFound && routineLaneOpen)
+                return routineCommand;
+
+            if (isThrowIn &&
+                obs.StoppageSubPhase == StoppageSubPhase.Ready &&
+                obs.StoppageSubPhaseTimer < 1.8f)
+            {
+                float touchSign = obs.SelfPosition.Z >= 0f ? 1f : -1f;
+                Vector2 lookDir = ThrowInLaunchModel.ClampInwardAim(
+                    obs.Routine.ReceiverXZ - selfXZ, touchSign);
+                return new FootballerCommand(
+                    Vector2.Zero, lookDir, false, false, false, false, false, Vector3.Zero,
+                    KickIntentType.None, new Vector3(lookDir.X, 0f, lookDir.Y), 0f, 0f);
+            }
+        }
+
+        // Stage SP4: Dedicated throw-in fallback — strictly prefer open teammates (and safe backward
+        // outlet over contested forward traffic), never gifting a throw straight into a marker.
+        if (isThrowIn)
+        {
+            return PlanSafeThrowInFallback(obs, selfXZ, ballXZ);
         }
 
         PerceivedEntity? bestMate = null;
         float bestScore = -999f;
+        float offsideLineProjX = RestartRules.ExemptsOffside(restart.Kind)
+            ? float.PositiveInfinity
+            : ComputeOffsideLineProjX(obs);
         foreach (var mate in obs.VisiblePlayers)
         {
             if (mate.Team != obs.SelfTeam) continue;
+            float mateProj = mate.EstimatedPosition.X * obs.AttackingDirectionX;
+            if (mateProj > offsideLineProjX - OffsideTactics.MarginMeters) continue;
             float d = Vector2.Distance(selfXZ, new Vector2(mate.EstimatedPosition.X, mate.EstimatedPosition.Z));
             if (d < 4.0f || d > 38.0f) continue;
-            float score = (mate.EstimatedPosition.X * obs.AttackingDirectionX) - d * 0.35f;
+            float score = mateProj - d * 0.35f;
             if (score > bestScore)
             {
                 bestScore = score;
@@ -694,12 +755,6 @@ public sealed class TacticalUtilityAiController : IFootballerController, IAiStat
             ? new Vector2(bestMate.Value.EstimatedPosition.X, bestMate.Value.EstimatedPosition.Z)
             : new Vector2(obs.SelfPosition.X + obs.AttackingDirectionX * 15f, 0f);
 
-        // A4.9: the taker is a passer, so he plans like one. Measured before this, throw-ins completed
-        // 29 % and every long one was a lofted ball that flew 10-20 m over its receiver's head.
-        //
-        // The choice is deliberately ordered: the most advanced receiver whose ground route is *open*
-        // first, then the most advanced one whose ground route is merely reachable (a flat contested ball
-        // is still better than a lofted one the receiver cannot head), and only then a raised delivery.
         bool bestMatePlanned = false;
         FootballerCommand bestMateDelivery = default;
         FootballerCommand openDelivery = default;
@@ -708,6 +763,8 @@ public sealed class TacticalUtilityAiController : IFootballerController, IAiStat
         foreach (PerceivedEntity mate in obs.VisiblePlayers)
         {
             if (mate.Team != obs.SelfTeam) continue;
+            float mateProj = mate.EstimatedPosition.X * obs.AttackingDirectionX;
+            if (mateProj > offsideLineProjX - OffsideTactics.MarginMeters) continue;
             Vector2 mateXZ = new(mate.EstimatedPosition.X, mate.EstimatedPosition.Z);
             float mateDistance = Vector2.Distance(selfXZ, mateXZ);
             if (mateDistance < 4.0f || mateDistance > 38.0f) continue;
@@ -722,7 +779,7 @@ public sealed class TacticalUtilityAiController : IFootballerController, IAiStat
             }
 
             if (!planned || !laneOpen) continue;
-            float score = mate.EstimatedPosition.X * obs.AttackingDirectionX - mateDistance * 0.35f;
+            float score = mateProj - mateDistance * 0.35f;
             if (score > openScore)
             {
                 openScore = score;
@@ -733,10 +790,10 @@ public sealed class TacticalUtilityAiController : IFootballerController, IAiStat
         if (openScore > float.NegativeInfinity) return openDelivery;
         if (bestMatePlanned) return bestMateDelivery;
 
-        Vector2 dir = Vector2.Normalize(targetXZ - selfXZ);
+        Vector2 dir = SimMath.SafeNormalize(targetXZ - selfXZ, new Vector2(obs.AttackingDirectionX, 0f));
         float dist = Vector2.Distance(selfXZ, targetXZ);
-        KickIntentType kickType = (restart.IsFor(obs.SelfTeam) && restart.Kind == RestartKind.CornerKick) ||
-                                  dist > 22.0f
+
+        KickIntentType kickType = dist > 22.0f
             ? KickIntentType.LoftedPass
             : KickIntentType.GroundPass;
 
@@ -748,21 +805,336 @@ public sealed class TacticalUtilityAiController : IFootballerController, IAiStat
         };
     }
 
+    private FootballerCommand PlanPenaltyKickCommand(
+        in FootballerObservation obs,
+        Vector2 selfXZ,
+        Vector3 oppGoalCenter)
+    {
+        int hash = Math.Abs(
+            obs.SelfId * 31 +
+            (obs.Tick / 30) * 17 +
+            (int)(obs.SelfAttributes.Composure01 * 100f) +
+            (int)(obs.SelfAttributes.FootAccuracy01 * 53f));
+        float sideSign = (hash & 1) == 0 ? 1f : -1f;
+        float skill01 = 0.55f * obs.SelfAttributes.Composure01 + 0.45f * obs.SelfAttributes.FootAccuracy01;
+        float cornerOffsetZ = Math.Clamp(2.2f + skill01 * 1.0f, 2.2f, 3.2f);
+        float power01 = Math.Clamp(0.68f + ((hash >> 2) % 10) / 10f * 0.14f + skill01 * 0.08f, 0.68f, 0.90f);
+
+        bool useCurled = obs.SelfAttributes.FootAccuracy01 >= 0.72f && ((hash >> 1) & 1) == 0;
+        KickIntentType kickType = useCurled ? KickIntentType.CurledShot : KickIntentType.Shot;
+        float curveSpin = useCurled ? -sideSign * 0.45f : 0f;
+
+        Vector2 goalTarget = new(oppGoalCenter.X, sideSign * cornerOffsetZ);
+        Vector2 goalAim = SimMath.SafeNormalize(goalTarget - selfXZ, new Vector2(obs.AttackingDirectionX, 0f));
+        return new FootballerCommand(
+            goalAim, goalAim, false, false, false, false, false, Vector3.Zero,
+            kickType, new Vector3(goalAim.X, 0f, goalAim.Y), power01, curveSpin);
+    }
+
+    private bool TryPlanDirectFreeKickShot(
+        in FootballerObservation obs,
+        Vector2 ballXZ,
+        Vector3 oppGoalCenter,
+        out FootballerCommand command)
+    {
+        command = default;
+        Vector2 oppGoalXZ = new(oppGoalCenter.X, 0f);
+        float distToGoal = Vector2.Distance(ballXZ, oppGoalXZ);
+        if (distToGoal > RestartPolicy.DirectFreeKickMaxShotMeters || distToGoal < 14.0f)
+            return false;
+        if (MathF.Abs(ballXZ.Y) > 18.0f)
+            return false;
+
+        bool routineAskedDirectShot = obs.Routine.IsTaker &&
+                                      obs.Routine.DeliveryKind == RestartDeliveryKind.DirectShot;
+        if (!routineAskedDirectShot)
+        {
+            if (obs.Routine.IsTaker && obs.Routine.Option == RestartOption.Short)
+                return false;
+            // Standalone / non-routine fallback: take the direct shot when within 25 m and reasonably accurate.
+            if (distToGoal > 25.0f || obs.SelfAttributes.FootAccuracy01 < 0.62f)
+                return false;
+        }
+
+        // Aim away from the opposing keeper's visible lateral stance (or top corner on the far side of the wall).
+        float gkZ = 0f;
+        for (int i = 0; i < obs.VisiblePlayers.Count; i++)
+        {
+            PerceivedEntity e = obs.VisiblePlayers[i];
+            if (e.Team == obs.SelfTeam || e.Role != TacticalRole.Goalkeeper) continue;
+            gkZ = e.EstimatedPosition.Z;
+            break;
+        }
+
+        float targetSideSign = MathF.Abs(gkZ) > 0.35f
+            ? -MathF.Sign(gkZ)
+            : (ballXZ.Y >= 0f ? -1f : 1f);
+        float cornerZ = targetSideSign * Math.Clamp(2.35f + 0.65f * obs.SelfAttributes.FootAccuracy01, 2.35f, 3.0f);
+        Vector2 aimDir = SimMath.SafeNormalize(
+            new Vector2(oppGoalXZ.X, cornerZ) - ballXZ,
+            new Vector2(obs.AttackingDirectionX, 0f));
+
+        bool curled = obs.SelfAttributes.FootAccuracy01 >= 0.65f;
+        KickIntentType kickType = curled ? KickIntentType.CurledShot : KickIntentType.Shot;
+        float footCurveSign = obs.SelfAttributes.PreferredFoot == Footedness.Left ? -1f : 1f;
+        float curveSpin = curled ? footCurveSign * (0.55f + 0.30f * obs.SelfAttributes.FootAccuracy01) : 0f;
+        float power01 = Math.Clamp(0.62f + (distToGoal - 18f) * 0.020f, 0.60f, 0.86f);
+
+        command = new FootballerCommand(
+            aimDir, aimDir, false, false, false, false, false, Vector3.Zero,
+            kickType, new Vector3(aimDir.X, 0f, aimDir.Y), power01, curveSpin);
+        return true;
+    }
+
+    private bool TryPlanCornerKickCommand(
+        in FootballerObservation obs,
+        Vector2 ballXZ,
+        Vector3 oppGoalCenter,
+        out FootballerCommand command)
+    {
+        command = default;
+
+        // Short-corner routine: crisp GroundPass to the short-option teammate if lane is open.
+        if (obs.Routine.IsTaker &&
+            (obs.Routine.Option == RestartOption.Short || obs.Routine.DeliveryKind == RestartDeliveryKind.Short))
+        {
+            if (TryPlanRestartRoutineDelivery(obs, obs.Routine, out command, out bool shortOpen) && shortOpen)
+                return true;
+        }
+
+        // Whipped corner cross into the box (inswinger or outswinger by preferred foot).
+        PerceivedEntity? chosenTarget = null;
+        int routineTargetId = obs.Routine.IsTaker ? obs.Routine.TargetId : 0;
+        float bestRank = float.NegativeInfinity;
+
+        for (int i = 0; i < obs.VisiblePlayers.Count; i++)
+        {
+            PerceivedEntity mate = obs.VisiblePlayers[i];
+            if (mate.Team != obs.SelfTeam || mate.Role == TacticalRole.Goalkeeper) continue;
+
+            Vector2 mateXZ = new(mate.EstimatedPosition.X, mate.EstimatedPosition.Z);
+            float dist = Vector2.Distance(ballXZ, mateXZ);
+            if (dist < 10.0f || dist > 38.0f) continue;
+
+            float distFromGoalLine = _pitch.HalfLength - mateXZ.X * obs.AttackingDirectionX;
+            if (distFromGoalLine > 22.0f) continue;
+
+            float space01 = ComputeLocalSpace01(mateXZ, obs.VisiblePlayers, obs.SelfTeam);
+            float boxBonus = distFromGoalLine <= 16.5f && MathF.Abs(mateXZ.Y) <= 16.0f ? 0.45f : 0.10f;
+            float roleBonus = mate.Role is TacticalRole.CenterBack or TacticalRole.Striker ? 0.25f : 0f;
+            float routineBonus = mate.PlayerId == routineTargetId ? 0.35f : 0f;
+            float rank = boxBonus + roleBonus + routineBonus + 0.40f * space01;
+
+            if (rank > bestRank)
+            {
+                bestRank = rank;
+                chosenTarget = mate;
+            }
+        }
+
+        Vector2 aimPointXZ;
+        int? receiverId = null;
+        if (chosenTarget is PerceivedEntity target)
+        {
+            Vector2 mateXZ = new(target.EstimatedPosition.X, target.EstimatedPosition.Z);
+            Vector2 mateVelXZ = new(target.EstimatedVelocity.X, target.EstimatedVelocity.Z);
+            float dist = Vector2.Distance(ballXZ, mateXZ);
+            float flightSec = Math.Clamp(dist / 17.0f, 0.55f, 1.45f);
+            float leadLen = MathF.Min(mateVelXZ.Length() * flightSec, 2.6f);
+            aimPointXZ = mateXZ + (mateVelXZ.LengthSquared() > 1e-4f
+                ? Vector2.Normalize(mateVelXZ) * leadLen
+                : Vector2.Zero);
+            receiverId = target.PlayerId;
+        }
+        else
+        {
+            // Default whipped delivery into the central 6-to-11 m danger zone.
+            aimPointXZ = new Vector2(oppGoalCenter.X - obs.AttackingDirectionX * 9.5f, 0f);
+        }
+
+        aimPointXZ.X = Math.Clamp(aimPointXZ.X, -_pitch.HalfLength + 2.0f, _pitch.HalfLength - 2.0f);
+        aimPointXZ.Y = Math.Clamp(aimPointXZ.Y, -_pitch.HalfWidth + 2.0f, _pitch.HalfWidth - 2.0f);
+
+        Vector2 crossDir = SimMath.SafeNormalize(aimPointXZ - ballXZ, new Vector2(-obs.AttackingDirectionX, 0f));
+        float crossDist = Vector2.Distance(ballXZ, aimPointXZ);
+        float power01 = Math.Clamp((crossDist - 12.0f) / 26.0f, 0.38f, 0.92f);
+
+        // Right foot curves left of travel (+spin), left foot curves right of travel (-spin),
+        // producing authentic inswingers from the opposite flank and outswingers from the same flank.
+        float footCurveSign = obs.SelfAttributes.PreferredFoot == Footedness.Left ? -1f : 1f;
+        float curveSpin = footCurveSign * (0.68f + 0.24f * obs.SelfAttributes.FootAccuracy01);
+
+        command = new FootballerCommand(
+            crossDir, crossDir, false, false, false, false, false, Vector3.Zero,
+            KickIntentType.Cross, new Vector3(crossDir.X, 0f, crossDir.Y), power01, curveSpin)
+        {
+            IntendedReceiverId = receiverId
+        };
+        return true;
+    }
+
+    private bool TryPlanWideFreeKickCross(
+        in FootballerObservation obs,
+        Vector2 ballXZ,
+        Vector3 oppGoalCenter,
+        out FootballerCommand command)
+    {
+        command = default;
+        float distFromOppGoalLine = _pitch.HalfLength - ballXZ.X * obs.AttackingDirectionX;
+        bool inWideDeliveryZone = distFromOppGoalLine <= 34.0f && MathF.Abs(ballXZ.Y) > 14.0f;
+        bool routineWhipped = obs.Routine.IsTaker &&
+                              obs.Routine.DeliveryKind is RestartDeliveryKind.WhippedNearPost
+                                  or RestartDeliveryKind.WhippedCentral
+                                  or RestartDeliveryKind.WhippedFarPost;
+        if (!inWideDeliveryZone && !routineWhipped)
+            return false;
+        if (obs.Routine.IsTaker && obs.Routine.Option == RestartOption.Short)
+            return false;
+
+        float offsideLineProjX = ComputeOffsideLineProjX(obs);
+        PerceivedEntity? chosenTarget = null;
+        int routineTargetId = obs.Routine.IsTaker ? obs.Routine.TargetId : 0;
+        float bestRank = float.NegativeInfinity;
+
+        for (int i = 0; i < obs.VisiblePlayers.Count; i++)
+        {
+            PerceivedEntity mate = obs.VisiblePlayers[i];
+            if (mate.Team != obs.SelfTeam || mate.Role == TacticalRole.Goalkeeper) continue;
+
+            Vector2 mateXZ = new(mate.EstimatedPosition.X, mate.EstimatedPosition.Z);
+            float mateProj = mateXZ.X * obs.AttackingDirectionX;
+            if (mateProj > offsideLineProjX - OffsideTactics.MarginMeters) continue;
+
+            float dist = Vector2.Distance(ballXZ, mateXZ);
+            if (dist < 12.0f || dist > 42.0f) continue;
+
+            float mateDistFromGoal = _pitch.HalfLength - mateProj;
+            if (mateDistFromGoal > 22.0f) continue;
+
+            float space01 = ComputeLocalSpace01(mateXZ, obs.VisiblePlayers, obs.SelfTeam);
+            float routineBonus = mate.PlayerId == routineTargetId ? 0.35f : 0f;
+            float rank = (1f - mateDistFromGoal / 22.0f) * 0.50f + 0.40f * space01 + routineBonus;
+            if (rank > bestRank)
+            {
+                bestRank = rank;
+                chosenTarget = mate;
+            }
+        }
+
+        if (chosenTarget is not PerceivedEntity target)
+            return false;
+
+        Vector2 targetXZ = new(target.EstimatedPosition.X, target.EstimatedPosition.Z);
+        Vector2 crossDir = SimMath.SafeNormalize(targetXZ - ballXZ, new Vector2(obs.AttackingDirectionX, 0f));
+        float crossDist = Vector2.Distance(ballXZ, targetXZ);
+        float power01 = Math.Clamp((crossDist - 12.0f) / 28.0f, 0.40f, 0.94f);
+        float footCurveSign = obs.SelfAttributes.PreferredFoot == Footedness.Left ? -1f : 1f;
+        float curveSpin = footCurveSign * (0.60f + 0.25f * obs.SelfAttributes.FootAccuracy01);
+
+        command = new FootballerCommand(
+            crossDir, crossDir, false, false, false, false, false, Vector3.Zero,
+            KickIntentType.Cross, new Vector3(crossDir.X, 0f, crossDir.Y), power01, curveSpin)
+        {
+            IntendedReceiverId = target.PlayerId
+        };
+        return true;
+    }
+
+    private FootballerCommand PlanSafeThrowInFallback(
+        in FootballerObservation obs,
+        Vector2 selfXZ,
+        Vector2 ballXZ)
+    {
+        float ballProj = ballXZ.X * obs.AttackingDirectionX;
+        bool hasOpen = false;
+        float bestOpenScore = float.NegativeInfinity;
+        FootballerCommand bestOpenCmd = default;
+
+        bool hasSafeBack = false;
+        float bestSafeBackScore = float.NegativeInfinity;
+        FootballerCommand bestSafeBackCmd = default;
+
+        for (int i = 0; i < obs.VisiblePlayers.Count; i++)
+        {
+            PerceivedEntity mate = obs.VisiblePlayers[i];
+            if (mate.Team != obs.SelfTeam || mate.Role == TacticalRole.Goalkeeper) continue;
+
+            Vector2 mateXZ = new(mate.EstimatedPosition.X, mate.EstimatedPosition.Z);
+            float dist = Vector2.Distance(ballXZ, mateXZ);
+            if (dist < 3.5f || dist > 26.0f) continue;
+
+            if (!_generator.TryPlanSetPieceDelivery(obs, mate, out FootballerCommand delivery, out bool laneOpen))
+                continue;
+
+            float space01 = ComputeLocalSpace01(mateXZ, obs.VisiblePlayers, obs.SelfTeam);
+            float mateProj = mateXZ.X * obs.AttackingDirectionX;
+
+            if (laneOpen && space01 >= RestartPolicy.ThrowInMinOpenSpace01)
+            {
+                float score = space01 * 0.55f + (mateProj - ballProj) * 0.02f - dist * 0.015f;
+                if (score > bestOpenScore)
+                {
+                    bestOpenScore = score;
+                    bestOpenCmd = delivery;
+                    hasOpen = true;
+                }
+            }
+            else
+            {
+                // Safest fallback: strongly prefer backward outlets when forward lanes are congested.
+                float backBonus = mateProj < ballProj ? 0.50f : 0f;
+                float score = space01 + (laneOpen ? 0.30f : 0f) + backBonus - dist * 0.015f;
+                if (score > bestSafeBackScore)
+                {
+                    bestSafeBackScore = score;
+                    bestSafeBackCmd = delivery;
+                    hasSafeBack = true;
+                }
+            }
+        }
+
+        if (hasOpen) return bestOpenCmd;
+        if (hasSafeBack) return bestSafeBackCmd;
+
+        // Ultimate fallback: throw safely back/inward into own-half space.
+        float touchSign = obs.SelfPosition.Z >= 0f ? 1f : -1f;
+        Vector2 safeDir = ThrowInLaunchModel.ClampInwardAim(
+            new Vector2(-obs.AttackingDirectionX * 0.55f, -touchSign * 0.85f), touchSign);
+        float power = ThrowInLaunchModel.SolvePowerForDistance(9.0f, obs.SelfAttributes.Strength01);
+        return new FootballerCommand(
+            safeDir, safeDir, false, false, false, false, false, Vector3.Zero,
+            KickIntentType.ThrowIn, new Vector3(safeDir.X, 0f, safeDir.Y), power, 0f);
+    }
+
+    private static float ComputeLocalSpace01(
+        Vector2 pointXZ,
+        IReadOnlyList<PerceivedEntity> visiblePlayers,
+        TeamId selfTeam)
+    {
+        float nearest = RestartPolicy.SpaceSpanMeters;
+        for (int i = 0; i < visiblePlayers.Count; i++)
+        {
+            PerceivedEntity e = visiblePlayers[i];
+            if (e.Team == selfTeam) continue;
+            float d = Vector2.Distance(pointXZ, new Vector2(e.EstimatedPosition.X, e.EstimatedPosition.Z));
+            if (d < nearest) nearest = d;
+        }
+        return Math.Clamp(nearest / RestartPolicy.SpaceSpanMeters, 0f, 1f);
+    }
+
     /// <summary>
-    /// Plays the restart options the team's routine named (A8.5): the taker delivers to the receiver the chosen
-    /// option is written for, using A4.9's own set-piece planning.
-    ///
-    /// The routine is a team decision about <i>which lawful option</i> a restart is taken with; it is not a
-    /// guarantee that the ball can be played. If the named receiver is not in this player's picture, or the
-    /// passer cannot plan a delivery to him, the caller falls back to the pre-routine heuristic — the same rule
-    /// A8.4's participants follow ("each player applies the contract to his own picture").
+    /// Plays the restart options the team's routine named (A8.5 / SP4): the taker delivers to the receiver
+    /// the chosen option is written for, reporting <paramref name="laneOpen"/> honestly so the caller never
+    /// fires blindly into an intervening opponent.
     /// </summary>
     private bool TryPlanRestartRoutineDelivery(
         in FootballerObservation obs,
         in RestartRoutineContext routine,
-        out FootballerCommand command)
+        out FootballerCommand command,
+        out bool laneOpen)
     {
         command = default;
+        laneOpen = false;
         int receiverId = routine.ReceiverId;
         if (receiverId <= 0) return false;
 
@@ -772,7 +1144,119 @@ public sealed class TacticalUtilityAiController : IFootballerController, IAiStat
             PerceivedEntity mate = visible[i];
             if (mate.PlayerId != receiverId || mate.Team != obs.SelfTeam) continue;
 
-            return _generator.TryPlanSetPieceDelivery(obs, mate, out command, out _);
+            return _generator.TryPlanSetPieceDelivery(obs, mate, out command, out laneOpen);
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Stage SP5: honours an off-ball locked human's <see cref="MatchCommunicationContext.RaiseCallForPass"/>
+    /// during an own-team throw-in, corner, or free kick when the delivery is genuinely playable.
+    /// Rejects obstructed/suicidal throw-ins straight into an adjacent defender.
+    /// </summary>
+    private bool TryPlanHumanCallForPassSetPieceDelivery(
+        in FootballerObservation obs,
+        Vector2 selfXZ,
+        Vector2 ballXZ,
+        RestartKind restartKind,
+        out FootballerCommand command)
+    {
+        command = default;
+        if (_communication is null || !_communication.IsActiveCallFor(obs.SelfTeam))
+            return false;
+        if (_communication.HumanCallForPassPlayerId is not int callerId || callerId == obs.SelfId)
+            return false;
+
+        PerceivedEntity humanMate = default;
+        bool foundHuman = false;
+        var visible = obs.VisiblePlayers;
+        for (int i = 0; i < visible.Count; i++)
+        {
+            PerceivedEntity e = visible[i];
+            if (e.Team == obs.SelfTeam && e.PlayerId == callerId)
+            {
+                humanMate = e;
+                foundHuman = true;
+                break;
+            }
+        }
+        if (!foundHuman)
+            return false;
+
+        Vector2 mateXZ = new(humanMate.EstimatedPosition.X, humanMate.EstimatedPosition.Z);
+        float dist = Vector2.Distance(ballXZ, mateXZ);
+        if (dist < 2.2f)
+            return false;
+
+        if (restartKind == RestartKind.ThrowIn)
+        {
+            if (dist > 24.0f) return false;
+            if (!_generator.TryPlanSetPieceDelivery(obs, humanMate, out FootballerCommand throwCmd, out bool laneOpen) || !laneOpen)
+                return false;
+
+            // Reject suicidal throws when a defender is glued to the human receiver.
+            float nearestOpp = float.PositiveInfinity;
+            for (int i = 0; i < visible.Count; i++)
+            {
+                PerceivedEntity e = visible[i];
+                if (e.Team == obs.SelfTeam) continue;
+                float d = Vector2.Distance(mateXZ, new Vector2(e.EstimatedPosition.X, e.EstimatedPosition.Z));
+                if (d < nearestOpp) nearestOpp = d;
+            }
+            if (nearestOpp < 2.2f)
+                return false;
+
+            command = throwCmd;
+            return true;
+        }
+
+        if (restartKind == RestartKind.CornerKick)
+        {
+            if (dist <= 16.0f)
+            {
+                if (_generator.TryPlanSetPieceDelivery(obs, humanMate, out FootballerCommand shortCmd, out bool shortOpen) && shortOpen)
+                {
+                    command = shortCmd;
+                    return true;
+                }
+                return false;
+            }
+
+            if (dist > 40.0f) return false;
+            Vector2 leadXZ = mateXZ + new Vector2(humanMate.EstimatedVelocity.X, humanMate.EstimatedVelocity.Z) * 0.45f;
+            Vector2 aimDir = SimMath.SafeNormalize(leadXZ - ballXZ, new Vector2(-obs.AttackingDirectionX, 0f));
+            float crossDist = Vector2.Distance(ballXZ, leadXZ);
+            float power01 = RaisedPassModel.Default.TryPowerForLanding(
+                RaisedPassProfile.Cross, crossDist, out float solvedPower, out _, out _)
+                ? Math.Clamp(solvedPower, 0.45f, 0.94f)
+                : Math.Clamp(0.50f + crossDist * 0.015f, 0.50f, 0.94f);
+            float cornerSignZ = ballXZ.Y >= 0f ? 1f : -1f;
+            float inswingSign = -cornerSignZ * obs.AttackingDirectionX;
+            bool preferInswing = (cornerSignZ > 0f && obs.SelfAttributes.PreferredFoot == Footedness.Left) ||
+                                 (cornerSignZ < 0f && obs.SelfAttributes.PreferredFoot == Footedness.Right);
+            float curveSpin = preferInswing ? inswingSign * 0.72f : -inswingSign * 0.52f;
+
+            command = new FootballerCommand(
+                aimDir, aimDir, false, false, false, false, false, Vector3.Zero,
+                KickIntentType.Cross, new Vector3(aimDir.X, 0f, aimDir.Y), power01, curveSpin)
+            {
+                IntendedReceiverId = humanMate.PlayerId
+            };
+            return true;
+        }
+
+        // Direct / Indirect Free Kick: respect offside line and playable lane.
+        float offsideLineProjX = RestartRules.ExemptsOffside(restartKind)
+            ? float.PositiveInfinity
+            : ComputeOffsideLineProjX(obs);
+        if (mateXZ.X * obs.AttackingDirectionX > offsideLineProjX + 0.25f)
+            return false;
+
+        if (_generator.TryPlanSetPieceDelivery(obs, humanMate, out FootballerCommand fkCmd, out bool fkOpen) && fkOpen)
+        {
+            command = fkCmd;
+            return true;
         }
 
         return false;

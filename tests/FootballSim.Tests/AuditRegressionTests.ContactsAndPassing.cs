@@ -113,7 +113,8 @@ public sealed partial class AuditRegressionTests
 
         Assert.Equal(MatchPhase.ThrowIn, rules.Phase);
         Assert.Equal(TeamId.Home, rules.RestartTeam);
-        Assert.Equal(pitch.HalfWidth - 0.2f, ball.Position.Z, 3);
+        Assert.Equal(pitch.HalfWidth, rules.RestartSpot.Z, 3);
+        Assert.Equal(BallHoldKind.ThrowInOverhead, ball.HoldKind);
     }
 
     /// <summary>

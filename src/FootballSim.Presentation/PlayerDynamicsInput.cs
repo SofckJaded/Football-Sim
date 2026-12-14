@@ -66,6 +66,21 @@ public readonly struct PlayerDynamicsInput
     /// <summary>World XZ unit direction from this player toward that opponent.</summary>
     public Vector2 NearestOpponentDirectionXZ { get; init; }
 
+    /// <summary>Current stoppage lifecycle sub-phase (SP6).</summary>
+    public StoppageSubPhase StoppageSubPhase { get; init; }
+
+    /// <summary>Active restart kind during a stoppage (SP6).</summary>
+    public RestartKind ActiveRestart { get; init; }
+
+    /// <summary>True when this player is the designated taker of the active set piece (SP6).</summary>
+    public bool IsSetPieceTaker { get; init; }
+
+    /// <summary>True when this player is holding the ball overhead preparing a throw-in (SP6).</summary>
+    public bool HoldsThrowInBall { get; init; }
+
+    /// <summary>True when this player is positioned in a defensive free-kick wall (SP6).</summary>
+    public bool IsInDefensiveWall { get; init; }
+
     // --- Derived convenience reads (computed, never stored) -----------------------------------
 
     /// <summary>Authoritative horizontal speed.</summary>

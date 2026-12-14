@@ -44,7 +44,23 @@ public enum TacticalJob
     /// <summary>Out of possession: mark a dangerous attacker goal-side.</summary>
     Marker,
     /// <summary>Out of possession: hold the defensive line.</summary>
-    DefensiveLine
+    DefensiveLine,
+    /// <summary>Set piece (SP3): designated taker at the setup spot.</summary>
+    SetPieceTaker,
+    /// <summary>Set piece (SP3): attacking box runner / aerial target on corners and free kicks.</summary>
+    SetPieceBoxAttack,
+    /// <summary>Set piece (SP3): short-corner, layoff, or kickoff support option near the ball.</summary>
+    SetPieceShortOption,
+    /// <summary>Set piece (SP3): rest-defence cover behind the ball during attacking set pieces.</summary>
+    SetPieceRestDefence,
+    /// <summary>Set piece (SP3): defensive free-kick wall player at 9.15 m.</summary>
+    SetPieceWall,
+    /// <summary>Set piece (SP3): man-marker matched goal-side to an attacking set-piece runner.</summary>
+    SetPieceBoxMark,
+    /// <summary>Set piece (SP3): zonal box protector on corners and wide free kicks.</summary>
+    SetPieceBoxZone,
+    /// <summary>Set piece (SP3): throw-in receiving option (short feet, down-the-line, pivot, or safe backward outlet).</summary>
+    SetPieceThrowSupport
 }
 
 /// <summary>An assigned job with the target point the player should work toward.</summary>

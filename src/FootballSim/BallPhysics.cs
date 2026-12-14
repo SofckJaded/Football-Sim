@@ -141,11 +141,18 @@ public sealed class BallState
     public List<BallBoundaryCrossing> BoundaryCrossings { get; } = new();
 
     /// <summary>
-    /// Player authoritatively holding the ball in their hands (a goalkeeper catch, audit F03).
+    /// Player authoritatively holding the ball in their hands (a goalkeeper catch, audit F03,
+    /// or a throw-in taker holding the ball overhead, SP2).
     /// While set, the ball is attached to the holder, excluded from physics integration and from
     /// every player contact until the holder releases it.
     /// </summary>
     public int? HeldByPlayerId { get; set; }
+
+    /// <summary>
+    /// Distinguishes goalkeeper-hand holds from overhead throw-in holds so keeper timers and
+    /// keeper-only handling checks never confuse the two (Stage SP2).
+    /// </summary>
+    public BallHoldKind HoldKind { get; set; } = BallHoldKind.None;
 
     /// <summary>Seconds the holder must wait before being allowed to release (audit F03).</summary>
     public float HeldReleaseDelaySeconds { get; set; }
@@ -167,6 +174,7 @@ public sealed class BallState
         LastTouchedByTeam = LastTouchedByTeam,
         LastPlay = LastPlay,
         HeldByPlayerId = HeldByPlayerId,
+        HoldKind = HoldKind,
         HeldReleaseDelaySeconds = HeldReleaseDelaySeconds,
         InvalidStateRecoveries = InvalidStateRecoveries
     };
@@ -491,18 +499,49 @@ public sealed class BallPhysicsSolver
             CheckCylinderSegmentCollision(ball, startPos, ref nextPos, ref v, ref omega, postRightA, postRightB, combinedRadius, "GoalPost");
             CheckCylinderSegmentCollision(ball, startPos, ref nextPos, ref v, ref omega, crossbarA, crossbarB, combinedRadius, "Crossbar");
 
-            // Net damping if ball is inside the goal mouth behind the goal line
+            // SP2 Goal Net Containment: once the ball has entered the goal mouth behind the goal line,
+            // enforce inner back, side, and top net mesh damping so scored balls ripple and settle
+            // naturally inside the net instead of flying infinitely out of bounds during Aftermath.
             bool behindLine = sign > 0 ? nextPos.X > goalX + _params.Radius : nextPos.X < goalX - _params.Radius;
-            if (behindLine && MathF.Abs(nextPos.Z) < halfGW && nextPos.Y <= gh)
+            bool wasInGoalMouth =
+                MathF.Abs(startPos.Z) <= halfGW + _params.Radius &&
+                startPos.Y <= gh + _params.Radius &&
+                (sign > 0 ? startPos.X >= goalX - _params.Radius : startPos.X <= goalX + _params.Radius);
+
+            if (behindLine && wasInGoalMouth)
             {
                 float backNetX = sign * (halfL + _pitch.GoalDepth);
                 if ((sign > 0 && nextPos.X >= backNetX - _params.Radius) ||
                     (sign < 0 && nextPos.X <= backNetX + _params.Radius))
                 {
                     nextPos.X = backNetX - sign * _params.Radius;
-                    v.X = -v.X * 0.15f;
-                    v.Z *= 0.4f;
-                    omega *= 0.3f;
+                    v.X = -v.X * 0.14f;
+                    v.Y *= 0.45f;
+                    v.Z *= 0.40f;
+                    omega *= 0.25f;
+                    ball.ContactState = BallContactSurface.GoalNet;
+                }
+
+                float sideLimitZ = halfGW - _params.Radius;
+                if (MathF.Abs(nextPos.Z) > sideLimitZ)
+                {
+                    float zSign = MathF.Sign(nextPos.Z);
+                    nextPos.Z = zSign * sideLimitZ;
+                    v.Z = -v.Z * 0.16f;
+                    v.X *= 0.50f;
+                    v.Y *= 0.55f;
+                    omega *= 0.30f;
+                    ball.ContactState = BallContactSurface.GoalNet;
+                }
+
+                float topLimitY = gh - _params.Radius;
+                if (nextPos.Y > topLimitY)
+                {
+                    nextPos.Y = topLimitY;
+                    v.Y = -MathF.Abs(v.Y) * 0.15f;
+                    v.X *= 0.50f;
+                    v.Z *= 0.50f;
+                    omega *= 0.30f;
                     ball.ContactState = BallContactSurface.GoalNet;
                 }
             }

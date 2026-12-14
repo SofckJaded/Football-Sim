@@ -106,6 +106,9 @@ public static class GoalkeeperLawModel
             if (playedById == keeperId && lastPlay.IsOwnRelease)
                 return new GoalkeeperHandlingVerdict(false, GoalkeeperHandlingReason.SecondHandling);
 
+            // Law 12: a goalkeeper may not handle a ball deliberately kicked to them by a team-mate,
+            // nor a ball received directly from a team-mate's throw-in (KickIntentType.ThrowIn is
+            // emitted as BallContactKind.Kick and therefore sets IsDeliberateKick = true).
             if (playedById != keeperId && lastPlay.IsDeliberateKick)
                 return new GoalkeeperHandlingVerdict(false, GoalkeeperHandlingReason.TeamMateDeliberateKick);
         }

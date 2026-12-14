@@ -57,6 +57,38 @@ public sealed partial class FootballerExecutionSystem
     /// </summary>
     public List<BallContactAttempt> ContactAttempts { get; } = new();
 
+    /// <summary>
+    /// Steps player locomotion and player-player separation during stoppage <see cref="StoppageSubPhase.Aftermath"/>
+    /// and <see cref="StoppageSubPhase.TransitionJog"/> without resolving any ball contacts or tackles (Stage SP1).
+    /// </summary>
+    public void UpdateLocomotionOnly(
+        IReadOnlyList<FootballerState> players,
+        BallState ball,
+        float dt,
+        RestartExecutionContext? restartContext = null)
+    {
+        ContactEvents.Clear();
+        ContactAttempts.Clear();
+
+        for (int index = 0; index < players.Count; index++)
+        {
+            FootballerState p = players[index];
+            if (!p.IsActiveOnPitch) continue;
+            p.PreviousPosition = p.Position;
+            p.KickRecoveryTimer = MathF.Max(0f, p.KickRecoveryTimer - dt);
+            p.DribbleTouchTimer = MathF.Max(0f, p.DribbleTouchTimer - dt);
+            p.TackleRecoveryTimer = MathF.Max(0f, p.TackleRecoveryTimer - dt);
+            p.KnockOnBurstTimer = MathF.Max(0f, p.KnockOnBurstTimer - dt);
+            p.DribbleMoveCooldownTimer = MathF.Max(0f, p.DribbleMoveCooldownTimer - dt);
+            p.Balance01 = Math.Clamp(p.Balance01 + 0.65f * dt, 0.2f, 1.0f);
+
+            StepPlayerLocomotion(p, players, ball, dt, receptionAssist: null);
+        }
+
+        UpdateHeldBall(players, ball, dt);
+        ResolvePlayerCollisions(players);
+    }
+
     public void UpdateLocomotionAndContacts(
         IReadOnlyList<FootballerState> players,
         BallState ball,
@@ -65,11 +97,13 @@ public sealed partial class FootballerExecutionSystem
         Func<int, int, Vector3, float, bool>? onTackleContactCallback = null,
         int tick = 0,
         ReceptionAssistContext? receptionAssist = null,
-        float homeAttackDirX = 1f)
+        float homeAttackDirX = 1f,
+        RestartExecutionContext? restartContext = null)
     {
         _currentTick = tick;
         ContactEvents.Clear();
         ContactAttempts.Clear();
+        RestartExecutionContext ctx = restartContext ?? RestartExecutionContext.OpenPlay;
 
         if (_controlLockSeconds > 0f)
         {
@@ -100,12 +134,51 @@ public sealed partial class FootballerExecutionSystem
             StepPlayerLocomotion(p, players, ball, dt, receptionAssist);
         }
 
+        // SP2: hard positional encroachment clamp during Ready / RunUp for both AI and locked humans.
+        if (ctx.SubPhase is StoppageSubPhase.Ready or StoppageSubPhase.RunUp &&
+            ctx.ActiveRestart != RestartKind.None)
+        {
+            ApplyStoppageEncroachmentClamp(players, ctx);
+        }
+
         // Audit F03: keep a held ball attached to its holder (and tick its release delay) before
         // any collision or contact resolution can treat it as a free ball.
         UpdateHeldBall(players, ball, dt);
 
         ResolvePlayerCollisions(players);
-        ResolveBallInteractions(players, ball, rng, dt, onTackleContactCallback, homeAttackDirX);
+
+        if (ctx.SubPhase is StoppageSubPhase.Ready or StoppageSubPhase.RunUp &&
+            ctx.ActiveRestart != RestartKind.None)
+        {
+            ApplyStoppageEncroachmentClamp(players, ctx);
+        }
+
+        ResolveBallInteractions(players, ball, rng, dt, onTackleContactCallback, homeAttackDirX, ctx);
+    }
+
+    private void ApplyStoppageEncroachmentClamp(
+        IReadOnlyList<FootballerState> players,
+        in RestartExecutionContext ctx)
+    {
+        for (int i = 0; i < players.Count; i++)
+        {
+            FootballerState p = players[i];
+            if (!p.IsActiveOnPitch) continue;
+            if (ctx.DesignatedTakerId == p.Id) continue;
+
+            Vector3 legal = MatchRulesEngine.ClampToLegalStoppagePosition(
+                p.Position, p.Team, p.Role, p.Id,
+                ctx.ActiveRestart, ctx.RestartTeam, ctx.RestartSpot,
+                ctx.DesignatedTakerId, ctx.HomeAttackDirX, _pitch);
+
+            if (Vector2.DistanceSquared(
+                    new Vector2(p.Position.X, p.Position.Z),
+                    new Vector2(legal.X, legal.Z)) > 1e-6f)
+            {
+                p.Position = legal;
+                p.Velocity = new Vector3(0f, p.Velocity.Y, 0f);
+            }
+        }
     }
 
     private static void UpdateHeldBall(IReadOnlyList<FootballerState> players, BallState ball, float dt)
@@ -119,21 +192,30 @@ public sealed partial class FootballerExecutionSystem
             return;
         }
 
-        ball.HeldReleaseDelaySeconds = MathF.Max(0f, ball.HeldReleaseDelaySeconds - dt);
-        ball.Position = HeldBallPosition(holder);
+        if (ball.HoldKind != BallHoldKind.ThrowInOverhead)
+            ball.HeldReleaseDelaySeconds = MathF.Max(0f, ball.HeldReleaseDelaySeconds - dt);
+
+        ball.Position = HeldBallPosition(holder, ball.HoldKind);
         ball.PreviousPosition = ball.Position;
         ball.Velocity = Vector3.Zero;
         ball.AngularVelocity = Vector3.Zero;
     }
 
-    private static Vector3 HeldBallPosition(FootballerState holder) => new(
-        holder.Position.X + holder.FacingXZ.X * 0.30f,
-        holder.Position.Y + 1.05f,
-        holder.Position.Z + holder.FacingXZ.Y * 0.30f);
+    private static Vector3 HeldBallPosition(FootballerState holder, BallHoldKind holdKind = BallHoldKind.KeeperHands) =>
+        holdKind == BallHoldKind.ThrowInOverhead
+            ? new Vector3(
+                holder.Position.X + holder.FacingXZ.X * 0.14f,
+                holder.Position.Y + 1.98f,
+                holder.Position.Z + holder.FacingXZ.Y * 0.14f)
+            : new Vector3(
+                holder.Position.X + holder.FacingXZ.X * 0.30f,
+                holder.Position.Y + 1.05f,
+                holder.Position.Z + holder.FacingXZ.Y * 0.30f);
 
     private static void ReleaseHeldBall(BallState ball)
     {
         ball.HeldByPlayerId = null;
+        ball.HoldKind = BallHoldKind.None;
         ball.HeldReleaseDelaySeconds = 0f;
         ball.Position = new Vector3(ball.Position.X, 0.11f, ball.Position.Z);
         ball.Velocity = Vector3.Zero;

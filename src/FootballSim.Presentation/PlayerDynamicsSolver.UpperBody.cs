@@ -26,6 +26,7 @@ public sealed partial class PlayerDynamicsSolver
 
     private MatchPhase _previousPhase = MatchPhase.PreKickoff;
     private float _stoppageReactionTimer;
+    private float _goalAftermathElapsed;
 
     /// <summary>
     /// Clears the phase-edge tracker and any running stoppage reaction. Called from the core's single
@@ -36,6 +37,7 @@ public sealed partial class PlayerDynamicsSolver
     {
         _previousPhase = input.Phase;
         _stoppageReactionTimer = 0f;
+        _goalAftermathElapsed = 0f;
     }
 
     /// <summary>
@@ -110,6 +112,7 @@ public sealed partial class PlayerDynamicsSolver
         if (goalJustScored)
         {
             _stoppageReactionTimer = GoalReactionSeconds;
+            _goalAftermathElapsed = 0f;
             bool celebrating = input.ScoringTeam.HasValue && input.ScoringTeam.Value == input.Player.Team;
             if (celebrating)
             {
@@ -127,13 +130,45 @@ public sealed partial class PlayerDynamicsSolver
             SnapTorsoPitch(SpringMath.DegToRad(-8f));
         }
 
+        // Extended goal celebration & conceding slump throughout GoalScored Aftermath (SP6).
+        bool inGoalAftermath = input.Phase == MatchPhase.GoalScored
+            && input.StoppageSubPhase == StoppageSubPhase.Aftermath;
+        if (inGoalAftermath)
+        {
+            _goalAftermathElapsed += _dt;
+            bool scored = input.ScoringTeam.HasValue && input.ScoringTeam.Value == input.Player.Team;
+            if (scored)
+            {
+                bool isScorer = input.ScorerPlayerId == PlayerId;
+                float pulse = 0.72f + 0.28f * MathF.Abs(MathF.Sin(_goalAftermathElapsed * MathF.PI * 2.4f));
+                targets.TorsoPitch += SpringMath.DegToRad(isScorer ? 11f : 7f) * pulse;
+                targets.HeadPitch += SpringMath.DegToRad(isScorer ? 15f : 10f);
+                targets.HandReach += new Vector3(0.06f, isScorer ? 0.34f : 0.24f, isScorer ? 0.18f : 0.12f);
+                if (isScorer)
+                    targets.BodyOffsetY += 0.055f * MathF.Abs(MathF.Sin(_goalAftermathElapsed * MathF.PI * 3.2f));
+            }
+            else
+            {
+                // Conceding players slump shoulders and drop head; keeper slump is slightly deeper.
+                float slumpScale = IsGoalkeeper ? 1.0f : 0.65f;
+                targets.TorsoPitch -= SpringMath.DegToRad(12f) * slumpScale;
+                targets.HeadPitch -= SpringMath.DegToRad(18f) * slumpScale;
+                targets.BodyOffsetY -= 0.045f * slumpScale;
+            }
+
+            if (_stoppageReactionTimer > 0f)
+                _stoppageReactionTimer = MathF.Max(0f, _stoppageReactionTimer - _dt);
+            return;
+        }
+
+        _goalAftermathElapsed = 0f;
         if (_stoppageReactionTimer <= 0f) return;
         _stoppageReactionTimer = MathF.Max(0f, _stoppageReactionTimer - _dt);
         float progress = 1f - _stoppageReactionTimer / GoalReactionSeconds;
 
         if (input.Phase != MatchPhase.GoalScored) return;
-        bool scored = input.ScoringTeam.HasValue && input.ScoringTeam.Value == input.Player.Team;
-        if (scored)
+        bool scoredFallback = input.ScoringTeam.HasValue && input.ScoringTeam.Value == input.Player.Team;
+        if (scoredFallback)
         {
             // Chest open, arms up, and a small bounce while the celebration runs.
             float fade = 1f - SpringMath.Clamp01(progress);

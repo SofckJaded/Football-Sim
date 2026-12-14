@@ -107,4 +107,126 @@ public static class KickLaunchModel
                 return default;
         }
     }
+
+    /// <summary>
+    /// Stage SP2 whipped delivery for corners and wide free kicks: clears the near-post defender
+    /// (peak ~3.2–5.0 m) and dips into the attacking box at playable header speed (14–20 m/s) with
+    /// true inswinger/outswinger Magnus side-spin.
+    /// </summary>
+    public static KickLaunch ForSetPieceCross(float power01, Vector2 directionXZ, float curveSpin)
+    {
+        float power = float.IsFinite(power01) ? Math.Clamp(power01, MinPower, MaxPower) : 0.60f;
+        float spin = float.IsFinite(curveSpin) ? Math.Clamp(curveSpin, -1f, 1f) : 0f;
+
+        Vector2 dir = directionXZ.LengthSquared() > 1e-6f && SimMath.IsFinite(directionXZ)
+            ? Vector2.Normalize(directionXZ)
+            : new Vector2(1f, 0f);
+
+        float horizSpeed = Math.Clamp(14.0f + power * 6.0f, 14.0f, 20.0f);
+        float vertSpeed = Math.Clamp(7.8f + power * 3.0f, 7.8f, 10.8f);
+
+        return new KickLaunch(
+            new Vector3(dir.X * horizSpeed, vertSpeed, dir.Y * horizSpeed),
+            new Vector3(dir.Y * 18.0f, spin * 52.0f, -dir.X * 18.0f));
+    }
+}
+
+/// <summary>
+/// Stage SP2 deterministic overhead throw-in launch model shared between execution and AI planning
+/// so predicted throw flight matches physics identically.
+/// </summary>
+public static class ThrowInLaunchModel
+{
+    /// <summary>Overhead two-handed release height in metres.</summary>
+    public const float ReleaseHeight = 1.95f;
+
+    /// <summary>Minimum inward Z component relative to the touchline normal so throws always enter the pitch.</summary>
+    public const float MinInwardPitchComponent = 0.18f;
+
+    /// <summary>Minimum throw power.</summary>
+    public const float MinPower = 0.10f;
+
+    /// <summary>Maximum throw power.</summary>
+    public const float MaxPower = 1.0f;
+
+    /// <summary>
+    /// Clamps <paramref name="rawAimXZ"/> so the throw always has at least
+    /// <see cref="MinInwardPitchComponent"/> directed inward from the touchline.
+    /// </summary>
+    public static Vector2 ClampInwardAim(Vector2 rawAimXZ, float touchlineSignZ)
+    {
+        float inwardZ = touchlineSignZ >= 0f ? -1f : 1f;
+        Vector2 dir = rawAimXZ.LengthSquared() > 1e-6f && SimMath.IsFinite(rawAimXZ)
+            ? Vector2.Normalize(rawAimXZ)
+            : new Vector2(0f, inwardZ);
+
+        if (dir.Y * inwardZ >= MinInwardPitchComponent)
+            return dir;
+
+        float clampedY = inwardZ * MinInwardPitchComponent;
+        float maxAbsX = MathF.Sqrt(MathF.Max(0f, 1f - MinInwardPitchComponent * MinInwardPitchComponent));
+        float clampedX = MathF.Abs(dir.X) > 1e-4f ? MathF.Sign(dir.X) * maxAbsX : 0f;
+        Vector2 clamped = new(clampedX, clampedY);
+        return SimMath.SafeNormalize(clamped, new Vector2(0f, inwardZ));
+    }
+
+    /// <summary>
+    /// Computes the overhead throw-in launch velocity and gentle spin for a given power and strength.
+    /// Horizontal speed spans 6.5–17.5 m/s with a gentle arc (vy = 2.2 + 4.8 * power) and zero side-curve.
+    /// </summary>
+    public static KickLaunch ComputeLaunch(
+        float power01,
+        Vector2 rawAimXZ,
+        float touchlineSignZ,
+        float strength01 = 0.70f)
+    {
+        float power = float.IsFinite(power01) ? Math.Clamp(power01, MinPower, MaxPower) : 0.45f;
+        float strength = float.IsFinite(strength01) ? Math.Clamp(strength01, 0.25f, 1.0f) : 0.70f;
+        Vector2 dir = ClampInwardAim(rawAimXZ, touchlineSignZ);
+
+        float strengthScale = 0.82f + 0.26f * strength;
+        float horizSpeed = Math.Clamp((6.5f + power * 10.2f) * strengthScale, 6.5f, 17.5f);
+        float vertSpeed = 2.2f + 4.8f * power;
+
+        return new KickLaunch(
+            new Vector3(dir.X * horizSpeed, vertSpeed, dir.Y * horizSpeed),
+            new Vector3(-dir.Y * 4.0f, 0f, dir.X * 4.0f));
+    }
+
+    /// <summary>
+    /// Estimates horizontal landing distance (to chest/foot height ~0.85 m) for a given power and strength.
+    /// </summary>
+    public static float EstimateRangeMeters(float power01, float strength01 = 0.70f)
+    {
+        float power = Math.Clamp(power01, MinPower, MaxPower);
+        float strength = Math.Clamp(strength01, 0.25f, 1.0f);
+        float strengthScale = 0.82f + 0.26f * strength;
+        float horizSpeed = Math.Clamp((6.5f + power * 10.2f) * strengthScale, 6.5f, 17.5f);
+        float vertSpeed = 2.2f + 4.8f * power;
+        float dropHeight = ReleaseHeight - 0.85f;
+        float flightTime = (vertSpeed + MathF.Sqrt(vertSpeed * vertSpeed + 2f * SimConstants.Gravity * dropHeight)) / SimConstants.Gravity;
+        return horizSpeed * flightTime * 0.90f;
+    }
+
+    /// <summary>
+    /// Solves the deterministic throw power in [<see cref="MinPower"/>, <see cref="MaxPower"/>]
+    /// whose arc lands at <paramref name="distanceMeters"/>.
+    /// </summary>
+    public static float SolvePowerForDistance(float distanceMeters, float strength01 = 0.70f)
+    {
+        if (!float.IsFinite(distanceMeters) || distanceMeters <= 0f)
+            return MinPower;
+
+        float lo = MinPower;
+        float hi = MaxPower;
+        for (int i = 0; i < 12; i++)
+        {
+            float mid = 0.5f * (lo + hi);
+            if (EstimateRangeMeters(mid, strength01) < distanceMeters)
+                lo = mid;
+            else
+                hi = mid;
+        }
+        return 0.5f * (lo + hi);
+    }
 }

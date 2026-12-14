@@ -47,6 +47,18 @@ public partial class MatchHud : Control
     private StyleBoxFlat _trackStyle = null!;
 
     private MatchPhase _phase = MatchPhase.PreKickoff;
+    private StoppageSubPhase _stoppageSubPhase = StoppageSubPhase.None;
+    private RestartKind _activeRestart = RestartKind.None;
+    private bool _canSkipStoppage;
+    private bool _canTakeSetPiece;
+    private bool _isHumanSetPieceTaker;
+    private float _setPieceCurve01;
+    private string _setPieceTakerLabel = string.Empty;
+    private TeamId _restartTeam = TeamId.Home;
+    private TeamId? _scoringTeam;
+    private string _scorerLabel = string.Empty;
+    private float _wipeTimer;
+    private float _wipeDuration = 0.20f;
     private float _clockSeconds;
     private int _homeScore;
     private int _awayScore;
@@ -104,6 +116,20 @@ public partial class MatchHud : Control
         _trackStyle.SetCornerRadiusAll(2);
     }
 
+    public void TriggerBroadcastWipe(float durationSeconds = 0.20f)
+    {
+        _wipeDuration = Mathf.Max(0.08f, durationSeconds);
+        _wipeTimer = _wipeDuration;
+        QueueRedraw();
+    }
+
+    public void AdvanceBroadcastWipe(float deltaSeconds)
+    {
+        if (_wipeTimer <= 0f) return;
+        _wipeTimer = Mathf.Max(0f, _wipeTimer - Mathf.Max(0f, deltaSeconds));
+        QueueRedraw();
+    }
+
     public void Refresh(
         MatchRulesEngine rules,
         FootballerState? active,
@@ -111,14 +137,30 @@ public partial class MatchHud : Control
         HumanInputController? human,
         bool humanControlActive,
         bool activeIsBallCarrier,
-        bool focusIsBallCarrier)
+        bool focusIsBallCarrier,
+        FootballerState? setPieceTaker = null,
+        FootballerState? goalScorer = null)
     {
         _phase = rules.Phase;
+        _stoppageSubPhase = rules.SubPhase;
+        _activeRestart = rules.ActiveRestart;
+        _restartTeam = rules.RestartTeam;
+        _scoringTeam = rules.LastGoalScoringTeam;
+        _scorerLabel = goalScorer is not null
+            ? $"#{goalScorer.ShirtNumber} {DescribeRoleLabel(goalScorer)}"
+            : string.Empty;
+        _canSkipStoppage = rules.IsInteractiveSkipReady;
         _clockSeconds = rules.MatchClockSeconds;
         _homeScore = rules.HomeScore;
         _awayScore = rules.AwayScore;
 
         _humanControlActive = humanControlActive && human is { IsSpectatorMode: false };
+        _canTakeSetPiece = _humanControlActive && human is { LastCanTakeSetPiece: true };
+        _isHumanSetPieceTaker = _humanControlActive && human is { IsInSetPieceControlMode: true };
+        _setPieceCurve01 = _isHumanSetPieceTaker && human is not null ? human.SetPieceCurve01 : 0f;
+        _setPieceTakerLabel = setPieceTaker is not null
+            ? $"#{setPieceTaker.ShirtNumber} {DescribeRoleLabel(setPieceTaker)}"
+            : string.Empty;
         _charging = _humanControlActive && human is { ChargingIntent: not KickIntentType.None };
         _chargedPower01 = _charging ? Mathf.Clamp(human!.ChargedPower01, 0f, 1f) : 0f;
         _modifierBadge = !_humanControlActive || human is null
@@ -177,6 +219,8 @@ public partial class MatchHud : Control
         }
 
         DrawMatchBanner(viewport);
+        DrawStoppageOverlay(viewport, cardY);
+        DrawBroadcastWipe(viewport);
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -326,6 +370,121 @@ public partial class MatchHud : Control
             DrawBanner(viewport, new Vector2(bannerWidth, 62f), "HALF TIME",
                 scoreSubtitle, string.Empty, 18, 10);
         }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Set-piece banner, contextual prompt bar & broadcast skip wipe (SP6)
+    // ---------------------------------------------------------------------------------------------
+
+    private void DrawStoppageOverlay(Vector2 viewport, float cardY)
+    {
+        if (_phase is MatchPhase.FullTime or MatchPhase.HalfTime) return;
+        if (_stoppageSubPhase == StoppageSubPhase.None) return;
+
+        // Top-center stoppage banner (GOAL!, CORNER KICK, THROW-IN, FREE KICK, PENALTY, GOAL KICK).
+        string title = _phase == MatchPhase.GoalScored
+            ? "GOAL!"
+            : _activeRestart switch
+            {
+                RestartKind.CornerKick => "CORNER KICK",
+                RestartKind.ThrowIn => "THROW-IN",
+                RestartKind.FreeKick => "FREE KICK",
+                RestartKind.IndirectFreeKick => "INDIRECT FREE KICK",
+                RestartKind.PenaltyKick => "PENALTY KICK",
+                RestartKind.GoalKick => "GOAL KICK",
+                RestartKind.Kickoff => "KICK-OFF",
+                _ => PhaseLabel(_phase)
+            };
+
+        string teamTag = _restartTeam == TeamId.Home ? HomeLabel : AwayLabel;
+        string goalScoreline = $"{HomeLabel}  {_homeScore}  –  {_awayScore}  {AwayLabel}";
+        string subtitle = _phase == MatchPhase.GoalScored
+            ? (string.IsNullOrEmpty(_scorerLabel) ? goalScoreline : $"{goalScoreline}  ·  {_scorerLabel}")
+            : string.IsNullOrEmpty(_setPieceTakerLabel)
+                ? teamTag
+                : $"{teamTag}  ·  {_setPieceTakerLabel}";
+
+        float titleW = _font.GetStringSize(title, HorizontalAlignment.Left, -1f, 13).X;
+        float subW = _font.GetStringSize(subtitle, HorizontalAlignment.Left, -1f, 9).X;
+        float bannerW = Mathf.Max(210f, Mathf.Ceil(Mathf.Max(titleW, subW)) + 44f);
+        float bannerH = 44f;
+        var bannerRect = new Rect2((viewport.X - bannerW) * 0.5f, EdgeMargin, bannerW, bannerH);
+        DrawPanel(bannerRect);
+        TeamId bannerTeam = _phase == MatchPhase.GoalScored
+            ? (_scoringTeam ?? (_restartTeam == TeamId.Home ? TeamId.Away : TeamId.Home))
+            : _restartTeam;
+        Color accent = bannerTeam == TeamId.Home ? HomeAccent : AwayAccent;
+        DrawAccentBar(new Rect2(bannerRect.Position.X, bannerRect.Position.Y, bannerRect.Size.X, 3f), accent);
+        DrawTextCentered(title, new Vector2(bannerRect.Position.X, bannerRect.Position.Y + 7f), bannerW, 13, TextPrimary);
+        DrawTextCentered(subtitle, new Vector2(bannerRect.Position.X, bannerRect.Position.Y + 25f), bannerW, 9, TextSecondary);
+
+        // Bottom-right contextual prompt bar (positioned cleanly above the right player card).
+        string prompt = BuildStoppagePrompt();
+        if (string.IsNullOrEmpty(prompt)) return;
+
+        float promptTextW = _font.GetStringSize(prompt, HorizontalAlignment.Left, -1f, 9).X;
+        float promptW = Mathf.Max(210f, Mathf.Ceil(promptTextW) + 28f);
+        float promptH = 26f;
+        float promptX = viewport.X - EdgeMargin - promptW;
+        float promptY = cardY - 8f - promptH;
+        var promptRect = new Rect2(promptX, promptY, promptW, promptH);
+        DrawPanel(promptRect);
+        DrawTextCentered(prompt, new Vector2(promptRect.Position.X, promptRect.Position.Y + 7f), promptW, 9, TextPrimary);
+    }
+
+    private string BuildStoppagePrompt()
+    {
+        if (!_humanControlActive)
+        {
+            return _canSkipStoppage ? "[Space / A] Skip" : string.Empty;
+        }
+
+        if (_stoppageSubPhase is StoppageSubPhase.Aftermath or StoppageSubPhase.TransitionJog)
+        {
+            if (_canSkipStoppage && _canTakeSetPiece)
+                return "[Space / A] Skip  ·  [Tab / T] Take Set Piece";
+            if (_canSkipStoppage)
+                return "[Space / A] Skip";
+            if (_canTakeSetPiece)
+                return "[Tab / T] Take Set Piece";
+            return string.Empty;
+        }
+
+        if (_stoppageSubPhase == StoppageSubPhase.Ready)
+        {
+            if (_isHumanSetPieceTaker)
+            {
+                string curveHint = Mathf.Abs(_setPieceCurve01) > 0.05f
+                    ? $" (Curve {(_setPieceCurve01 > 0f ? "+" : "")}{_setPieceCurve01 * 100f:0}%)"
+                    : string.Empty;
+                return _activeRestart switch
+                {
+                    RestartKind.CornerKick => $"Corner: Aim · [Cross] Whipped · [Pass] Short · [Q/E] Spin{curveHint} · [B] Cam",
+                    RestartKind.FreeKick => $"Free Kick: Aim · [Shot] Direct · [Cross] Box · [Pass] Short · [Q/E] Spin{curveHint} · [B] Cam",
+                    RestartKind.IndirectFreeKick => $"Indirect FK: Aim · [Cross] Delivery · [Pass] Layoff · [Q/E] Spin{curveHint} · [B] Cam",
+                    RestartKind.PenaltyKick => "Penalty: Aim Goal · [Shot] Strike · [Finesse] Curl · [Chip] Panenka · [B] Cam",
+                    RestartKind.ThrowIn => "Throw-In: Aim · [Pass] Short Throw · [Cross] Long Throw · [Call] Signal",
+                    RestartKind.GoalKick => "Goal Kick: Aim · [Pass] Short Build-Up · [Cross] Long Distribution",
+                    RestartKind.Kickoff => "Kick-Off: Aim Teammate · [Pass] Start Play",
+                    _ => string.Empty
+                };
+            }
+
+            return _activeRestart is RestartKind.CornerKick or RestartKind.ThrowIn or RestartKind.FreeKick or RestartKind.IndirectFreeKick
+                ? "[Call] Request Delivery  ·  Hold Assigned Position"
+                : string.Empty;
+        }
+
+        return string.Empty;
+    }
+
+    private void DrawBroadcastWipe(Vector2 viewport)
+    {
+        if (_wipeTimer <= 0f || _wipeDuration <= 0f) return;
+        float progress = 1f - Mathf.Clamp(_wipeTimer / _wipeDuration, 0f, 1f);
+        // Smooth dark fade-in then fade-out peaking at 0.88 alpha in the middle of the 0.20 s cut.
+        float alpha = Mathf.Sin(progress * Mathf.Pi) * 0.88f;
+        DrawRect(new Rect2(Vector2.Zero, viewport), new Color(0.02f, 0.03f, 0.05f, alpha));
     }
 
     private void DrawBanner(Vector2 viewport, Vector2 size, string title, string subtitle, string hint,

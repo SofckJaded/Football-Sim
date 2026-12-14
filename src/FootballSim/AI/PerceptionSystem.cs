@@ -258,7 +258,11 @@ public sealed class PerceptionSystem
         CombinationContext combination = default,
         TrapContext trap = default,
         RestartRoutineContext restartRoutine = default,
-        List<PerceivedEntity>? visibleBuffer = null)
+        List<PerceivedEntity>? visibleBuffer = null,
+        StoppageSubPhase stoppageSubPhase = StoppageSubPhase.None,
+        float stoppageSubPhaseTimer = 0f,
+        Vector3 restartSpot = default,
+        bool canSkipStoppage = false)
     {
         // Standalone controllers (probes, unit tests) have no match-level ownership model; derive a
         // conservative snapshot from the ball so behaviour stays sensible without inventing control.
@@ -457,6 +461,10 @@ public sealed class PerceptionSystem
             MatchTimeSeconds = matchTimeSeconds,
             CurrentMatchPhase = matchPhase,
             IsSetPieceTaker = isSetPieceTaker,
+            StoppageSubPhase = stoppageSubPhase,
+            StoppageSubPhaseTimer = stoppageSubPhaseTimer,
+            RestartSpot = restartSpot,
+            CanSkipStoppage = canSkipStoppage,
             Tick = tick,
             KnowledgeAgeTicks = knowledgeAgeTicks,
             TacticalContext = teamContext,

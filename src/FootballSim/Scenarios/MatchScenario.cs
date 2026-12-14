@@ -241,6 +241,12 @@ public sealed class MatchScenario
     };
 
     /// <summary>
+    /// Stoppage transition mode for scenario micro-fixtures (default <see cref="StoppageTransitionMode.InstantReady"/>
+    /// so fixed-tick open-play scenarios do not spend their tick budget in post-goal celebration jogs).
+    /// </summary>
+    public StoppageTransitionMode StoppageTransitionMode { get; init; } = StoppageTransitionMode.InstantReady;
+
+    /// <summary>
     /// The configuration the engine runs the fragment with. Only the fields that still mean something
     /// for an explicit world are carried over — the squad is supplied by the scenario.
     /// </summary>
@@ -252,7 +258,8 @@ public sealed class MatchScenario
         DesignatedHumanPlayerId = HumanPlayerId,
         HomeProfile = HomeProfile,
         AwayProfile = AwayProfile,
-        Ai = Ai
+        Ai = Ai,
+        StoppageTransitionMode = StoppageTransitionMode
     };
 
     /// <summary>Builds the authoritative ball state this scenario starts from.</summary>

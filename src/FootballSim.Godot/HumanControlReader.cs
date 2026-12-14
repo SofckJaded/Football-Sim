@@ -35,6 +35,8 @@ public sealed class HumanControlReader
     private bool _suppressPassUntilRelease;
     private bool _suppressShootUntilRelease;
     private bool _suppressCrossUntilRelease;
+    private bool _prevSkipHeld;
+    private bool _prevTakeSetPieceHeld;
 
     private const float SprintDoubleTapMaxSeconds = 0.26f;
     private const float DirectiveTapMaxSeconds = 0.24f;
@@ -44,7 +46,11 @@ public sealed class HumanControlReader
     /// <summary>Mouse aim is the active source only while the mouse has moved recently.</summary>
     public float MouseAimActivitySeconds { get; private set; }
 
-    public void Read(HumanInputController? human, float dt, System.Numerics.Vector2? mouseAimPoint = null)
+    public void Read(
+        HumanInputController? human,
+        float dt,
+        System.Numerics.Vector2? mouseAimPoint = null,
+        bool? allowInteractiveSkip = null)
     {
         if (human is null || human.IsSpectatorMode) return;
 
@@ -101,7 +107,10 @@ public sealed class HumanControlReader
         // RB / R1 (Z)       = FinesseModifier (Finesse + Shoot, Driven + Pass, Threaded + Through, Low Cross, Hold = Close Control, Tap = Call Short)
         // LT / L2 (Ctrl)    = Shield / Jockey / Trivela (+ Shoot)
         // RT / R2 (Shift)   = Sprint / Running Jockey / Double-tap Knock-On
-        bool triggerModHeld = Held(bindings.Get(ControlAction.HighModifier)) ||
+        // During set-piece control mode, Q/E are reserved for manual curve spin so Q must not force Chip/Loft.
+        Key highModKey = bindings.Get(ControlAction.HighModifier);
+        bool highModKeyAllowed = !human.IsInSetPieceControlMode || highModKey != Key.Q;
+        bool triggerModHeld = (highModKeyAllowed && Held(highModKey)) ||
                               Godot.Input.IsPhysicalKeyPressed(Key.Alt) ||
                               (hasPad && pad.IsHeld(GamepadAction.HighModifier, padId));
         human.TriggerModifierHeld = triggerModHeld;
@@ -122,7 +131,50 @@ public sealed class HumanControlReader
                         Godot.Input.IsMouseButtonPressed(MouseButton.Left) ||
                         (hasPad && pad.IsHeld(GamepadAction.Pass, padId));
 
-        bool throughHeld = Held(bindings.Get(ControlAction.ThroughPass)) ||
+        // Stage SP5: Skip stoppage (Space / Enter / Gamepad A or Start) and Take Set Piece opt-in
+        // (Tab / T / Gamepad Select or Y) during Aftermath / TransitionJog.
+        bool skipHeld = Godot.Input.IsPhysicalKeyPressed(Key.Space) ||
+                        Godot.Input.IsPhysicalKeyPressed(Key.Enter) ||
+                        (hasPad && (Godot.Input.IsJoyButtonPressed(padId, JoyButton.A) ||
+                                    Godot.Input.IsJoyButtonPressed(padId, JoyButton.Start)));
+        bool takeSetPieceHeld = Godot.Input.IsPhysicalKeyPressed(Key.Tab) ||
+                                Godot.Input.IsPhysicalKeyPressed(Key.T) ||
+                                (hasPad && (Godot.Input.IsJoyButtonPressed(padId, JoyButton.Back) ||
+                                            Godot.Input.IsJoyButtonPressed(padId, JoyButton.Y)));
+
+        bool canSkip = allowInteractiveSkip ?? human.LastCanSkipStoppage;
+        if (canSkip && skipHeld && !_prevSkipHeld)
+        {
+            human.RequestSkipStoppage();
+            if (passHeld) _suppressPassUntilRelease = true;
+        }
+        if (human.LastCanTakeSetPiece && takeSetPieceHeld && !_prevTakeSetPieceHeld)
+        {
+            human.RequestTakeSetPiece();
+        }
+        _prevSkipHeld = skipHeld;
+        _prevTakeSetPieceHeld = takeSetPieceHeld;
+
+        // Stage SP5: Set-piece curve & elevation adjustments when human is in set-piece control mode.
+        if (human.IsInSetPieceControlMode)
+        {
+            float curveDelta = 0f;
+            if (Godot.Input.IsPhysicalKeyPressed(Key.Q)) curveDelta -= 1.6f * dt;
+            if (Godot.Input.IsPhysicalKeyPressed(Key.E)) curveDelta += 1.6f * dt;
+            if (hasPad)
+            {
+                float rx = Godot.Input.GetJoyAxis(padId, JoyAxis.RightX);
+                float ry = Godot.Input.GetJoyAxis(padId, JoyAxis.RightY);
+                if (MathF.Abs(rx) > 0.22f) curveDelta += rx * 1.8f * dt;
+                if (MathF.Abs(ry) > 0.22f) human.AdjustSetPieceElevation(-ry * 1.4f * dt);
+            }
+            if (MathF.Abs(curveDelta) > 1e-5f)
+                human.AdjustSetPieceCurve(curveDelta);
+        }
+
+        Key throughKey = bindings.Get(ControlAction.ThroughPass);
+        bool throughKeyAllowed = !human.IsInSetPieceControlMode || throughKey != Key.E;
+        bool throughHeld = (throughKeyAllowed && Held(throughKey)) ||
                            (hasPad && pad.IsHeld(GamepadAction.ThroughPass, padId));
 
         // Cross and Tackle share the gamepad X button by default: X crosses while the player has
@@ -149,7 +201,8 @@ public sealed class HumanControlReader
         // FIFA Classic Fake Shot / Fake Cross: tapping Pass (A/Space/LMB) or Feint (X) while
         // charging Shoot (B/F/RMB) or Cross (X/C) cancels the charge cleanly into a body feint / scoop stop.
         // LT (Shield/Trivela) is deliberately NOT a cancel key so LT + Shoot executes a Trivela cleanly.
-        if (human.ChargingIntent is KickIntentType.Shot or KickIntentType.Cross &&
+        if (!human.IsInSetPieceControlMode &&
+            human.ChargingIntent is KickIntentType.Shot or KickIntentType.Cross &&
             (passJustPressed || feintJustPressed))
         {
             if (human.CancelChargeToFeint())
@@ -226,7 +279,7 @@ public sealed class HumanControlReader
         }
 
         // FIFA Right Stick flick (Gamepad): +/-90 deg = Body Feint, 180 deg = Drag-Back/Cut-Back, Forward = Knock-On.
-        if (hasPad)
+        if (hasPad && !human.IsInSetPieceControlMode)
         {
             System.Numerics.Vector2 rs = new(
                 Godot.Input.GetJoyAxis(padId, JoyAxis.RightX),

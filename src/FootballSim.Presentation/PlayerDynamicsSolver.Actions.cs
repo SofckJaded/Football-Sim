@@ -38,6 +38,8 @@ public sealed partial class PlayerDynamicsSolver
 
     /// <summary>Above this horizontal acceleration a body-to-body separation happened.</summary>
     private const float BumpAccelerationThreshold = 28f;
+    private const float ThrowInFollowThroughSeconds = 0.34f;
+    private const float WallHopSeconds = 0.28f;
 
     // --- Action-stage private state (domain-prefixed: partial files share one class) ------------
     private bool _actionWasJumping;
@@ -54,6 +56,10 @@ public sealed partial class PlayerDynamicsSolver
     private float _actionKickFootSwing;
     private float _actionKickFootLift;
     private float _actionKickRise;
+    private float _actionThrowTimer;
+    private float _actionThrowPower;
+    private bool _actionWasInWall;
+    private float _actionWallHopTimer;
     private bool _actionWasTackling;
     private float _actionTackleTimer;
     private int _actionTackleTwistSign = 1;
@@ -74,9 +80,80 @@ public sealed partial class PlayerDynamicsSolver
     private void ApplyActions(in PlayerDynamicsInput input, ref ChannelTargets targets)
     {
         ApplyJumpHeaderAndLanding(in input, ref targets);
+        ApplySetPiecePoses(in input, ref targets);
         ApplyKickStage(in input, ref targets);
         ApplyTackle(in input, ref targets);
         ApplyStumbleAndBump(in input, ref targets);
+    }
+
+    // =========================================================================================
+    // Set-piece poses: overhead throw-in & defensive free-kick wall (SP6)
+    // =========================================================================================
+
+    private void ApplySetPiecePoses(in PlayerDynamicsInput input, ref ChannelTargets targets)
+    {
+        // Overhead throw-in release: explosive forward torso snap + arm follow-through, zero leg swing.
+        if (_pendingKick && _pendingKickIntent == KickIntentType.ThrowIn)
+        {
+            float power = input.IsHumanControlled
+                ? MathF.Max(SpringMath.Clamp01(input.ChargedPower01), SpringMath.Clamp01(input.Player.LastCommand.KickPower01))
+                : SpringMath.Clamp01(input.Player.LastCommand.KickPower01);
+            _actionThrowPower = MathF.Max(0.35f, power);
+            _actionThrowTimer = ThrowInFollowThroughSeconds;
+            _actionKickTimer = 0f;
+            _actionWindUp = 0f;
+
+            SnapTorsoPitch(-SpringMath.DegToRad(18f + 10f * _actionThrowPower));
+            SnapLeanPitch(-SpringMath.DegToRad(8f + 5f * _actionThrowPower));
+            SnapHandReach(new Vector3(0.32f, -0.08f, -0.06f));
+        }
+
+        if (_actionThrowTimer > 0f)
+        {
+            float fade = SpringMath.Clamp01(_actionThrowTimer / ThrowInFollowThroughSeconds);
+            fade = MathF.Min(1f, fade * 2.2f);
+            targets.TorsoPitch -= SpringMath.DegToRad(14f + 6f * _actionThrowPower) * fade;
+            targets.LeanPitch -= SpringMath.DegToRad(7f) * fade;
+            targets.HandReach += new Vector3(0.28f, 0.14f, -0.06f) * fade;
+            _actionThrowTimer = MathF.Max(0f, _actionThrowTimer - _dt);
+        }
+        else if (input.HoldsThrowInBall)
+        {
+            // Cradling the ball behind/above the head; lean back proportionally to charge.
+            float charge = input.IsHumanControlled
+                ? SpringMath.Clamp01(input.ChargedPower01)
+                : MathF.Max(0.20f, SpringMath.Clamp01(input.Player.LastCommand.KickPower01));
+            targets.HandReach += new Vector3(-0.08f - 0.10f * charge, 0.44f, -0.08f);
+            targets.TorsoPitch += SpringMath.DegToRad(10f + 16f * charge);
+            targets.LeanPitch += SpringMath.DegToRad(4f + 6f * charge);
+            targets.HeadPitch += SpringMath.DegToRad(6f * charge);
+        }
+
+        // Defensive wall stance & vertical hop on free-kick strike.
+        if (_actionWasInWall && !input.IsInDefensiveWall && input.StoppageSubPhase == StoppageSubPhase.None)
+        {
+            _actionWallHopTimer = WallHopSeconds;
+            SnapBodyOffsetY(0.12f);
+            SnapSquash(0.05f);
+        }
+
+        if (input.IsInDefensiveWall)
+        {
+            targets.BodyOffsetY -= 0.04f;
+            targets.SquashY -= 0.02f;
+            targets.TorsoPitch -= SpringMath.DegToRad(4f);
+            targets.HandReach += new Vector3(0.18f, -0.10f, -0.14f);
+        }
+        else if (_actionWallHopTimer > 0f)
+        {
+            float progress = 1f - _actionWallHopTimer / WallHopSeconds;
+            float arc = MathF.Sin(SpringMath.Clamp01(progress) * MathF.PI);
+            targets.BodyOffsetY += 0.12f * arc;
+            targets.HandReach += new Vector3(0.10f, 0.08f, -0.10f) * arc;
+            _actionWallHopTimer = MathF.Max(0f, _actionWallHopTimer - _dt);
+        }
+
+        _actionWasInWall = input.IsInDefensiveWall;
     }
 
     // =========================================================================================
@@ -209,7 +286,8 @@ public sealed partial class PlayerDynamicsSolver
         int kickSign = ResolveKickFootSign(player);
 
         if (_pendingKick && _pendingKickIntent != KickIntentType.None
-            && _pendingKickIntent != KickIntentType.Header)
+            && _pendingKickIntent != KickIntentType.Header
+            && _pendingKickIntent != KickIntentType.ThrowIn)
             ArmKickAction(player, kickSign, power);
 
         ApplyKickFollowThrough(ref targets);
@@ -365,11 +443,28 @@ public sealed partial class PlayerDynamicsSolver
         targets.LeanPitch -= SpringMath.DegToRad(3f) * _actionWindUp;
         targets.BodyOffsetY -= 0.03f * _actionWindUp;
         targets.SquashY -= 0.02f * _actionWindUp;
+
+        if (IsSetPieceStrikeRunUp(in input))
+        {
+            // Distinct planted-foot run-up lean and coil for corners, free kicks, and penalties.
+            targets.LeanPitch -= SpringMath.DegToRad(6f) * _actionWindUp;
+            targets.TorsoYaw -= SpringMath.DegToRad(10f) * coil * kickSign;
+            targets.LeanRoll -= SpringMath.DegToRad(6f) * coil * kickSign;
+            targets.BodyOffsetY -= 0.02f * _actionWindUp;
+        }
     }
 
-    /// <summary>True while a kick is being anticipated: human charge, or an AI closing to within 1.2 m.</summary>
+    private static bool IsSetPieceStrikeRunUp(in PlayerDynamicsInput input) =>
+        input.IsSetPieceTaker
+        && input.StoppageSubPhase == StoppageSubPhase.RunUp
+        && input.ActiveRestart is RestartKind.CornerKick or RestartKind.FreeKick
+            or RestartKind.IndirectFreeKick or RestartKind.PenaltyKick;
+
+    /// <summary>True while a kick is being anticipated: human charge, set-piece run-up, or an AI closing to within 1.2 m.</summary>
     private bool IsWindingUp(in PlayerDynamicsInput input)
     {
+        if (input.HoldsThrowInBall || input.ActiveRestart == RestartKind.ThrowIn) return false;
+        if (IsSetPieceStrikeRunUp(in input)) return true;
         if (input.IsHumanControlled) return input.ChargedPower01 > 0.05f;
 
         FootballerCommand command = input.Player.LastCommand;
@@ -599,6 +694,10 @@ public sealed partial class PlayerDynamicsSolver
         _actionKickFootSwing = 0f;
         _actionKickFootLift = 0f;
         _actionKickRise = 0f;
+        _actionThrowTimer = 0f;
+        _actionThrowPower = 0f;
+        _actionWasInWall = false;
+        _actionWallHopTimer = 0f;
         _actionWindUp = 0f;
         _actionWasTackling = false;
         _actionTackleTimer = 0f;

@@ -13,24 +13,42 @@ public sealed partial class FootballerExecutionSystem
         FootballerState player,
         IReadOnlyList<FootballerState> allPlayers,
         BallState ball,
-        SeededRandom rng)
+        SeededRandom rng,
+        RestartExecutionContext restartCtx = default)
     {
         var cmd = player.LastCommand;
         Vector2 preContactFacing = player.FacingXZ;
 
-        // Audit F03: releasing a held ball. The ball leaves the hands onto the foot contact point
-        // and the normal kick path below plays it; from this tick it is a free ball again.
+        // Audit F03 / SP2: releasing a held ball. A throw-in releases from overhead (~1.95 m);
+        // a goalkeeper catch releases onto the foot contact point.
         if (ball.HeldByPlayerId == player.Id)
         {
             Vector2 releaseAim = new(cmd.KickAimDirectionXZ.X, cmd.KickAimDirectionXZ.Z);
             releaseAim = SimMath.SafeNormalize(releaseAim, player.FacingXZ);
 
+            BallHoldKind priorHoldKind = ball.HoldKind;
             ball.HeldByPlayerId = null;
+            ball.HoldKind = BallHoldKind.None;
             ball.HeldReleaseDelaySeconds = 0f;
-            ball.Position = new Vector3(
-                player.Position.X + releaseAim.X * 0.45f,
-                0.11f,
-                player.Position.Z + releaseAim.Y * 0.45f);
+
+            if (priorHoldKind == BallHoldKind.ThrowInOverhead || cmd.KickType == KickIntentType.ThrowIn)
+            {
+                float touchSign = restartCtx.RestartSpot.Z != 0f
+                    ? MathF.Sign(restartCtx.RestartSpot.Z)
+                    : (player.Position.Z >= 0f ? 1f : -1f);
+                Vector2 clampedAim = ThrowInLaunchModel.ClampInwardAim(releaseAim, touchSign);
+                ball.Position = new Vector3(
+                    player.Position.X + clampedAim.X * 0.25f,
+                    ThrowInLaunchModel.ReleaseHeight,
+                    player.Position.Z + clampedAim.Y * 0.25f);
+            }
+            else
+            {
+                ball.Position = new Vector3(
+                    player.Position.X + releaseAim.X * 0.45f,
+                    0.11f,
+                    player.Position.Z + releaseAim.Y * 0.45f);
+            }
             ball.PreviousPosition = ball.Position;
             ball.Velocity = Vector3.Zero;
             ball.AngularVelocity = Vector3.Zero;
@@ -68,6 +86,7 @@ public sealed partial class FootballerExecutionSystem
                     ball.Velocity = Vector3.Zero;
                     ball.AngularVelocity = Vector3.Zero;
                     ball.HeldByPlayerId = player.Id;
+                    ball.HoldKind = BallHoldKind.KeeperHands;
                     ball.HeldReleaseDelaySeconds = BallContactRules.KeeperHoldSeconds;
                     ball.LastTouchedByPlayerId = player.Id;
                     ball.LastTouchedByTeam = player.Team;
@@ -130,6 +149,7 @@ public sealed partial class FootballerExecutionSystem
                 ball.Velocity = Vector3.Zero;
                 ball.AngularVelocity = Vector3.Zero;
                 ball.HeldByPlayerId = player.Id;
+                ball.HoldKind = BallHoldKind.KeeperHands;
                 ball.HeldReleaseDelaySeconds = BallContactRules.KeeperHoldSeconds;
                 ball.LastTouchedByPlayerId = player.Id;
                 ball.LastTouchedByTeam = player.Team;
@@ -223,9 +243,7 @@ public sealed partial class FootballerExecutionSystem
                 aimXZ.X * sinE + aimXZ.Y * cosE);
 
             float power01 = basePower01;
-            bool isPassIntent = cmd.KickType is KickIntentType.GroundPass or KickIntentType.ThroughPass
-                or KickIntentType.DrivenPass or KickIntentType.LoftedPass
-                or KickIntentType.LobbedThroughPass or KickIntentType.Cross;
+            bool isPassIntent = KickIntents.IsPass(cmd.KickType);
             if (isPassIntent)
             {
                 float maxPowerError = (1.0f - effectiveAccuracy) * 0.16f + amateurDeficit * 1.15f;
@@ -271,10 +289,34 @@ public sealed partial class FootballerExecutionSystem
                 }
                 case KickIntentType.Cross:
                 {
-                    KickLaunch launch = KickLaunchModel.For(cmd.KickType, power01, actualDirXZ, cmd.RequestedCurveSpin);
+                    bool isSetPieceCross = restartCtx.ActiveRestart is RestartKind.CornerKick
+                        or RestartKind.FreeKick or RestartKind.IndirectFreeKick;
+                    KickLaunch launch = isSetPieceCross
+                        ? KickLaunchModel.ForSetPieceCross(power01, actualDirXZ, cmd.RequestedCurveSpin)
+                        : KickLaunchModel.For(cmd.KickType, power01, actualDirXZ, cmd.RequestedCurveSpin);
                     launchVel = launch.Velocity;
                     launchSpin = launch.Spin;
                     player.KickRecoveryTimer = 0.32f;
+                    break;
+                }
+                case KickIntentType.ThrowIn:
+                {
+                    float touchSign = restartCtx.RestartSpot.Z != 0f
+                        ? MathF.Sign(restartCtx.RestartSpot.Z)
+                        : (player.Position.Z >= 0f ? 1f : -1f);
+                    Vector2 clampedDir = ThrowInLaunchModel.ClampInwardAim(actualDirXZ, touchSign);
+                    player.FacingXZ = clampedDir;
+                    ball.Position = new Vector3(
+                        player.Position.X + clampedDir.X * 0.25f,
+                        ThrowInLaunchModel.ReleaseHeight,
+                        player.Position.Z + clampedDir.Y * 0.25f);
+                    ball.PreviousPosition = ball.Position;
+
+                    KickLaunch launch = ThrowInLaunchModel.ComputeLaunch(
+                        power01, clampedDir, touchSign, player.Attributes.Strength01);
+                    launchVel = launch.Velocity;
+                    launchSpin = launch.Spin;
+                    player.KickRecoveryTimer = 0.30f;
                     break;
                 }
                 case KickIntentType.Shot:
@@ -285,8 +327,9 @@ public sealed partial class FootballerExecutionSystem
                     // FIFA-style power curve: a tap is a low driven shot, 80–90 % is the sweet spot
                     // under the bar, and full power sails over it. The launch height is solved from
                     // the distance to the goal line, so the same power behaves sensibly at any range.
+                    bool isDirectFreeKick = restartCtx.ActiveRestart == RestartKind.FreeKick;
                     launchVel = ResolveShotLaunch(player, ball, actualDirXZ, power01, cmd.KickType,
-                        cmd.RequestedCurveSpin, out launchSpin);
+                        cmd.RequestedCurveSpin, out launchSpin, isDirectFreeKick);
                     player.KickRecoveryTimer = 0.35f;
                     break;
                 }
@@ -662,7 +705,8 @@ public sealed partial class FootballerExecutionSystem
         float power01,
         KickIntentType type,
         float curveRequest,
-        out Vector3 spin)
+        out Vector3 spin,
+        bool isDirectFreeKick = false)
     {
         float speed = type switch
         {
@@ -690,6 +734,12 @@ public sealed partial class FootballerExecutionSystem
         else if (type == KickIntentType.ChipShot)
             targetHeight = 1.20f;    // a chip must drop under the bar, not clear it
 
+        bool freeKickWallDip = isDirectFreeKick &&
+                               distanceToGoal >= 16f && distanceToGoal <= 30f &&
+                               type is KickIntentType.Shot or KickIntentType.CurledShot;
+        if (freeKickWallDip)
+            targetHeight += 0.22f;
+
         float flightTime = MathF.Max(0.16f, distanceToGoal / speed * 1.10f);
         float vertical = (targetHeight - ball.Position.Y
                           + 0.5f * SimConstants.Gravity * flightTime * flightTime) / flightTime;
@@ -700,14 +750,15 @@ public sealed partial class FootballerExecutionSystem
         // Sidespin bends the ball back toward the goal centre from the aimed corner; a trivela
         // bends the other way. The controller already signs the request.
         float curve = MathF.Abs(curveRequest) > 0.05f ? curveRequest : 0f;
+        float topSpinMag = freeKickWallDip ? 22f : 10f;
         spin = type switch
         {
             // A visible curler that bends back toward the goal centre from the aimed corner.
-            KickIntentType.CurledShot => new Vector3(dir.Y * 10f, (curve == 0f ? 1f : curve) * 55f, -dir.X * 10f),
+            KickIntentType.CurledShot => new Vector3(dir.Y * topSpinMag, (curve == 0f ? 1f : curve) * 55f, -dir.X * topSpinMag),
             // Trivela: outside-foot contact, a flatter and slightly weaker bend than the finesse.
             KickIntentType.TrivelaShot => new Vector3(dir.Y * 10f, (curve == 0f ? 1f : curve) * 50f, -dir.X * 10f),
             KickIntentType.ChipShot => new Vector3(-dir.Y * 18f, 0f, dir.X * 18f),
-            _ => new Vector3(dir.Y * 12f, 0f, -dir.X * 12f)
+            _ => new Vector3(dir.Y * (freeKickWallDip ? 20f : 12f), 0f, -dir.X * (freeKickWallDip ? 20f : 12f))
         };
 
         return new Vector3(dir.X * speed, vertical, dir.Y * speed);

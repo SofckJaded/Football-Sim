@@ -419,6 +419,20 @@ public sealed class PreMatchConfig
     /// settings object, so an existing caller that does not mention it keeps its exact behaviour.
     /// </summary>
     public AiRuntimeConfig Ai { get; init; } = AiRuntimeConfig.Default;
+
+    /// <summary>
+    /// Controls whether stoppages and goals play out real-time aftermath and jog-to-position phases
+    /// (<see cref="StoppageTransitionMode.RealTimeSkippable"/>, default) or snap straight into
+    /// <see cref="StoppageSubPhase.Ready"/> (<see cref="StoppageTransitionMode.InstantReady"/>) for
+    /// unit tests and high-speed headless soak sweeps (Stage SP1).
+    /// </summary>
+    public StoppageTransitionMode StoppageTransitionMode { get; init; } = StoppageTransitionMode.RealTimeSkippable;
+
+    /// <summary>
+    /// Controls automatic set-piece taker designation for a locked human player (Stage SP3).
+    /// Neutral default (<see cref="HumanSetPiecePreference.RoleAppropriate"/>) uses normal specialist selection.
+    /// </summary>
+    public HumanSetPiecePreference HumanSetPiecePreference { get; init; } = HumanSetPiecePreference.RoleAppropriate;
 }
 
 /// <summary>

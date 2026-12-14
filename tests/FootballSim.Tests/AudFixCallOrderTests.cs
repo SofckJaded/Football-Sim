@@ -517,14 +517,19 @@ public sealed class AudFixCallOrderTests
     /// 0.08 -> 0.07) move this match (713/787 possession ticks, 332/451 controlled ticks, 9/7 attempted, 8/6
     /// completed passes, 0/0 shots, 0/0 goals, 5/1 published/continued combinations). The AUD-13c property is
     /// still pinned by the zero-delay tests above.</para>
+    /// <para><b>ai87-rs1 re-capture (Stage SP3):</b> specialist taker selection, kickoff support positioning,
+    /// and dedicated set-piece tactical shapes in <see cref="Tactics.TeamJobCoordinator"/> legitimately move
+    /// the shipped 11v11 match from tick 0 kickoff onward (1491/9 possession ticks, 723/0 controlled ticks,
+    /// 15/0 attempted, 14/0 completed passes, 5/4 published/continued combinations). The AUD-13c property is
+    /// still pinned by the zero-delay tests above.</para>
     /// </summary>
     private const string ExpectedDefaultScenarioFingerprint =
-        "tick=1500|ball=-5.7712097,13.071823|players=1:-48.122368,0.65278906;2:-21.530806,16.456623;" +
-        "3:-23.885532,-8.37916;4:-21.85307,3.8363206;5:-23.338808,0.7490298;6:-13.220048,10.351227;" +
-        "7:-14.013343,10.527344;8:-21.7205,6.942657;9:-6.7516985,2.7577689;10:-17.881561,9.719028;" +
-        "11:-10.197433,-7.536363;12:35.657806,1.6621308;13:16.290148,21.324831;14:16.088024,-19.5484;" +
-        "15:3.4835117,7.1464257;16:6.2591357,-6.987094;17:-5.6952806,4.2524533;18:-17.544634,9.082726;" +
-        "19:-11.201835,14.318123;20:-20.604912,5.02324;21:-22.954044,4.1715207;22:-19.080168,-5.7609105;|" +
-        "analytics=713,787,332,451,9,7,8,6,0,0,0,0|calls=275,5497,257,0|" +
-        "combinations=5,1,1,0,1,0,1";
+        "tick=1500|ball=16.06075,12.002783|players=1:-36.86339,2.8443682;2:31.622362,13.702168;" +
+        "3:-4.885533,-11.760709;4:-2.272765,13.830035;5:-4.0162635,-4.219239;6:7.7156277,3.5514314;" +
+        "7:21.890223,27.708502;8:18.922873,14.135896;9:36.649437,7.425876;10:35.413376,5.5504956;" +
+        "11:27.318079,-28.483181;12:48.94297,1.2944221;13:35.01633,19.499357;14:33.762203,-4.4011035;" +
+        "15:37.597454,6.1761246;16:34.10769,2.4540036;17:27.8511,22.068607;18:23.930729,21.16084;" +
+        "19:32.94239,14.091788;20:24.622425,11.483865;21:30.976341,5.02625;22:19.055883,2.381565;|" +
+        "analytics=1491,9,723,0,15,0,14,0,0,0,0,0|calls=189,4054,189,0|" +
+        "combinations=5,4,1,0,1,2,0";
 }

@@ -77,6 +77,20 @@ public static class SimulationConfigValidation
         ValidateTacticalProfile(config.AwayProfile, nameof(config.AwayProfile));
         ValidateLineups(config);
         AiRuntimeConfigValidation.Validate(config.Ai, nameof(config.Ai));
+
+        if (!Enum.IsDefined(config.StoppageTransitionMode))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(config.StoppageTransitionMode), config.StoppageTransitionMode,
+                $"Unknown {nameof(StoppageTransitionMode)} value.");
+        }
+
+        if (!Enum.IsDefined(config.HumanSetPiecePreference))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(config.HumanSetPiecePreference), config.HumanSetPiecePreference,
+                $"Unknown {nameof(HumanSetPiecePreference)} value.");
+        }
     }
 
     /// <summary>

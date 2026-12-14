@@ -113,6 +113,30 @@ public sealed class FootballerObservation
     public required bool IsSetPieceTaker { get; init; }
 
     /// <summary>
+    /// Stage SP4/SP5: active stoppage sub-phase (<see cref="StoppageSubPhase.None"/> during live play or in
+    /// standalone fixtures that do not set it).
+    /// </summary>
+    public StoppageSubPhase StoppageSubPhase { get; init; } = StoppageSubPhase.None;
+
+    /// <summary>
+    /// Stage SP4: elapsed seconds in the current <see cref="StoppageSubPhase"/> (0 during live play or in
+    /// standalone fixtures).
+    /// </summary>
+    public float StoppageSubPhaseTimer { get; init; } = 0f;
+
+    /// <summary>
+    /// Stage SP5: authoritative spot of the active restart (<see cref="Vector3.Zero"/> during live play
+    /// or in standalone fixtures that do not set it).
+    /// </summary>
+    public Vector3 RestartSpot { get; init; } = Vector3.Zero;
+
+    /// <summary>
+    /// Stage SP5: true when the active stoppage is in a skippable sub-phase
+    /// (<see cref="StoppageSubPhase.Aftermath"/> or <see cref="StoppageSubPhase.TransitionJog"/>).
+    /// </summary>
+    public bool CanSkipStoppage { get; init; } = false;
+
+    /// <summary>
     /// Engine tick this observation was built on, or 0 for a controller built without a match (probes,
     /// unit tests). The AI scheduler needs an absolute, monotonic tick so a cadence can never be extended by
     /// a paused or suspended tick; zero means "unknown", which always forces a fresh decision.

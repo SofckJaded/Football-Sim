@@ -9,6 +9,7 @@ using FootballSim.Locomotion;
 using FootballSim.Physics;
 using FootballSim.Presentation;
 using FootballSim.Rules;
+using FootballSim.Tactics;
 using FootballSim.Training;
 using NumericsVector2 = System.Numerics.Vector2;
 using NumericsVector3 = System.Numerics.Vector3;
@@ -168,6 +169,14 @@ public sealed class PlayerVisualManager
             bool humanControlActive = engine.LockedHumanController is { IsSpectatorMode: false };
             HumanInputController? human = humanControlActive ? engine.LockedHumanController : null;
 
+            MatchRulesEngine rules = engine.Rules;
+            bool isTaker = rules.DesignatedSetPieceTakerId == player.Id;
+            bool holdsThrowInBall = ball.HeldByPlayerId == player.Id
+                && ball.HoldKind == BallHoldKind.ThrowInOverhead;
+            bool isInDefensiveWall = rules.SubPhase is StoppageSubPhase.Ready or StoppageSubPhase.RunUp
+                && (rules.ActiveRestart is RestartKind.FreeKick or RestartKind.IndirectFreeKick)
+                && observation is { TacticalJob: TacticalJob.SetPieceWall };
+
             var input = new PlayerDynamicsInput
             {
                 Player = player,
@@ -180,13 +189,18 @@ public sealed class PlayerVisualManager
                 ChargedPower01 = human is not null && human.LockedPlayerId == player.Id
                     ? human.ChargedPower01
                     : 0f,
-                Phase = engine.Rules.Phase,
-                ScoringTeam = _scoringTeam,
-                ScorerPlayerId = _scorerPlayerId,
+                Phase = rules.Phase,
+                ScoringTeam = rules.LastGoalScoringTeam ?? _scoringTeam,
+                ScorerPlayerId = rules.LastGoalScorerId ?? _scorerPlayerId,
                 HoldsBall = ball.HeldByPlayerId == player.Id,
                 ControlsBall = controllingPlayerId == player.Id,
                 NearestOpponentDistance = opponentDistance,
-                NearestOpponentDirectionXZ = opponentDirection
+                NearestOpponentDirectionXZ = opponentDirection,
+                StoppageSubPhase = rules.SubPhase,
+                ActiveRestart = rules.ActiveRestart,
+                IsSetPieceTaker = isTaker,
+                HoldsThrowInBall = holdsThrowInBall,
+                IsInDefensiveWall = isInDefensiveWall
             };
 
             ApplyPlayer(in input, entry, simDt);

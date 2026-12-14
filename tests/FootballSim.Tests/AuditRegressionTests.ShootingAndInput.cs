@@ -410,6 +410,10 @@ public sealed partial class AuditRegressionTests
     /// <summary>Parks every player except <paramref name="keep"/> well away from the contested ball.</summary>
     private static void ParkEveryoneExcept(MatchSimulationEngine sim, params int[] keep)
     {
+        // Transition out of the initial kickoff dead-ball state into open play so open-play contact
+        // fixtures are not blocked by the SP2 dead-ball kickoff lock.
+        sim.Rules.StartScenario(0f, MatchPeriod.FirstHalf, 0, 0, "OpenPlayFixture");
+
         int slot = 0;
         foreach (var p in sim.Players)
         {

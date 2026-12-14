@@ -399,7 +399,12 @@ public sealed partial class AuditRegressionTests
     [Fact]
     public void F06_PlayIsFrozenDuringRestartPause()
     {
-        var engine = new MatchSimulationEngine(new PreMatchConfig { Seed = 11UL, PlayersPerTeam = 11 });
+        var engine = new MatchSimulationEngine(new PreMatchConfig
+        {
+            Seed = 11UL,
+            PlayersPerTeam = 11,
+            StoppageTransitionMode = StoppageTransitionMode.InstantReady
+        });
         engine.Ball.Position = new Vector3(0f, 0.11f, 40f); // out over the touchline
         engine.Ball.LastTouchedByTeam = TeamId.Away;
         engine.StepTick();
@@ -488,9 +493,10 @@ public sealed partial class AuditRegressionTests
         var ball = new BallState();
         rules.StartMatch(players, ball);
 
-        ball.LastTouchedByTeam = TeamId.Home;
-        ball.Position = new Vector3(10f, 0.11f, 40f); // Away throw-in
-        rules.StepRules(players, ball, 2700f, Dt);
+        // Award an Away free kick in open field: Away attacks -X in the first half, so the taker
+        // must stand on the +X side of the ball facing -X. (Throw-ins stand outside the touchline
+        // facing inward under SP2.)
+        Assert.True(rules.EvaluateTackleFoul(5, 14, new Vector3(10f, 0f, 0f), 0.85f, players, ball));
 
         var taker = players.Single(p => p.Id == rules.DesignatedSetPieceTakerId);
         Assert.Equal(TeamId.Away, taker.Team);
@@ -559,13 +565,11 @@ public sealed partial class AuditRegressionTests
         var ball = new BallState();
         rules.StartMatch(players, ball);
 
-        var spot = new Vector3(10f, 0.11f, 34f - 0.3f); // throw-in spot for Z = HalfWidth - 0.2
+        var spot = new Vector3(10f, 0.11f, 5f); // free-kick spot (9.15 m encroachment radius)
         var opponent = players.First(p => p.Team == TeamId.Home && p.ShirtNumber == 5);
         opponent.Position = new Vector3(spot.X, 0f, spot.Z);
 
-        ball.LastTouchedByTeam = TeamId.Home;
-        ball.Position = new Vector3(10f, 0.11f, 40f);
-        rules.StepRules(players, ball, 2700f, Dt);
+        Assert.True(rules.EvaluateTackleFoul(opponent.Id, 14, new Vector3(spot.X, 0f, spot.Z), 0.85f, players, ball));
 
         Assert.True(Vector3.Distance(opponent.Position, ball.Position) > 9.0f,
             $"Coincident opponent left {Vector3.Distance(opponent.Position, ball.Position):F2} m from the spot");
@@ -793,7 +797,8 @@ public sealed partial class AuditRegressionTests
     public void F14_DirectReceptionFromAnExemptRestart_IsNotOffside(MatchPhase restartPhase)
     {
         var (rules, players, ball, taker) = RestartScenario(restartPhase);
-        var runner = players[1];
+        var runner = players.First(p => p.Team == TeamId.Home && p.Id != taker.Id);
+        runner.Position = new Vector3(30f, 0f, 0f);
 
         // A corner is taken from the goal line, so the only way to be beyond the line is to stand
         // behind the ball, right by the goal line - which the law still exempts.
@@ -1004,20 +1009,20 @@ public sealed partial class AuditRegressionTests
     {
         var (rules, players, ball, taker) = OffsideForAwayScenario();
 
-        // The second touch must be legal: #14 stands onside when the free kick is played.
-        var awayMidfielder = players.First(p => p.Id == 14);
-        awayMidfielder.Position = new Vector3(25f, 0f, 5f);
+        // The second touch must be legal: a non-taker team-mate stands onside when the free kick is played.
+        var awayTeammate = players.First(p => p.Team == TeamId.Away && p.Id != taker.Id);
+        awayTeammate.Position = new Vector3(25f, 0f, 5f);
         TakeStampedRestart(rules, taker, players, ball, 3, KickIntentType.DrivenPass);
 
         // The team-mate touches it on, which satisfies the indirect restart.
-        ball.LastTouchedByPlayerId = 14;
+        ball.LastTouchedByPlayerId = awayTeammate.Id;
         ball.LastTouchedByTeam = TeamId.Away;
         rules.StepRules(players, ball, 2700f, Dt,
-            new[] { new BallContactEvent(4, BallContactKind.Collection, 14, TeamId.Away, ball.Position) });
+            new[] { new BallContactEvent(4, BallContactKind.Collection, awayTeammate.Id, TeamId.Away, ball.Position) });
         Assert.False(rules.AwaitingSecondTouchForGoal);
 
         ball.Position = new Vector3(-53f, 0.5f, 0f);
-        ball.LastTouchedByPlayerId = 14;
+        ball.LastTouchedByPlayerId = awayTeammate.Id;
         ball.LastTouchedByTeam = TeamId.Away;
         rules.StepRules(players, ball, 2700f, Dt);
 
