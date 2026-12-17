@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Godot;
 using FootballSim.Core;
+using FootballSim.GodotClient.Ui;
 using FootballSim.GodotClient.Visuals;
 using FootballSim.Locomotion;
 using FootballSim.Physics;
@@ -33,6 +34,7 @@ public partial class FreeTrainingNode : Node3D
     private PitchSurfaceHandle _pitchSurface = null!;
     private Camera3D _camera = null!;
     private Node3D? _humanAimArrow;
+    private MatchPauseOverlay _pauseOverlay = null!;
     private readonly HumanControlReader _controls = new();
     private float _ballRadius = BallGeometry.DefaultRadius;
 
@@ -45,6 +47,7 @@ public partial class FreeTrainingNode : Node3D
         // Idempotent: a direct scene launch skips the menu, so the scene itself has to make sure the
         // persisted render settings (pitch detail tier) are loaded before the pitch is built.
         GameSettings.Load();
+        UiInputRouter.EnsureUiActionsRegistered();
 
         TrainingDrill drill = TrainingDrillRegistry.Find(GameSession.PendingDrillId)
                               ?? TrainingDrillRegistry.Default;
@@ -67,9 +70,19 @@ public partial class FreeTrainingNode : Node3D
             CameraZoomHeight);
     }
 
+    public override void _ExitTree()
+    {
+        UiFocusManager.Reset();
+    }
+
     public override void _Process(double delta)
     {
         float frameDelta = (float)delta;
+
+        if (_pauseOverlay.IsOpen)
+        {
+            return;
+        }
 
         if (Godot.Input.IsPhysicalKeyPressed(Key.Equal))
             CameraZoomHeight = Mathf.Clamp(CameraZoomHeight - 15f * frameDelta,
@@ -103,9 +116,16 @@ public partial class FreeTrainingNode : Node3D
 
     public override void _UnhandledInput(InputEvent @event)
     {
-        if (@event is InputEventKey key && key.Pressed && !key.Echo && key.Keycode == Key.Escape)
+        InputDeviceTracker.ProcessInput(@event);
+
+        if (_pauseOverlay.IsOpen)
         {
-            GetTree().ChangeSceneToFile(GameSession.MainMenuScene);
+            return;
+        }
+
+        if (@event.IsActionPressed(UiInputRouter.ActionPause, allowEcho: false))
+        {
+            OpenPauseMenu();
             GetViewport().SetInputAsHandled();
             return;
         }
@@ -170,10 +190,37 @@ public partial class FreeTrainingNode : Node3D
         _camera = BroadcastCamera.Create(this, CameraZoomHeight);
         _camera.MakeCurrent();
 
-        // Practice has no HUD, but the same small always-on performance readout as the match.
+        // Practice has no match HUD, but shares the FPS readout and unified Pause Menu.
         var canvas = new CanvasLayer();
         AddChild(canvas);
         FpsCounter.Attach(canvas);
+
+        _pauseOverlay = new MatchPauseOverlay();
+        canvas.AddChild(_pauseOverlay);
+    }
+
+    private void OpenPauseMenu()
+    {
+        _pauseOverlay.Open(new MatchPauseContext
+        {
+            Mode = PauseMode.Practice,
+            Identity = MatchClubIdentity.Generic("PRACTICE"),
+            TrainingSession = _session,
+            GetCameraZoomHeight = () => CameraZoomHeight,
+            SetCameraZoomHeight = zoom => CameraZoomHeight = Mathf.Clamp(
+                zoom, BroadcastCamera.MinZoomHeight, BroadcastCamera.MaxZoomHeight),
+            OnResume = () => { },
+            OnResetDrill = () =>
+            {
+                _session.ResetToSpawn();
+                SyncVisuals(1f, 0f, 0f);
+                BroadcastCamera.SnapTo(
+                    _camera,
+                    new Vector3(_session.Player.Position.X, 0f, _session.Player.Position.Z),
+                    CameraZoomHeight);
+            },
+            OnReturnToMainMenu = () => GameSession.ReturnToMainMenu(GetTree())
+        });
     }
 
     private void SyncVisuals(float alpha, float deltaSeconds, float simulatedDelta)

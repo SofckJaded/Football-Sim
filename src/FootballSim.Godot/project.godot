@@ -19,6 +19,10 @@ config/features=PackedStringArray("4.7", "C#", "Forward Plus")
 ; paced to 180 Hz and the 120 cap would produce uneven 1/2-vblank spacing instead of a clean 120.
 run/max_fps=120
 
+[autoload]
+
+UiInputRouter="*res://Ui/UiInputRouter.cs"
+
 [display]
 
 window/size/viewport_width=1280

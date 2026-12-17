@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using FootballSim;
 using FootballSim.Core;
+using FootballSim.Locomotion;
 using FootballSim.World.Bridge;
 using FootballSim.World.Career;
 using FootballSim.World.Core;
@@ -326,5 +327,55 @@ public sealed class MatchSubstitutionBridgeTests
         Assert.True(formation.TryGet(26, out FootballSim.Tactics.NominalSlot sameRoleSlot));
         Assert.Equal(0.04f, sameRoleSlot.NormX, precision: 3);
         Assert.Equal(-0.20f, sameRoleSlot.NormZ, precision: 3);
+    }
+
+    [Fact]
+    public void BenchSubIn_StartsFreshAfterInterWeekRecovery_DoesNotInheritOutgoingFatigue()
+    {
+        (WorldState world, WorldFixture fixture, SelectedLineup home, SelectedLineup away, PlayerId humanId) =
+            BuildFixtureWithHuman(onBench: true);
+
+        // Simulate a player who played a 90' match last week (ending at ~49% stamina) and then had a full
+        // inter-week recovery cycle before the next fixture.
+        WorldPlayer human = world.Players[humanId];
+        var runner = new WorldSeasonRunner(world);
+        while (world.Week < fixture.Week - 1)
+            runner.AdvanceWeek();
+
+        // Force a prior-week appearance ending at 0.49 condition, then advance into the target fixture week.
+        human.Condition01 = 0.49f;
+        runner.AdvanceWeek();
+
+        // Inter-week rest recovery must lift condition well above 49% before next week's matchday.
+        Assert.True(human.Condition01 >= 0.85f,
+            $"Expected inter-week recovery to restore bench player condition well above 49%, got {human.Condition01:P0}.");
+
+        // Now test that subbing the human onto the pitch for a heavily fatigued starter (0.30 stamina)
+        // gives the human their own pre-match freshness instead of inheriting the outgoing starter's stamina.
+        WorldMatchSetup setup = WorldMatchBridge.PrepareMatch(
+            world, fixture, home, away, humanId, halfDurationSeconds: 30f, matchSeed: 7011UL);
+        MatchSimulationEngine engine = WorldMatchBridge.CreateEngine(setup);
+        int humanBenchIdx = IndexOf(setup.HomeBenchPlayers, humanId);
+        Assert.True(humanBenchIdx >= 0);
+
+        FootballerState outgoingStarter = engine.Players.First(p => p.Team == TeamId.Home && p.ShirtNumber == 9);
+        bool queued = false;
+        int guard = 0;
+        while (!engine.ActiveHumanPlayerId.HasValue && engine.Rules.Phase != MatchPhase.FullTime && guard++ < 40_000)
+        {
+            if (!queued && engine.Rules.Phase == MatchPhase.HalfTime)
+            {
+                outgoingStarter.Stamina01 = 0.30f;
+                Assert.True(engine.QueueSubstitution(TeamId.Home, 9, setup.HomeBenchSpecs[humanBenchIdx]));
+                queued = true;
+            }
+            engine.StepTick();
+        }
+
+        Assert.NotNull(engine.ActiveHumanPlayerId);
+        FootballerState incomingHuman = engine.Players.First(p => p.Id == engine.ActiveHumanPlayerId!.Value);
+        Assert.InRange(incomingHuman.Stamina01, human.Condition01 - 0.02f, 1f);
+        Assert.True(incomingHuman.Stamina01 > 0.80f,
+            $"Expected incoming bench sub to enter fresh (~{human.Condition01:P0}), got {incomingHuman.Stamina01:P0}.");
     }
 }

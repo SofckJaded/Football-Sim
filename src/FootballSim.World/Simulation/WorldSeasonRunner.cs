@@ -160,6 +160,22 @@ public sealed class WorldSeasonRunner
     /// <summary>Clubs every v1 division must contain after the rollover.</summary>
     private const int ClubsPerLeague = 18;
 
+    /// <summary>
+    /// Baseline 7-day condition recovery applied between match weeks after match load is recorded.
+    /// Leaves a single-match 90' starter (~49% post-whistle) at ~95% for next week while still carrying
+    /// meaningful congestion fatigue after league+cup double-headers.
+    /// </summary>
+    private const float WeeklyRestConditionRecovery = 0.46f;
+
+    /// <summary>Extra weekly condition recovery when training focus is <see cref="TrainingFocus.RecoveryAndLight"/>.</summary>
+    private const float WeeklyRecoveryFocusBonus = 0.10f;
+
+    /// <summary>
+    /// Additional rest recovery for fit players who did not appear in any match this week (on top of
+    /// <see cref="GrowthEngine"/>'s +0.18 idle gain) so resting always recovers at least as much as playing.
+    /// </summary>
+    private const float IdleExtraWeeklyConditionRecovery = 0.28f;
+
     private readonly WorldState _world;
     private readonly IWorldWeekSystem? _weekSystem;
     private readonly HashSet<PlayerId> _trainingFocusSetThisSeason = new();
@@ -457,8 +473,8 @@ public sealed class WorldSeasonRunner
         // 3. Weekly growth: after the appearances are recorded, so match minutes accelerate gain.
         RunGrowthTick();
 
-        // 5. Match fatigue wins over the growth tick's condition drift for everyone who actually played.
-        RestoreMatchCondition();
+        // 5. Apply match load + 7-day inter-week rest recovery before next week begins.
+        ApplyWeeklyConditionRecovery();
 
         // 5b. Ecosystem hook (scouting/finance/transfers) sees the finished week before the calendar moves.
         IReadOnlyList<CupRound> completed = roundsCompleted.Count == 0
@@ -709,18 +725,27 @@ public sealed class WorldSeasonRunner
     }
 
     /// <summary>
-    /// Step 5: a player who appeared this week is left at the stamina his last match used up, so the
-    /// growth tick's recovery term cannot refill him after a match.
+    /// Step 5: settles end-of-week condition before the calendar advances to next week. Players who
+    /// appeared this week anchor on their last match's authoritative ending stamina (preserving same-week
+    /// league+cup congestion) and then receive 7 days of inter-week rest recovery so they do not enter
+    /// the following week's matchday still stuck at post-whistle exhaustion (~49%). Fit players who did
+    /// not play this week receive matching full-week rest recovery.
     /// </summary>
-    private void RestoreMatchCondition()
+    private void ApplyWeeklyConditionRecovery()
     {
-        if (_weekLoads.Count == 0) return;
-
         foreach (WorldPlayer player in _world.Players.All)
         {
+            if (player.IsRetired) continue;
+
             if (_weekLoads.TryGetValue(player.Id, out WeeklyLoad load) && load.Appearances > 0)
             {
-                player.Condition01 = load.EndingCondition01;
+                float recovery = WeeklyRestConditionRecovery
+                    + (player.TrainingFocus == TrainingFocus.RecoveryAndLight ? WeeklyRecoveryFocusBonus : 0f);
+                player.Condition01 = Math.Clamp(load.EndingCondition01 + recovery, 0.02f, 1f);
+            }
+            else if (!player.Injury.IsInjured)
+            {
+                player.Condition01 = Math.Clamp(player.Condition01 + IdleExtraWeeklyConditionRecovery, 0.02f, 1f);
             }
         }
     }

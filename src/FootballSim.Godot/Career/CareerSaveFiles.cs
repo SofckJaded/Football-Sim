@@ -21,7 +21,14 @@ public sealed record CareerSaveInfo(
     int Season,
     int Week,
     DateTime SavedAtUtc,
-    long Bytes)
+    long Bytes,
+    string Position = "",
+    int Overall = 0,
+    string DivisionName = "",
+    int ClubId = 0,
+    string ClubShortCode = "",
+    string ClubPrimaryHex = "",
+    string ClubSecondaryHex = "")
 {
     /// <summary>Human line shown on the entry screen.</summary>
     public string Describe() =>
@@ -31,12 +38,19 @@ public sealed record CareerSaveInfo(
 /// <summary>Sidecar metadata written next to a career save so the entry screen never has to parse ~12 MB.</summary>
 public sealed class CareerSaveMeta
 {
-    public int Version { get; set; } = 1;
+    public int Version { get; set; } = 2;
     public string PlayerName { get; set; } = string.Empty;
     public string ClubName { get; set; } = string.Empty;
     public int Season { get; set; }
     public int Week { get; set; }
     public string SavedAtUtc { get; set; } = string.Empty;
+    public string Position { get; set; } = string.Empty;
+    public int Overall { get; set; }
+    public string DivisionName { get; set; } = string.Empty;
+    public int ClubId { get; set; }
+    public string ClubShortCode { get; set; } = string.Empty;
+    public string ClubPrimaryHex { get; set; } = string.Empty;
+    public string ClubSecondaryHex { get; set; } = string.Empty;
 }
 
 /// <summary>
@@ -140,7 +154,14 @@ public static class CareerSaveFiles
                 out DateTime savedAt)
                 ? savedAt
                 : fileInfo.LastWriteTimeUtc,
-            fileInfo.Length);
+            fileInfo.Length,
+            meta?.Position ?? string.Empty,
+            meta?.Overall ?? 0,
+            meta?.DivisionName ?? string.Empty,
+            meta?.ClubId ?? 0,
+            meta?.ClubShortCode ?? string.Empty,
+            meta?.ClubPrimaryHex ?? string.Empty,
+            meta?.ClubSecondaryHex ?? string.Empty);
     }
 
     /// <summary>The most recently written save slot (0..3), or null when every slot is empty.</summary>
@@ -203,13 +224,34 @@ public static class CareerSaveFiles
 
     private static void WriteMeta(CareerSession session, int slot)
     {
+        var club = session.HumanClub;
+        int overall = Math.Clamp(
+            (int)MathF.Round(session.HumanPlayer.Attributes.MeanCurrent(), MidpointRounding.AwayFromZero),
+            1, 99);
+        string division = club is not null
+            ? session.World.LeagueForTier(club.Tier).ShortName
+            : "Unattached";
+        string primaryHex = club is not null
+            ? $"#{club.PrimaryColor.R:X2}{club.PrimaryColor.G:X2}{club.PrimaryColor.B:X2}"
+            : string.Empty;
+        string secondaryHex = club is not null
+            ? $"#{club.SecondaryColor.R:X2}{club.SecondaryColor.G:X2}{club.SecondaryColor.B:X2}"
+            : string.Empty;
+
         var meta = new CareerSaveMeta
         {
             PlayerName = session.HumanPlayer.DisplayName,
-            ClubName = session.HumanClub?.Name ?? "Free agent",
+            ClubName = club?.Name ?? "Free agent",
             Season = session.Season,
             Week = session.Date.Week,
-            SavedAtUtc = DateTime.UtcNow.ToString("O", System.Globalization.CultureInfo.InvariantCulture)
+            SavedAtUtc = DateTime.UtcNow.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+            Position = session.HumanPlayer.PrimaryPosition.ToString(),
+            Overall = overall,
+            DivisionName = division,
+            ClubId = club?.Id.Value ?? 0,
+            ClubShortCode = club?.ShortCode ?? string.Empty,
+            ClubPrimaryHex = primaryHex,
+            ClubSecondaryHex = secondaryHex
         };
 
         File.WriteAllText(MetaPath(slot), JsonSerializer.Serialize(meta));

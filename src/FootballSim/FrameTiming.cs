@@ -29,11 +29,14 @@ public sealed class FixedStepClock
     /// <summary>Largest frame delta that is simulated (a longer stall is truncated).</summary>
     public const double MaxFrameDeltaSeconds = 0.25;
 
-    /// <summary>Largest number of fixed steps a single frame may run (0.2 s at 60 Hz).</summary>
+    /// <summary>Largest number of fixed steps a single frame may run at 1x speed (0.2 s at 60 Hz).</summary>
     public const int MaxStepsPerFrame = 12;
 
-    /// <summary>Largest simulation speed multiplier (the spectator fast-forward uses 4x).</summary>
-    public const float MaxTimeScale = 8f;
+    /// <summary>Largest number of fixed steps a single frame may run during high-speed playback (up to 32x).</summary>
+    public const int MaxFastForwardStepsPerFrame = 64;
+
+    /// <summary>Largest simulation speed multiplier (supports smooth bench/spectator fast-forward up to 32x).</summary>
+    public const float MaxTimeScale = 32f;
 
     private double _accumulator;
 
@@ -57,20 +60,25 @@ public sealed class FixedStepClock
             frameDeltaSeconds = MaxFrameDeltaSeconds;
         }
 
-        _accumulator += frameDeltaSeconds * Math.Clamp(timeScale, 0f, MaxTimeScale);
+        float clampedScale = Math.Clamp(timeScale, 0f, MaxTimeScale);
+        _accumulator += frameDeltaSeconds * clampedScale;
 
         double step = StepSeconds;
         // The epsilon absorbs the rounding error of repeated fractional frame deltas (144 x 1/144 s
         // sums to 0.9999999999999999 s, which must still be 60 steps).
         int steps = (int)Math.Floor((_accumulator + 1e-9) / step);
 
-        if (steps > MaxStepsPerFrame)
+        int maxSteps = clampedScale <= 1f
+            ? MaxStepsPerFrame
+            : Math.Clamp((int)Math.Ceiling(MaxStepsPerFrame * clampedScale), MaxStepsPerFrame, MaxFastForwardStepsPerFrame);
+
+        if (steps > maxSteps)
         {
-            int excess = steps - MaxStepsPerFrame;
+            int excess = steps - maxSteps;
             double dropped = excess * step;
             DroppedSeconds += dropped;
             _accumulator -= dropped;
-            steps = MaxStepsPerFrame;
+            steps = maxSteps;
             CappedFrames++;
         }
 

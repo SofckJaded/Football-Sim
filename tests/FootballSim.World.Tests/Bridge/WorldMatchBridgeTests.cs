@@ -94,8 +94,12 @@ public sealed class WorldMatchBridgeTests
         Assert.Equal(fixture.Id, report.FixtureId);
         Assert.InRange(report.HomeGoals, 0, 30);
         Assert.InRange(report.AwayGoals, 0, 30);
-        Assert.Equal(11, report.HomePlayers.Count);
-        Assert.Equal(11, report.AwayPlayers.Count);
+        int homeSubs = report.Substitutions.Count(s => s.IsHome);
+        int awaySubs = report.Substitutions.Count(s => !s.IsHome);
+        Assert.InRange(homeSubs, 0, MatchSimulationEngine.MaxSubstitutionsPerTeam);
+        Assert.InRange(awaySubs, 0, MatchSimulationEngine.MaxSubstitutionsPerTeam);
+        Assert.Equal(11 + homeSubs, report.HomePlayers.Count);
+        Assert.Equal(11 + awaySubs, report.AwayPlayers.Count);
         Assert.Empty(report.Injuries); // the engine models no in-match injuries (documented v1 limit)
 
         foreach (PlayerMatchLine line in report.HomePlayers.Concat(report.AwayPlayers))
@@ -361,6 +365,45 @@ public sealed class WorldMatchBridgeTests
             WorldMatchBridge.PrepareExhibitionMatch(world, home.Id, away.Id, humanEnginePlayerId: 0));
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             WorldMatchBridge.PrepareExhibitionMatch(world, home.Id, away.Id, humanEnginePlayerId: 23));
+    }
+
+    [Fact]
+    public void Bridge_ExposesClubShortCodesAndKitColors_AcrossMatchPreparationPaths()
+    {
+        WorldState world = CreateWorld();
+        WorldFixture fixture = FirstLeagueFixture(world);
+        WorldClub home = world.Clubs[fixture.HomeClubId];
+        WorldClub away = world.Clubs[fixture.AwayClubId];
+
+        WorldClubMatchSide side = WorldMatchBridge.PrepareClubSide(world, home.Id);
+        Assert.Equal(home.ShortCode, side.ShortCode);
+        Assert.Equal(home.PrimaryColor, side.PrimaryColor);
+        Assert.Equal(home.SecondaryColor, side.SecondaryColor);
+
+        WorldMatchSetup leagueSetup = WorldMatchBridge.PrepareMatch(world, fixture, halfDurationSeconds: ShortHalfSeconds);
+        Assert.Equal(home.ShortCode, leagueSetup.HomeShortCode);
+        Assert.Equal(away.ShortCode, leagueSetup.AwayShortCode);
+        Assert.Equal(home.PrimaryColor, leagueSetup.HomePrimaryColor);
+        Assert.Equal(home.SecondaryColor, leagueSetup.HomeSecondaryColor);
+        Assert.Equal(away.PrimaryColor, leagueSetup.AwayPrimaryColor);
+        Assert.Equal(away.SecondaryColor, leagueSetup.AwaySecondaryColor);
+
+        WorldMatchSetup exhibition = WorldMatchBridge.PrepareExhibitionMatch(world, home.Id, away.Id, halfDurationSeconds: ShortHalfSeconds);
+        Assert.Equal(home.ShortCode, exhibition.HomeShortCode);
+        Assert.Equal(away.ShortCode, exhibition.AwayShortCode);
+        Assert.Equal(home.PrimaryColor, exhibition.HomePrimaryColor);
+        Assert.Equal(home.SecondaryColor, exhibition.HomeSecondaryColor);
+        Assert.Equal(away.PrimaryColor, exhibition.AwayPrimaryColor);
+        Assert.Equal(away.SecondaryColor, exhibition.AwaySecondaryColor);
+
+        WorldPlayer triallist = world.Players[home.Squad[0]];
+        WorldMatchSetup trial = WorldMatchBridge.PrepareTrialMatch(world, home.Id, triallist.Id, halfDurationSeconds: ShortHalfSeconds);
+        Assert.Equal(home.ShortCode, trial.HomeShortCode);
+        Assert.Equal("RES", trial.AwayShortCode);
+        Assert.Equal(home.PrimaryColor, trial.HomePrimaryColor);
+        Assert.Equal(home.SecondaryColor, trial.HomeSecondaryColor);
+        Assert.Equal(home.SecondaryColor, trial.AwayPrimaryColor);
+        Assert.Equal(home.PrimaryColor, trial.AwaySecondaryColor);
     }
 
     private static WorldState CreateWorld(ulong seed = 20261127UL)

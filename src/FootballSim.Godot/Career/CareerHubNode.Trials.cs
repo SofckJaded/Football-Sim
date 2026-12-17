@@ -1,49 +1,74 @@
 using System;
 using System.Collections.Generic;
-using Godot;
+using FootballSim.GodotClient.Ui;
 using FootballSim.World.Bridge;
 using FootballSim.World.Career;
 using FootballSim.World.Core;
+using FootballSim.World.World;
+using Godot;
 
 namespace FootballSim.GodotClient;
 
 public partial class CareerHubNode
 {
-    private const float TrialMatchHalfSeconds = 180f; // 2x3 min live playable scrimmage (~20-min equivalent)
+    private const float TrialMatchHalfSeconds = 180f;
 
-    private void BuildTrialMatchdayBanner()
+    private void BuildTrialMatchdayBanner(VBoxContainer parent)
     {
         if (!_session.HasPendingTrialMatch) return;
 
-        string clubName = ClubName(_session.PendingTrialClubId);
-        CareerUi.Heading(_content, $"TRIAL MATCHDAY — {clubName}", 15);
-        CareerUi.Paragraph(
-            _content,
-            $"You have a trial scrimmage scheduled at {clubName}. Impress the coaches (rating 6.4+ for a squad " +
-            "contract, 7.2+ for a strong offer). Trial scrimmages do not count toward competitive career stats.",
-            12, CareerUi.Accent);
+        _session.World.Clubs.TryGet(_session.PendingTrialClubId, out WorldClub? club);
+        string clubName = club?.Name ?? ClubName(_session.PendingTrialClubId);
 
-        HBoxContainer row = CareerUi.Row(_content, separation: 10);
-        CareerUi.Button(row, "Play Trial Match (Live)", PlayTrialMatchLive, primary: true);
-        CareerUi.Button(row, "Quick-Sim Trial", SimTrialMatch);
-        CareerUi.Spacer(_content);
+        var banner = new LiquidGlassPanel
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ShrinkBegin
+        };
+        banner.SetPadding(20, 20, 16, 16);
+        Color tint = club is not null ? UiPalette.FromRgb(club.PrimaryColor) : UiPalette.AccentGold;
+        banner.SetAccentTints(tint, UiPalette.AccentGold, washStrength: 0.16f, topStripePx: 2f);
+        parent.AddChild(banner);
+
+        var row = CareerUi.Row(separation: 16);
+        row.Alignment = BoxContainer.AlignmentMode.Center;
+        banner.AddContent(row);
+
+        row.AddChild(CareerUi.MakeClubBadge(club, 52));
+
+        var col = CareerUi.Column(row, separation: 6);
+        var title = new Label { Text = $"TRIAL MATCHDAY — {clubName.ToUpperInvariant()}" };
+        UiTheme.ApplyDisplayFont(title, 22);
+        title.AddThemeColorOverride("font_color", UiPalette.AccentGold);
+        col.AddChild(title);
+
+        CareerUi.BodyText(
+            col,
+            $"Trial scrimmage scheduled at {clubName}. Target rating 6.4+ for a squad contract, 7.2+ for a strong offer. Trial scrimmages do not count toward competitive stats.",
+            12,
+            UiPalette.TextPrimary);
+
+        var actions = CareerUi.Row(col, separation: 10);
+        CareerUi.MakeButton(actions, "Play Trial Match (Live)", PlayTrialMatchLive, CareerButtonStyle.Primary, iconName: "play", minHeight: 38f);
+        CareerUi.MakeButton(actions, "Quick-Sim Trial", SimTrialMatch, CareerButtonStyle.Secondary, iconName: "whistle", minHeight: 38f);
     }
 
-    private void BuildFreeAgentBoardSection()
+    private void BuildFreeAgentBoardSection(VBoxContainer parent)
     {
         if (_session.HumanPlayer.ClubId.IsValid || _session.HumanPlayer.IsRetired) return;
 
-        CareerUi.Heading(_content, "FREE AGENT & TRIALS BOARD", 15);
-        CareerUi.Paragraph(
-            _content,
-            "Clubs currently showing openings around your position. Apply directly for a trial (4-week cooldown per club) " +
-            "or advance week-by-week to train individually while clubs scout you.",
-            12, CareerUi.MutedColor);
+        VBoxContainer card = CareerUi.AddCard(parent, elevated: false, separation: 10);
+        CareerUi.SectionHeader(card, "FREE AGENT & TRIALS BOARD", "whistle", 16);
+        CareerUi.BodyText(
+            card,
+            "Clubs currently showing openings around your position. Apply directly for a trial (4-week cooldown per club) or advance week-by-week to train solo.",
+            12,
+            UiPalette.TextSecondary);
 
         IReadOnlyList<FreeAgentOpening> openings = _session.GetFreeAgentBoard();
         if (openings.Count == 0)
         {
-            CareerUi.Paragraph(_content, "No club openings listed right now. Advance a week to refresh.", 12, CareerUi.MutedColor);
+            CareerUi.BodyText(card, "No club openings listed right now. Advance a week to refresh.", 12, UiPalette.TextMuted);
             return;
         }
 
@@ -51,34 +76,43 @@ public partial class CareerHubNode
         {
             FreeAgentOpening opening = openings[index];
             ClubId capturedClub = opening.ClubId;
+            _session.World.Clubs.TryGet(opening.ClubId, out WorldClub? club);
 
-            HBoxContainer row = CareerUi.Row(_content, separation: 10);
-            var info = new Label
-            {
-                Text = $"T{opening.Tier}  {opening.ClubName} ({opening.City})  ·  Rep {opening.Reputation}  ·  Need: {opening.NeedLevel}",
-                SizeFlagsHorizontal = SizeFlags.ExpandFill,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            info.AddThemeFontSizeOverride("font_size", 12);
-            info.AddThemeColorOverride("font_color", CareerUi.TextColor);
-            row.AddChild(info);
+            var rowPanel = new PanelContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+            rowPanel.AddThemeStyleboxOverride("panel", index % 2 == 0 ? UiTheme.TableRowEven() : UiTheme.TableRowOdd());
+            card.AddChild(rowPanel);
+
+            var row = CareerUi.Row(rowPanel, separation: 10);
+            row.Alignment = BoxContainer.AlignmentMode.Center;
+
+            row.AddChild(CareerUi.MakeClubBadge(club, 32));
+            row.AddChild(CareerUi.MakePill($"T{opening.Tier}", UiPalette.AccentPrimary, UiPalette.SurfacePressed, UiPalette.BorderStrong, tabular: true));
+
+            var infoCol = CareerUi.Column(row, separation: 2);
+            CareerUi.BodyText(infoCol, $"{opening.ClubName} ({opening.City})", 13, UiPalette.TextPrimary, bold: true);
+            CareerUi.BodyText(infoCol, $"Reputation {opening.Reputation}  ·  Squad Need: {opening.NeedLevel}", 11, UiPalette.TextSecondary);
 
             string buttonLabel = opening.OnCooldown
                 ? $"Cooldown ({opening.CooldownWeeksRemaining}w)"
                 : "Apply for Trial";
-            CareerUi.Button(
+            CareerUi.MakeButton(
                 row,
                 buttonLabel,
                 () => ApplyForTrial(capturedClub),
-                enabled: !opening.OnCooldown && !_session.HasPendingTrialMatch);
+                opening.OnCooldown ? CareerButtonStyle.Ghost : CareerButtonStyle.Secondary,
+                enabled: !opening.OnCooldown && !_session.HasPendingTrialMatch,
+                minHeight: 34f,
+                minWidth: 138f);
         }
     }
 
-    private void BuildContractedMobilitySection()
+    private void BuildContractedMobilitySection(HBoxContainer parent)
     {
         if (!_session.HumanPlayer.ClubId.IsValid || _session.HumanPlayer.IsRetired) return;
 
-        CareerUi.Heading(_content, "CAREER MOBILITY", 15);
+        VBoxContainer card = CareerUi.AddCard(parent, elevated: false, separation: 10);
+        CareerUi.SectionHeader(card, "CAREER MOBILITY", "contract", 16);
+
         string statusText = _session.HumanPlayer.Contract.IsOnLoan
             ? "Currently on loan."
             : _session.IsLoanListed && _session.IsTransferListed
@@ -88,19 +122,24 @@ public partial class CareerHubNode
                     : _session.IsTransferListed
                         ? "Status: Transfer-Listed — clubs have been alerted to your availability."
                         : "Request a loan for first-team minutes or ask to be transfer-listed (cooldown: once per half-season).";
-        CareerUi.Paragraph(_content, statusText, 12, CareerUi.MutedColor);
+        CareerUi.BodyText(card, statusText, 12, UiPalette.TextSecondary);
 
-        HBoxContainer row = CareerUi.Row(_content, separation: 10);
-        CareerUi.Button(
+        var row = CareerUi.Row(card, separation: 8);
+        CareerUi.MakeButton(
             row,
             _session.IsLoanListed ? "Loan-Listed" : "Request Loan Move",
             RequestLoanMove,
-            enabled: _session.CanRequestLoanMove && !_session.IsLoanListed);
-        CareerUi.Button(
+            _session.IsLoanListed ? CareerButtonStyle.Ghost : CareerButtonStyle.Secondary,
+            enabled: _session.CanRequestLoanMove && !_session.IsLoanListed,
+            minHeight: 36f);
+
+        CareerUi.MakeButton(
             row,
-            _session.IsTransferListed ? "Transfer-Listed" : "Request Transfer Listing",
+            _session.IsTransferListed ? "Transfer-Listed" : "Request Transfer",
             RequestTransferListing,
-            enabled: _session.CanRequestTransferListing && !_session.IsTransferListed);
+            _session.IsTransferListed ? CareerButtonStyle.Ghost : CareerButtonStyle.Secondary,
+            enabled: _session.CanRequestTransferListing && !_session.IsTransferListed,
+            minHeight: 36f);
     }
 
     private void ApplyForTrial(ClubId clubId)

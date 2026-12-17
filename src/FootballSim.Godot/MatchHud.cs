@@ -1,52 +1,89 @@
 using System;
-using Godot;
+using System.Collections.Generic;
 using FootballSim;
 using FootballSim.Core;
+using FootballSim.GodotClient.Ui;
 using FootballSim.Input;
 using FootballSim.Locomotion;
 using FootballSim.Rules;
+using Godot;
 
 namespace FootballSim.GodotClient;
 
 /// <summary>
-/// The in-match HUD: one compact scoreboard in the top-left corner and two equal player cards at the
-/// bottom corners, drawn flat and aligned to a single 18 px margin grid.
-///
-/// The old wall of debug/control/context text is gone. The left card is always the controlled human
-/// player while human control is active (number ring, position, stamina, charge); the right card shows
-/// the ball carrier or nearest opponent. Both cards use exactly the same geometry, so the corners read
-/// as a pair; the only asymmetric element is the charge ring around the active player's number, which is
-/// where the old power bar lives (a ring does not need a second row and keeps the cards the same size).
+/// Stage U4 Broadcast In-Match HUD:
+/// <list type="bullet">
+///   <item>Top-left broadcast scorebug with club kit colours, procedural crests, 3-letter codes, red-card pips, and accelerated 90' clock + added-time pill.</item>
+///   <item>Bottom-corner player cards with club accent strip, shirt badge, surname/role, position pill, 6 px stamina bar, and dedicated horizontal power charge bar + modifier pill.</item>
+///   <item>Broadcast GOAL! banner (club colour wipe + crest + scorer + accelerated minute), set-piece top-center pill, and device-aware SVG input prompt bar above the 2D radar.</item>
+/// </list>
+/// Strictly zero LINQ and zero per-frame heap allocations in <see cref="_Draw"/>.
 /// </summary>
 public partial class MatchHud : Control
 {
-    // --- palette ---------------------------------------------------------------------------------
-    private static readonly Color PanelBackground = new(0.030f, 0.052f, 0.075f, 0.80f);
-    private static readonly Color PanelBorder = new(1f, 1f, 1f, 0.070f);
-    private static readonly Color TextPrimary = new(0.94f, 0.96f, 0.99f);
-    private static readonly Color TextSecondary = new(0.70f, 0.78f, 0.86f);
-    private static readonly Color TextMuted = new(0.45f, 0.53f, 0.61f);
-    private static readonly Color Track = new(1f, 1f, 1f, 0.14f);
-    private static readonly Color HomeAccent = new(0.34f, 0.63f, 1.00f);
-    private static readonly Color AwayAccent = new(1.00f, 0.42f, 0.42f);
-    private static readonly Color StaminaGood = new(0.40f, 0.86f, 0.58f);
-    private static readonly Color StaminaMid = new(0.96f, 0.76f, 0.30f);
-    private static readonly Color StaminaLow = new(0.95f, 0.36f, 0.36f);
-    private static readonly Color PowerFill = new(0.55f, 0.85f, 1.00f);
+    // --- Base geometry at 1.0x HUD scale (compact broadcast footprint) ---------------------------
+    private const float BaseEdgeMargin = 14f;
+    private const float BaseScoreboardHeight = 34f;
+    private const float BaseCardWidth = 208f;
+    private const float BaseCardHeight = 48f;
 
-    // --- geometry (all on the same 18 px margin) -------------------------------------------------
-    private const float EdgeMargin = 18f;
-    private const float ScoreboardWidth = 232f;
-    private const float ScoreboardHeight = 42f;
-    private const float CardWidth = 252f;
-    private const float CardHeight = 58f;
+    // --- Pre-allocated lookup tables to avoid per-frame string allocations -----------------------
+    private static readonly string[] PercentStrings = BuildRangeStrings(0, 100, "", "%");
+    private static readonly string[] ScoreStrings = BuildRangeStrings(0, 99, "", "");
+    private static readonly string[] ShirtStrings = BuildRangeStrings(0, 99, "#", "");
 
-    private Font _font = null!;
+    private static readonly Color TopBevel = new(1f, 1f, 1f, 0.16f);
+    private static readonly Color PowerLow = new(0.20f, 0.88f, 0.66f, 1f);
+    private static readonly Color PowerMid = UiPalette.SemanticWarn;
+    private static readonly Color PowerOvercharge = UiPalette.SemanticDanger;
+    private static readonly Color TrackColor = new(1f, 1f, 1f, 0.13f);
+    private static readonly Color ScoreBoxFill = new(0.024f, 0.038f, 0.064f, 0.96f);
+    private static readonly Color AddedTimeFill = new(0.09f, 0.25f, 0.18f, 0.96f);
+
+    private struct PromptItem
+    {
+        public InputPromptGlyph Glyph;
+        public string Label;
+    }
+
+    private readonly PromptItem[] _promptItems = new PromptItem[6];
+    private int _promptCount;
+
+    /// <summary>When true, hides the static center-screen FULL TIME HUD banner (used when <see cref="PostMatchOverlay"/> is open).</summary>
+    public bool SuppressFullTimeBanner { get; set; }
+
+    // --- Cached fonts & styles -------------------------------------------------------------------
+    private Font _displayFont = null!;
+    private Font _displaySemiBold = null!;
+    private Font _displayTabular = null!;
+    private Font _bodySemiBold = null!;
+    private Font _bodyTabular = null!;
+
     private StyleBoxFlat _panelStyle = null!;
+    private StyleBoxFlat _elevatedStyle = null!;
+    private StyleBoxFlat _scoreBoxStyle = null!;
+    private StyleBoxFlat _pillStyle = null!;
     private StyleBoxFlat _fillStyle = null!;
     private StyleBoxFlat _trackStyle = null!;
 
+    // --- Club identity & player names ------------------------------------------------------------
+    private string _homeName = "HOME";
+    private string _awayName = "AWAY";
+    private string _homeShortCode = "HOM";
+    private string _awayShortCode = "AWY";
+    private Color _homePrimary = UiPalette.GenericHomePrimary;
+    private Color _homeSecondary = UiPalette.GenericHomeSecondary;
+    private Color _awayPrimary = UiPalette.GenericAwayPrimary;
+    private Color _awaySecondary = UiPalette.GenericAwaySecondary;
+    private Texture2D? _homeCrestSmall;
+    private Texture2D? _awayCrestSmall;
+    private Texture2D? _homeCrestBanner;
+    private Texture2D? _awayCrestBanner;
+    private IReadOnlyDictionary<int, string>? _playerSurnames;
+
+    // --- Live match state ------------------------------------------------------------------------
     private MatchPhase _phase = MatchPhase.PreKickoff;
+    private MatchPeriod _period = MatchPeriod.FirstHalf;
     private StoppageSubPhase _stoppageSubPhase = StoppageSubPhase.None;
     private RestartKind _activeRestart = RestartKind.None;
     private bool _canSkipStoppage;
@@ -57,11 +94,25 @@ public partial class MatchHud : Control
     private TeamId _restartTeam = TeamId.Home;
     private TeamId? _scoringTeam;
     private string _scorerLabel = string.Empty;
+    private string _goalMinuteLabel = string.Empty;
+    private int _lastGoalScorerId = -1;
+    private int _lastGoalTotalScore = -1;
     private float _wipeTimer;
     private float _wipeDuration = 0.20f;
-    private float _clockSeconds;
+    private float _halfDurationSeconds = MatchSetupOptions.DefaultHalfDurationSeconds;
     private int _homeScore;
     private int _awayScore;
+    private int _homeRedCards;
+    private int _awayRedCards;
+
+    // Cached accelerated clock strings (only regenerated when displayed second changes).
+    private int _cachedRegSeconds = -1;
+    private int _cachedAddedSeconds = -1;
+    private string _mainClockText = "00:00";
+    private string _addedClockText = string.Empty;
+    private bool _hasAddedTime;
+    private string _halfBadge = "1ST";
+
     private CardView _activeCard;
     private CardView _focusCard;
     private bool _hasActiveCard;
@@ -71,49 +122,94 @@ public partial class MatchHud : Control
     private bool _charging;
     private string _modifierBadge = string.Empty;
 
-    /// <summary>Home side's scoreboard label (the real club name in a career match, "HOME" otherwise).</summary>
-    private string _homeLabel = "HOME";
-
-    /// <summary>Away side's scoreboard label (the real club name in a career match, "AWAY" otherwise).</summary>
-    private string _awayLabel = "AWAY";
-
-    private string HomeLabel => _homeLabel.ToUpperInvariant();
-
-    private string AwayLabel => _awayLabel.ToUpperInvariant();
+    // --- Verification / layout inspection accessors ----------------------------------------------
+    public string DisplayedMainClock => _mainClockText;
+    public string DisplayedAddedTime => _addedClockText;
+    public string DisplayedHalfBadge => _halfBadge;
+    public string HomeShortCode => _homeShortCode;
+    public string AwayShortCode => _awayShortCode;
+    public int HomeRedCardCount => _homeRedCards;
+    public int AwayRedCardCount => _awayRedCards;
+    public Rect2 LastScorebugRect { get; private set; }
+    public Rect2 LastLeftCardRect { get; private set; }
+    public Rect2 LastRightCardRect { get; private set; }
+    public Rect2 LastPromptRect { get; private set; }
 
     /// <summary>
-    /// W7: replaces the generic HOME/AWAY scoreboard labels with the real club names (a career match). The
-    /// quick-match path never calls it, so its HUD is byte-identical to before.
+    /// Sets generic or club names while keeping default/existing kit colours (backward-compatible helper).
     /// </summary>
-    /// <param name="homeName">Home club display name.</param>
-    /// <param name="awayName">Away club display name.</param>
     public void SetTeamNames(string homeName, string awayName)
     {
-        _homeLabel = string.IsNullOrWhiteSpace(homeName) ? "HOME" : homeName;
-        _awayLabel = string.IsNullOrWhiteSpace(awayName) ? "AWAY" : awayName;
+        _homeName = string.IsNullOrWhiteSpace(homeName) ? "HOME" : homeName;
+        _awayName = string.IsNullOrWhiteSpace(awayName) ? "AWAY" : awayName;
+        _homeShortCode = DeriveShortCode(_homeName, "HOM");
+        _awayShortCode = DeriveShortCode(_awayName, "AWY");
+        RefreshCrestTextures(QuickMatchWorld.GenericClubId, QuickMatchWorld.GenericClubId);
+    }
+
+    /// <summary>
+    /// Configures full club identity (IDs, names, 3-letter codes, kit colours, and cached procedural crests).
+    /// </summary>
+    public void SetClubIdentity(
+        int homeClubId,
+        string homeName,
+        string homeShortCode,
+        Color homePrimary,
+        Color homeSecondary,
+        int awayClubId,
+        string awayName,
+        string awayShortCode,
+        Color awayPrimary,
+        Color awaySecondary)
+    {
+        _homeName = string.IsNullOrWhiteSpace(homeName) ? "HOME" : homeName;
+        _awayName = string.IsNullOrWhiteSpace(awayName) ? "AWAY" : awayName;
+        _homeShortCode = string.IsNullOrWhiteSpace(homeShortCode)
+            ? DeriveShortCode(_homeName, "HOM")
+            : homeShortCode.Trim().ToUpperInvariant();
+        _awayShortCode = string.IsNullOrWhiteSpace(awayShortCode)
+            ? DeriveShortCode(_awayName, "AWY")
+            : awayShortCode.Trim().ToUpperInvariant();
+        _homePrimary = homePrimary;
+        _homeSecondary = homeSecondary;
+        _awayPrimary = awayPrimary;
+        _awaySecondary = awaySecondary;
+
+        RefreshCrestTextures(homeClubId, awayClubId);
+        QueueRedraw();
+    }
+
+    /// <summary>
+    /// Supplies optional engine-player-id to surname mappings (used in Career and world-club Quick Matches).
+    /// Generic matches omit this and fall back cleanly to tactical role names.
+    /// </summary>
+    public void SetPlayerSurnames(IReadOnlyDictionary<int, string>? surnames)
+    {
+        _playerSurnames = surnames;
     }
 
     public override void _Ready()
     {
         MouseFilter = MouseFilterEnum.Ignore;
         SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
-        _font = GetThemeDefaultFont();
 
-        _panelStyle = new StyleBoxFlat
+        _displayFont = UiTheme.DisplayFont;
+        _displaySemiBold = UiTheme.DisplaySemiBold;
+        _displayTabular = UiTheme.DisplayTabularFont;
+        _bodySemiBold = UiTheme.BodySemiBold;
+        _bodyTabular = UiTheme.BodyTabularFont;
+
+        _panelStyle = MakeHudBox(UiPalette.WithAlpha(UiPalette.SurfaceSolid, 0.90f), UiPalette.BorderStrong, 1, UiPalette.RadiusSm);
+        _elevatedStyle = MakeHudBox(UiPalette.WithAlpha(UiPalette.SurfaceElevated, 0.94f), UiPalette.BorderSubtle, 1, UiPalette.RadiusSm);
+        _scoreBoxStyle = MakeHudBox(ScoreBoxFill, UiPalette.BorderSubtle, 1, UiPalette.RadiusSm);
+        _pillStyle = MakeHudBox(UiPalette.SurfaceElevated, UiPalette.BorderStrong, 1, UiPalette.RadiusSm);
+        _fillStyle = MakeHudBox(UiPalette.AccentPrimary, Colors.Transparent, 0, UiPalette.RadiusSm);
+        _trackStyle = MakeHudBox(TrackColor, Colors.Transparent, 0, UiPalette.RadiusSm);
+
+        if (_homeCrestSmall is null || _awayCrestSmall is null)
         {
-            BorderColor = PanelBorder,
-            BorderWidthLeft = 1,
-            BorderWidthTop = 1,
-            BorderWidthRight = 1,
-            BorderWidthBottom = 1
-        };
-        _panelStyle.SetCornerRadiusAll(7);
-
-        _fillStyle = new StyleBoxFlat();
-        _fillStyle.SetCornerRadiusAll(2);
-
-        _trackStyle = new StyleBoxFlat { BgColor = Track };
-        _trackStyle.SetCornerRadiusAll(2);
+            RefreshCrestTextures(QuickMatchWorld.GenericClubId, QuickMatchWorld.GenericClubId);
+        }
     }
 
     public void TriggerBroadcastWipe(float durationSeconds = 0.20f)
@@ -139,28 +235,96 @@ public partial class MatchHud : Control
         bool activeIsBallCarrier,
         bool focusIsBallCarrier,
         FootballerState? setPieceTaker = null,
-        FootballerState? goalScorer = null)
+        FootballerState? goalScorer = null,
+        float halfDurationSeconds = MatchSetupOptions.DefaultHalfDurationSeconds,
+        IReadOnlyList<FootballerState>? allPlayers = null)
     {
         _phase = rules.Phase;
+        _period = rules.Period;
         _stoppageSubPhase = rules.SubPhase;
         _activeRestart = rules.ActiveRestart;
         _restartTeam = rules.RestartTeam;
         _scoringTeam = rules.LastGoalScoringTeam;
-        _scorerLabel = goalScorer is not null
-            ? $"#{goalScorer.ShirtNumber} {DescribeRoleLabel(goalScorer)}"
-            : string.Empty;
         _canSkipStoppage = rules.IsInteractiveSkipReady;
-        _clockSeconds = rules.MatchClockSeconds;
+        _halfDurationSeconds = halfDurationSeconds > 1f ? halfDurationSeconds : MatchSetupOptions.DefaultHalfDurationSeconds;
         _homeScore = rules.HomeScore;
         _awayScore = rules.AwayScore;
+
+        // Accelerated 90-minute broadcast clock (zero allocations when second hasn't changed).
+        MatchDisplayClock.EvaluateNumeric(
+            rules.MatchClockSeconds,
+            _halfDurationSeconds,
+            _period,
+            _phase,
+            out int regSeconds,
+            out int addedSeconds,
+            out bool hasAdded,
+            out _,
+            out string halfBadge);
+
+        _halfBadge = halfBadge;
+        _hasAddedTime = hasAdded;
+        if (regSeconds != _cachedRegSeconds)
+        {
+            _cachedRegSeconds = regSeconds;
+            _mainClockText = MatchDisplayClock.FormatMmSs(regSeconds);
+        }
+
+        if (hasAdded)
+        {
+            if (addedSeconds != _cachedAddedSeconds)
+            {
+                _cachedAddedSeconds = addedSeconds;
+                _addedClockText = $"+{MatchDisplayClock.FormatMmSs(addedSeconds)}";
+            }
+        }
+        else
+        {
+            _cachedAddedSeconds = -1;
+            _addedClockText = string.Empty;
+        }
+
+        // Count red cards per team without allocations.
+        int homeReds = 0;
+        int awayReds = 0;
+        if (allPlayers is not null)
+        {
+            for (int i = 0; i < allPlayers.Count; i++)
+            {
+                FootballerState p = allPlayers[i];
+                if (!p.IsSentOff) continue;
+                if (p.Team == TeamId.Home) homeReds++;
+                else awayReds++;
+            }
+        }
+        _homeRedCards = homeReds;
+        _awayRedCards = awayReds;
+
+        // Cache goal scorer string & minute only when a new goal occurs.
+        int totalScore = _homeScore + _awayScore;
+        int scorerId = goalScorer?.Id ?? -1;
+        if (_phase == MatchPhase.GoalScored && (totalScore != _lastGoalTotalScore || scorerId != _lastGoalScorerId))
+        {
+            _lastGoalTotalScore = totalScore;
+            _lastGoalScorerId = scorerId;
+            _goalMinuteLabel = MatchDisplayClock.FormatMatchMinute(rules.MatchClockSeconds, _halfDurationSeconds, _period, _phase);
+            _scorerLabel = goalScorer is not null
+                ? $"{FormatShirt(goalScorer.ShirtNumber)} {ResolvePlayerDisplayName(goalScorer)}"
+                : string.Empty;
+        }
+        else if (_phase != MatchPhase.GoalScored)
+        {
+            _lastGoalScorerId = -1;
+        }
 
         _humanControlActive = humanControlActive && human is { IsSpectatorMode: false };
         _canTakeSetPiece = _humanControlActive && human is { LastCanTakeSetPiece: true };
         _isHumanSetPieceTaker = _humanControlActive && human is { IsInSetPieceControlMode: true };
         _setPieceCurve01 = _isHumanSetPieceTaker && human is not null ? human.SetPieceCurve01 : 0f;
         _setPieceTakerLabel = setPieceTaker is not null
-            ? $"#{setPieceTaker.ShirtNumber} {DescribeRoleLabel(setPieceTaker)}"
+            ? $"{FormatShirt(setPieceTaker.ShirtNumber)} {ResolvePlayerDisplayName(setPieceTaker)}"
             : string.Empty;
+
         _charging = _humanControlActive && human is { ChargingIntent: not KickIntentType.None };
         _chargedPower01 = _charging ? Mathf.Clamp(human!.ChargedPower01, 0f, 1f) : 0f;
         _modifierBadge = !_humanControlActive || human is null
@@ -172,7 +336,7 @@ public partial class MatchHud : Control
                     : human.FinesseModifierHeld
                         ? "FINESSE / DRIVEN"
                         : human.ShieldHeld
-                            ? "SHIELD / TRIVELA"
+                            ? "TRIVELA / SHIELD"
                             : string.Empty;
 
         _hasActiveCard = active is not null;
@@ -180,439 +344,867 @@ public partial class MatchHud : Control
         {
             string activeTag = _humanControlActive
                 ? "YOU"
-                : activeIsBallCarrier ? "BALL CARRIER" : "ACTIVE";
-            _activeCard = CardView.From(active, activeTag);
+                : activeIsBallCarrier ? "POSSESSION" : "ACTIVE";
+            _activeCard = new CardView(
+                active.Team,
+                active.ShirtNumber,
+                ResolvePlayerDisplayName(active),
+                DescribePositionCode(active),
+                activeTag,
+                active.Stamina01);
         }
 
         _hasFocusCard = focus is not null;
         if (focus is not null)
         {
             string focusTag = focusIsBallCarrier
-                ? "BALL CARRIER"
+                ? "POSSESSION"
                 : focus.Team != active?.Team ? "OPPONENT" : "TEAMMATE";
-            _focusCard = CardView.From(focus, focusTag);
+            _focusCard = new CardView(
+                focus.Team,
+                focus.ShirtNumber,
+                ResolvePlayerDisplayName(focus),
+                DescribePositionCode(focus),
+                focusTag,
+                focus.Stamina01);
         }
 
+        PopulateStoppagePromptItems();
         QueueRedraw();
     }
 
     public override void _Draw()
     {
-        if (_font is null) return;
+        if (_displayFont is null || _panelStyle is null) return;
 
         Vector2 viewport = Size;
         if (viewport.X < 320f || viewport.Y < 200f) return;
 
-        DrawScoreboard(new Vector2(EdgeMargin, EdgeMargin));
+        float scale = Math.Clamp(GameSettings.HudScale, 0.75f, 1.35f);
+        float margin = MathF.Round(BaseEdgeMargin * scale);
 
-        float cardY = viewport.Y - EdgeMargin - CardHeight;
+        DrawScorebug(new Vector2(margin, margin), scale);
+
+        float cardW = MathF.Round(BaseCardWidth * scale);
+        float cardH = MathF.Round(BaseCardHeight * scale);
+        float cardY = MathF.Round(viewport.Y - margin - cardH);
+
         if (_hasActiveCard)
         {
-            DrawPlayerCard(new Rect2(EdgeMargin, cardY, CardWidth, CardHeight), _activeCard,
-                mirror: false, showCharge: _humanControlActive);
+            Rect2 leftRect = new(margin, cardY, cardW, cardH);
+            LastLeftCardRect = leftRect;
+            DrawPlayerCard(leftRect, in _activeCard, mirror: false, showPowerBar: _humanControlActive, scale);
+        }
+        else
+        {
+            LastLeftCardRect = default;
         }
 
         if (_hasFocusCard)
         {
-            DrawPlayerCard(new Rect2(viewport.X - EdgeMargin - CardWidth, cardY, CardWidth, CardHeight),
-                _focusCard, mirror: true, showCharge: false);
+            Rect2 rightRect = new(MathF.Round(viewport.X - margin - cardW), cardY, cardW, cardH);
+            LastRightCardRect = rightRect;
+            DrawPlayerCard(rightRect, in _focusCard, mirror: true, showPowerBar: false, scale);
+        }
+        else
+        {
+            LastRightCardRect = default;
         }
 
-        DrawMatchBanner(viewport);
-        DrawStoppageOverlay(viewport, cardY);
+        DrawMatchBanner(viewport, scale);
+        DrawStoppageOverlay(viewport, cardY, scale);
         DrawBroadcastWipe(viewport);
     }
 
     // ---------------------------------------------------------------------------------------------
-    // Scoreboard
+    // 1. Broadcast Scorebug (Top-Left)
     // ---------------------------------------------------------------------------------------------
 
-    private void DrawScoreboard(Vector2 topLeft)
+    private void DrawScorebug(Vector2 topLeft, float scale)
     {
-        float homeTextWidth = _font.GetStringSize(HomeLabel, HorizontalAlignment.Left, -1f, 8).X;
-        float awayTextWidth = _font.GetStringSize(AwayLabel, HorizontalAlignment.Left, -1f, 8).X;
-        float dividerOffset = Mathf.Max(82f, Mathf.Ceil(Mathf.Max(homeTextWidth, awayTextWidth)) + 30f);
-        float centreWidth = ScoreboardWidth - 82f * 2f;
-        float boardWidth = dividerOffset * 2f + centreWidth;
+        float h = MathF.Round(BaseScoreboardHeight * scale);
+        float barW = MathF.Max(3f, MathF.Round(3.5f * scale));
+        float crestSize = MathF.Round(18f * scale);
+        float codeFontSize = MathF.Round(12f * scale);
+        float scoreFontSize = MathF.Round(16f * scale);
+        float clockFontSize = MathF.Round(14f * scale);
+        float badgeFontSize = MathF.Round(9f * scale);
+        float gap = MathF.Round(5f * scale);
+        float scoreBoxW = MathF.Round(24f * scale);
+        float scoreBoxH = MathF.Round(24f * scale);
+        float dashW = MathF.Round(10f * scale);
 
-        var board = new Rect2(topLeft, new Vector2(boardWidth, ScoreboardHeight));
-        DrawPanel(board);
+        float codeW = MathF.Round(30f * scale);
+        float homeSectionW = barW + gap + crestSize + gap * 0.6f + codeW + gap * 0.5f;
+        float awaySectionW = gap * 0.5f + codeW + gap * 0.6f + crestSize + gap + barW;
+        float scoreSectionW = scoreBoxW * 2f + dashW;
+        float clockSectionW = MathF.Round(84f * scale);
+        float mainW = MathF.Round(homeSectionW + scoreSectionW + awaySectionW + clockSectionW + gap);
 
-        float left = board.Position.X;
-        float top = board.Position.Y;
-        float right = board.End.X;
-        float dividerInset = 7f;
+        Rect2 board = new(topLeft, new Vector2(mainW, h));
+        DrawStyleBox(_panelStyle, board);
+        DrawTopBevel(board);
 
-        DrawAccentBar(new Rect2(left + 11f, top + 6f, 2f, 30f), HomeAccent);
-        DrawAccentBar(new Rect2(right - 13f, top + 6f, 2f, 30f), AwayAccent);
+        float x = board.Position.X;
+        float y = board.Position.Y;
+        float cy = y + h * 0.5f;
 
-        Color divider = new(1f, 1f, 1f, 0.075f);
-        DrawRect(new Rect2(left + dividerOffset, top + dividerInset, 1f, ScoreboardHeight - dividerInset * 2f), divider);
-        DrawRect(new Rect2(right - dividerOffset, top + dividerInset, 1f, ScoreboardHeight - dividerInset * 2f), divider);
+        // Home kit stripe
+        DrawRect(new Rect2(x + 1f, y + 1f, barW, h - 2f), _homePrimary);
+        x += barW + gap;
 
-        DrawText(HomeLabel, new Vector2(left + 20f, top + 6f), 8, TextMuted);
-        DrawText(_homeScore.ToString(), new Vector2(left + 20f, top + 15f), 20, TextPrimary);
+        // Home mini crest
+        if (_homeCrestSmall is not null)
+        {
+            DrawTextureRect(_homeCrestSmall, new Rect2(x, cy - crestSize * 0.5f, crestSize, crestSize), tile: false);
+        }
+        x += crestSize + gap * 0.7f;
 
-        DrawTextRight(AwayLabel, new Vector2(right - 20f, top + 6f), 8, TextMuted);
-        DrawTextRight(_awayScore.ToString(), new Vector2(right - 20f, top + 15f), 20, TextPrimary);
+        // Home 3-letter code + red-card pips underneath
+        float codeCenterY = _homeRedCards > 0 ? cy - 2.5f * scale : cy;
+        DrawTextCenteredAt(_displaySemiBold, _homeShortCode, new Vector2(x + codeW * 0.5f, codeCenterY), (int)codeFontSize, UiPalette.TextPrimary);
+        if (_homeRedCards > 0)
+        {
+            DrawRedCardPips(x + codeW * 0.5f, y + h - 7f * scale, _homeRedCards, scale);
+        }
+        x += codeW + gap * 0.5f;
 
-        string clock = FormatClock(_clockSeconds);
-        DrawTextCentered(clock, new Vector2(left + dividerOffset, top + 10f), centreWidth, 14,
-            _phase == MatchPhase.FullTime ? TextSecondary : TextPrimary);
-        DrawTextCentered(PhaseLabel(_phase), new Vector2(left + dividerOffset, top + 27f), centreWidth, 7, TextMuted);
+        // Home score box
+        Rect2 homeScoreRect = new(x, cy - scoreBoxH * 0.5f, scoreBoxW, scoreBoxH);
+        DrawStyleBox(_scoreBoxStyle, homeScoreRect);
+        DrawTextCenteredAt(_displayTabular, FormatScore(_homeScore), homeScoreRect.GetCenter(), (int)scoreFontSize, UiPalette.TextPrimary);
+        x += scoreBoxW;
+
+        // Dash separator
+        DrawTextCenteredAt(_displayFont, "–", new Vector2(x + dashW * 0.5f, cy), (int)(12f * scale), UiPalette.TextMuted);
+        x += dashW;
+
+        // Away score box
+        Rect2 awayScoreRect = new(x, cy - scoreBoxH * 0.5f, scoreBoxW, scoreBoxH);
+        DrawStyleBox(_scoreBoxStyle, awayScoreRect);
+        DrawTextCenteredAt(_displayTabular, FormatScore(_awayScore), awayScoreRect.GetCenter(), (int)scoreFontSize, UiPalette.TextPrimary);
+        x += scoreBoxW + gap * 0.5f;
+
+        // Away 3-letter code + red-card pips underneath
+        float awayCodeCenterY = _awayRedCards > 0 ? cy - 2.5f * scale : cy;
+        DrawTextCenteredAt(_displaySemiBold, _awayShortCode, new Vector2(x + codeW * 0.5f, awayCodeCenterY), (int)codeFontSize, UiPalette.TextPrimary);
+        if (_awayRedCards > 0)
+        {
+            DrawRedCardPips(x + codeW * 0.5f, y + h - 7f * scale, _awayRedCards, scale);
+        }
+        x += codeW + gap * 0.6f;
+
+        // Away mini crest
+        if (_awayCrestSmall is not null)
+        {
+            DrawTextureRect(_awayCrestSmall, new Rect2(x, cy - crestSize * 0.5f, crestSize, crestSize), tile: false);
+        }
+        x += crestSize + gap;
+
+        // Away kit stripe
+        DrawRect(new Rect2(x, y + 1f, barW, h - 2f), _awayPrimary);
+        x += barW + gap * 0.5f;
+
+        // Vertical divider before clock compartment
+        DrawRect(new Rect2(x, y + 5f * scale, 1f, h - 10f * scale), UiPalette.BorderStrong);
+        x += gap * 0.7f;
+
+        // Clock compartment: Half Pill + Tabular MM:SS
+        float pillW = MathF.Round(24f * scale);
+        float pillH = MathF.Round(15f * scale);
+        Rect2 halfPill = new(x, cy - pillH * 0.5f, pillW, pillH);
+        _pillStyle.BgColor = _phase is MatchPhase.HalfTime or MatchPhase.FullTime
+            ? UiPalette.WithAlpha(UiPalette.AccentGold, 0.22f)
+            : UiPalette.WithAlpha(UiPalette.AccentPrimary, 0.16f);
+        _pillStyle.BorderColor = _phase is MatchPhase.HalfTime or MatchPhase.FullTime
+            ? UiPalette.AccentGold
+            : UiPalette.WithAlpha(UiPalette.AccentPrimary, 0.55f);
+        DrawStyleBox(_pillStyle, halfPill);
+        Color badgeColor = _phase is MatchPhase.HalfTime or MatchPhase.FullTime
+            ? UiPalette.AccentGold
+            : UiPalette.AccentPrimary;
+        DrawTextCenteredAt(_bodySemiBold, _halfBadge, halfPill.GetCenter(), (int)badgeFontSize, badgeColor);
+
+        float clockCenterX = halfPill.End.X + (board.End.X - halfPill.End.X) * 0.5f;
+        DrawTextCenteredAt(_displayTabular, _mainClockText, new Vector2(clockCenterX, cy), (int)clockFontSize, UiPalette.TextPrimary);
+
+        Rect2 totalRect = board;
+
+        // Slim Added-Time pill sliding out to the right of the clock during stoppage time.
+        if (_hasAddedTime && _addedClockText.Length > 0)
+        {
+            float addedW = MathF.Round(46f * scale);
+            Rect2 addedRect = new(board.End.X + MathF.Round(4f * scale), y + MathF.Round(4f * scale), addedW, h - MathF.Round(8f * scale));
+            _pillStyle.BgColor = AddedTimeFill;
+            _pillStyle.BorderColor = UiPalette.AccentPrimary;
+            DrawStyleBox(_pillStyle, addedRect);
+            DrawTextCenteredAt(_displayTabular, _addedClockText, addedRect.GetCenter(), (int)MathF.Round(11f * scale), UiPalette.AccentPrimary);
+            totalRect = board.Merge(addedRect);
+        }
+
+        LastScorebugRect = totalRect;
+    }
+
+    private void DrawRedCardPips(float centerX, float y, int count, float scale)
+    {
+        int clamped = Math.Min(count, 4);
+        float pipW = MathF.Max(3f, MathF.Round(4f * scale));
+        float pipH = MathF.Max(5f, MathF.Round(6f * scale));
+        float pipGap = MathF.Max(2f, MathF.Round(2.5f * scale));
+        float totalW = clamped * pipW + (clamped - 1) * pipGap;
+        float startX = centerX - totalW * 0.5f;
+
+        for (int i = 0; i < clamped; i++)
+        {
+            DrawRect(new Rect2(startX + i * (pipW + pipGap), y, pipW, pipH), UiPalette.SemanticDanger);
+        }
     }
 
     // ---------------------------------------------------------------------------------------------
-    // Player cards
+    // 2. Upgraded Bottom Player Cards
     // ---------------------------------------------------------------------------------------------
 
-    private void DrawPlayerCard(Rect2 card, in CardView view, bool mirror, bool showCharge)
+    private void DrawPlayerCard(Rect2 card, in CardView view, bool mirror, bool showPowerBar, float scale)
     {
-        DrawPanel(card);
+        DrawStyleBox(_panelStyle, card);
+        DrawTopBevel(card);
 
-        float accentX = mirror ? card.End.X - 10f : card.Position.X + 8f;
-        DrawAccentBar(new Rect2(accentX, card.Position.Y + 9f, 2f, card.Size.Y - 18f), view.TeamAccent);
+        Color clubAccent = view.Team == TeamId.Home ? _homePrimary : _awayPrimary;
+        float stripW = MathF.Max(3f, MathF.Round(4f * scale));
 
-        // Number ring: faint track on both cards so the corners stay identical; the active human's
-        // charge fills it. The old power bar was the only asymmetric row in the HUD.
-        float ringRadius = 17.5f;
-        var ringCentre = new Vector2(
-            mirror ? card.End.X - 34f : card.Position.X + 34f,
-            card.Position.Y + 29f);
-        DrawArc(ringCentre, ringRadius, -Mathf.Pi * 0.5f, Mathf.Pi * 1.5f, 42,
-            new Color(1f, 1f, 1f, 0.10f), 2f, true);
-        if (showCharge && _charging && _chargedPower01 > 0.001f)
+        // Club colour vertical accent strip on the outer edge.
+        Rect2 accentStrip = mirror
+            ? new Rect2(card.End.X - 1f - stripW, card.Position.Y + 1f, stripW, card.Size.Y - 2f)
+            : new Rect2(card.Position.X + 1f, card.Position.Y + 1f, stripW, card.Size.Y - 2f);
+        DrawRect(accentStrip, clubAccent);
+
+        // Dedicated horizontal power charge bar integrated along the top edge of the human player card.
+        float contentTopOffset = 0f;
+        if (showPowerBar)
         {
-            DrawArc(ringCentre, ringRadius, -Mathf.Pi * 0.5f,
-                -Mathf.Pi * 0.5f + Mathf.Pi * 2f * _chargedPower01, 42,
-                PowerFill, 2f, true);
+            float powerH = MathF.Round(4f * scale);
+            float powerX = card.Position.X + stripW + 1f;
+            float powerW = card.Size.X - stripW - 2f;
+            Rect2 powerTrack = new(powerX, card.Position.Y + 1f, powerW, powerH);
+            DrawStyleBox(_trackStyle, powerTrack);
+
+            if (_charging && _chargedPower01 > 0.01f)
+            {
+                float fillW = MathF.Round(powerW * _chargedPower01);
+                Color powerColor = _chargedPower01 < 0.60f
+                    ? PowerLow.Lerp(PowerMid, _chargedPower01 / 0.60f)
+                    : _chargedPower01 < 0.85f
+                        ? PowerMid
+                        : PowerMid.Lerp(PowerOvercharge, (_chargedPower01 - 0.85f) / 0.15f);
+                _fillStyle.BgColor = powerColor;
+                DrawStyleBox(_fillStyle, new Rect2(powerX, card.Position.Y + 1f, fillW, powerH));
+            }
+
+            contentTopOffset = powerH + 1f * scale;
+
+            // Active modifier pill above the left card when held.
+            if (!string.IsNullOrEmpty(_modifierBadge))
+            {
+                int modFont = (int)MathF.Round(9f * scale);
+                float textW = _bodySemiBold.GetStringSize(_modifierBadge, HorizontalAlignment.Left, -1f, modFont).X;
+                float pillW = MathF.Round(textW + 14f * scale);
+                float pillH = MathF.Round(17f * scale);
+                Rect2 modRect = new(card.Position.X, card.Position.Y - pillH - MathF.Round(4f * scale), pillW, pillH);
+                _pillStyle.BgColor = UiPalette.WithAlpha(UiPalette.SurfaceSolid, 0.94f);
+                _pillStyle.BorderColor = UiPalette.AccentGold;
+                DrawStyleBox(_pillStyle, modRect);
+                DrawTextCenteredAt(_bodySemiBold, _modifierBadge, modRect.GetCenter(), modFont, UiPalette.AccentGold);
+            }
         }
 
-        DrawTextCenteredAt($"#{view.ShirtNumber}", ringCentre, 17, TextPrimary);
+        // Shirt number badge.
+        float badgeSize = MathF.Round(30f * scale);
+        float padH = MathF.Round(8f * scale);
+        float badgeY = card.Position.Y + contentTopOffset + (card.Size.Y - contentTopOffset - badgeSize) * 0.5f;
+        float badgeX = mirror
+            ? card.End.X - stripW - padH - badgeSize
+            : card.Position.X + stripW + padH;
+        Rect2 badgeRect = new(badgeX, badgeY, badgeSize, badgeSize);
+        DrawStyleBox(_elevatedStyle, badgeRect);
+        DrawTextCenteredAt(
+            _displayFont,
+            FormatShirt(view.ShirtNumber),
+            badgeRect.GetCenter(),
+            (int)MathF.Round(14f * scale),
+            UiPalette.TextPrimary);
 
-        float roleX = mirror ? card.End.X - 56f : card.Position.X + 58f;
+        // Text & stamina column bounds.
+        float innerLeft = mirror ? card.Position.X + padH : badgeRect.End.X + MathF.Round(8f * scale);
+        float innerRight = mirror ? badgeRect.Position.X - MathF.Round(8f * scale) : card.End.X - padH;
+        float innerWidth = MathF.Max(40f, innerRight - innerLeft);
+
+        float topRowY = card.Position.Y + contentTopOffset + MathF.Round(5f * scale);
+        int nameFont = (int)MathF.Round(12f * scale);
+        int tagFont = (int)MathF.Round(9f * scale);
+
+        // Position pill + Player surname on row 1.
+        float posPillW = MathF.Round(24f * scale);
+        float posPillH = MathF.Round(14f * scale);
+        Rect2 posPill = mirror
+            ? new Rect2(innerRight - posPillW, topRowY + 1f * scale, posPillW, posPillH)
+            : new Rect2(innerLeft, topRowY + 1f * scale, posPillW, posPillH);
+        _pillStyle.BgColor = UiPalette.WithAlpha(clubAccent, 0.22f);
+        _pillStyle.BorderColor = UiPalette.WithAlpha(clubAccent, 0.70f);
+        DrawStyleBox(_pillStyle, posPill);
+        DrawTextCenteredAt(_bodySemiBold, view.PositionCode, posPill.GetCenter(), (int)MathF.Round(8f * scale), UiPalette.TextPrimary);
+
         if (mirror)
         {
-            DrawTextRight(view.RoleLabel, new Vector2(roleX, card.Position.Y + 10f), 9, TextSecondary);
-            DrawTextRight(view.TeamLabel, new Vector2(roleX, card.Position.Y + 23f), 7, TextMuted);
-            DrawText(view.Tag, new Vector2(card.Position.X + 14f, card.Position.Y + 9f), 7,
-                view.IsHuman ? HomeAccent : TextMuted);
-            if (showCharge && !string.IsNullOrEmpty(_modifierBadge))
-                DrawText(_modifierBadge, new Vector2(card.Position.X + 14f, card.Position.Y + 18f), 7, PowerFill);
+            DrawTextRight(_displaySemiBold, view.DisplayName, new Vector2(posPill.Position.X - 5f * scale, topRowY), nameFont, UiPalette.TextPrimary);
         }
         else
         {
-            DrawText(view.RoleLabel, new Vector2(roleX, card.Position.Y + 10f), 9, TextSecondary);
-            DrawText(view.TeamLabel, new Vector2(roleX, card.Position.Y + 23f), 7, TextMuted);
-            DrawTextRight(view.Tag, new Vector2(card.End.X - 14f, card.Position.Y + 9f), 7,
-                view.IsHuman ? HomeAccent : TextMuted);
-            if (showCharge && !string.IsNullOrEmpty(_modifierBadge))
-                DrawTextRight(_modifierBadge, new Vector2(card.End.X - 14f, card.Position.Y + 18f), 7, PowerFill);
+            DrawText(_displaySemiBold, view.DisplayName, new Vector2(posPill.End.X + 5f * scale, topRowY), nameFont, UiPalette.TextPrimary);
         }
 
-        float stamina = Mathf.Clamp(view.Stamina01, 0f, 1f);
-        Color staminaColor = stamina > 0.6f ? StaminaGood : stamina > 0.3f ? StaminaMid : StaminaLow;
-        DrawStaminaBar(card, mirror, stamina, staminaColor);
-    }
-
-    private void DrawStaminaBar(Rect2 card, bool mirror, float stamina, Color fill)
-    {
-        float labelY = card.Position.Y + 35f;
-        float barY = card.Position.Y + 45f;
-        float barLeft = card.Position.X + 58f;
-        float barWidth = card.Size.X - 58f - 14f;
-        string percent = $"{Mathf.RoundToInt(stamina * 100f)}%";
+        // Row 2: Tag (YOU / POSSESSION / OPPONENT) + Tabular Stamina %.
+        float midRowY = topRowY + MathF.Round(15f * scale);
+        float stamina01 = Mathf.Clamp(view.Stamina01, 0f, 1f);
+        int staminaPct = Mathf.Clamp(Mathf.RoundToInt(stamina01 * 100f), 0, 100);
+        Color staminaColor = stamina01 > 0.60f
+            ? UiPalette.SemanticGood
+            : stamina01 > 0.30f
+                ? UiPalette.SemanticWarn
+                : UiPalette.SemanticDanger;
+        Color tagColor = view.Tag == "YOU" ? UiPalette.AccentPrimary : UiPalette.TextSecondary;
 
         if (mirror)
         {
-            DrawTextRight("STAMINA", new Vector2(card.End.X - 56f, labelY), 7, TextMuted);
-            DrawText(percent, new Vector2(card.Position.X + 14f, labelY), 7, TextMuted);
+            DrawTextRight(_bodySemiBold, view.Tag, new Vector2(innerRight, midRowY), tagFont, tagColor);
+            DrawText(_bodyTabular, PercentStrings[staminaPct], new Vector2(innerLeft, midRowY), tagFont, staminaColor);
         }
         else
         {
-            DrawText("STAMINA", new Vector2(card.Position.X + 58f, labelY), 7, TextMuted);
-            DrawTextRight(percent, new Vector2(card.End.X - 14f, labelY), 7, TextMuted);
+            DrawText(_bodySemiBold, view.Tag, new Vector2(innerLeft, midRowY), tagFont, tagColor);
+            DrawTextRight(_bodyTabular, PercentStrings[staminaPct], new Vector2(innerRight, midRowY), tagFont, staminaColor);
         }
 
-        var bar = new Rect2(barLeft, barY, barWidth, 3f);
-        DrawStyleBox(_trackStyle, bar);
+        // Row 3: Sleek 4.5px stamina bar.
+        float barH = MathF.Max(3f, MathF.Round(4.5f * scale));
+        float barY = card.End.Y - MathF.Round(6f * scale) - barH;
+        Rect2 barRect = new(innerLeft, barY, innerWidth, barH);
+        DrawStyleBox(_trackStyle, barRect);
 
-        float fillWidth = Mathf.Round(barWidth * stamina);
-        if (fillWidth < 1f) return;
-
-        _fillStyle.BgColor = fill;
-        var fillRect = mirror
-            ? new Rect2(bar.End.X - fillWidth, bar.Position.Y, fillWidth, bar.Size.Y)
-            : new Rect2(bar.Position, new Vector2(fillWidth, bar.Size.Y));
-        DrawStyleBox(_fillStyle, fillRect);
+        float staminaFillW = MathF.Round(innerWidth * stamina01);
+        if (staminaFillW >= 1f)
+        {
+            _fillStyle.BgColor = staminaColor;
+            Rect2 fillRect = mirror
+                ? new Rect2(barRect.End.X - staminaFillW, barRect.Position.Y, staminaFillW, barH)
+                : new Rect2(barRect.Position.X, barRect.Position.Y, staminaFillW, barH);
+            DrawStyleBox(_fillStyle, fillRect);
+        }
     }
 
     // ---------------------------------------------------------------------------------------------
-    // Match phase banner
+    // 3. Half-Time / Full-Time Broadcast Banners
     // ---------------------------------------------------------------------------------------------
 
-    private void DrawMatchBanner(Vector2 viewport)
+    private void DrawMatchBanner(Vector2 viewport, float scale)
     {
-        string scoreSubtitle = $"{HomeLabel}  {_homeScore}  –  {_awayScore}  {AwayLabel}";
-        if (_phase == MatchPhase.FullTime)
+        if (_phase is not (MatchPhase.FullTime or MatchPhase.HalfTime)) return;
+
+        bool isFullTime = _phase == MatchPhase.FullTime;
+        if (isFullTime && SuppressFullTimeBanner) return;
+        string title = isFullTime ? "FULL TIME" : "HALF TIME";
+        string scoreText = $"{_homeShortCode}  {FormatScore(_homeScore)}  –  {FormatScore(_awayScore)}  {_awayShortCode}";
+
+        float bannerW = MathF.Round(360f * scale);
+        float bannerH = MathF.Round((isFullTime ? 114f : 86f) * scale);
+        Rect2 rect = new(
+            MathF.Round((viewport.X - bannerW) * 0.5f),
+            MathF.Round((viewport.Y - bannerH) * 0.5f),
+            bannerW,
+            bannerH);
+
+        DrawStyleBox(_panelStyle, rect);
+        DrawTopBevel(rect);
+        DrawRect(new Rect2(rect.Position.X + 1f, rect.Position.Y + 1f, rect.Size.X - 2f, MathF.Round(3f * scale)), UiPalette.AccentPrimary);
+
+        // Home & Away crests flanking the title/score.
+        float crestSize = MathF.Round(34f * scale);
+        float crestY = rect.Position.Y + MathF.Round(18f * scale);
+        if (_homeCrestBanner is not null)
         {
-            float subtitleWidth = _font.GetStringSize(scoreSubtitle, HorizontalAlignment.Left, -1f, 11).X;
-            float bannerWidth = Mathf.Max(340f, Mathf.Ceil(subtitleWidth) + 48f);
-            DrawBanner(viewport, new Vector2(bannerWidth, 102f), "FULL TIME",
-                scoreSubtitle, "ESC  ·  MAIN MENU", 24, 11);
+            DrawTextureRect(_homeCrestBanner, new Rect2(rect.Position.X + MathF.Round(18f * scale), crestY, crestSize, crestSize), tile: false);
+        }
+        if (_awayCrestBanner is not null)
+        {
+            DrawTextureRect(_awayCrestBanner, new Rect2(rect.End.X - MathF.Round(18f * scale) - crestSize, crestY, crestSize, crestSize), tile: false);
+        }
+
+        DrawTextCentered(_displayFont, title, new Vector2(rect.Position.X, rect.Position.Y + MathF.Round(14f * scale)), bannerW, (int)MathF.Round(26f * scale), UiPalette.TextPrimary);
+        DrawTextCentered(_displayTabular, scoreText, new Vector2(rect.Position.X, rect.Position.Y + MathF.Round(48f * scale)), bannerW, (int)MathF.Round(18f * scale), UiPalette.TextSecondary);
+
+        if (isFullTime)
+        {
+            // Dynamic device-aware glyph prompt (never hardcoded "ESC · MAIN MENU").
+            DrawSingleGlyphHintCentered(
+                InputPromptGlyph.Pause,
+                "Continue",
+                new Vector2(rect.Position.X + bannerW * 0.5f, rect.End.Y - MathF.Round(18f * scale)),
+                scale);
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // 4. GOAL! Banner, Set-Piece Top-Center Pill & Device-Aware Prompt Bar Above Radar
+    // ---------------------------------------------------------------------------------------------
+
+    private void DrawStoppageOverlay(Vector2 viewport, float cardY, float scale)
+    {
+        if (_phase is MatchPhase.FullTime or MatchPhase.HalfTime)
+        {
+            LastPromptRect = default;
             return;
         }
 
-        if (_phase == MatchPhase.HalfTime)
+        if (_stoppageSubPhase == StoppageSubPhase.None)
         {
-            float subtitleWidth = _font.GetStringSize(scoreSubtitle, HorizontalAlignment.Left, -1f, 10).X;
-            float bannerWidth = Mathf.Max(248f, Mathf.Ceil(subtitleWidth) + 48f);
-            DrawBanner(viewport, new Vector2(bannerWidth, 62f), "HALF TIME",
-                scoreSubtitle, string.Empty, 18, 10);
+            LastPromptRect = default;
+            return;
+        }
+
+        if (_phase == MatchPhase.GoalScored)
+        {
+            DrawGoalBanner(viewport, scale);
+        }
+        else
+        {
+            DrawSetPieceBanner(viewport, scale);
+        }
+
+        DrawDynamicPromptBar(viewport, cardY, scale);
+    }
+
+    private void DrawGoalBanner(Vector2 viewport, float scale)
+    {
+        TeamId scoringTeam = _scoringTeam ?? (_restartTeam == TeamId.Home ? TeamId.Away : TeamId.Home);
+        bool isHome = scoringTeam == TeamId.Home;
+        Color clubColor = isHome ? _homePrimary : _awayPrimary;
+        Texture2D? crest = isHome ? _homeCrestBanner : _awayCrestBanner;
+
+        float bannerW = MathF.Round(390f * scale);
+        float bannerH = MathF.Round(66f * scale);
+        float topY = MathF.Round(BaseEdgeMargin * scale);
+        Rect2 rect = new(MathF.Round((viewport.X - bannerW) * 0.5f), topY, bannerW, bannerH);
+
+        DrawStyleBox(_panelStyle, rect);
+        DrawTopBevel(rect);
+
+        // Club-colored left diagonal wipe + top accent stripe.
+        float wipeW = MathF.Round(76f * scale);
+        DrawRect(new Rect2(rect.Position.X + 1f, rect.Position.Y + 1f, wipeW, bannerH - 2f), UiPalette.WithAlpha(clubColor, 0.28f));
+        DrawRect(new Rect2(rect.Position.X + 1f, rect.Position.Y + 1f, MathF.Round(5f * scale), bannerH - 2f), clubColor);
+        DrawRect(new Rect2(rect.Position.X + 1f, rect.Position.Y + 1f, bannerW - 2f, MathF.Round(3f * scale)), clubColor);
+
+        float crestSize = MathF.Round(40f * scale);
+        if (crest is not null)
+        {
+            DrawTextureRect(
+                crest,
+                new Rect2(rect.Position.X + MathF.Round(18f * scale), rect.Position.Y + (bannerH - crestSize) * 0.5f, crestSize, crestSize),
+                tile: false);
+        }
+
+        float textX = rect.Position.X + wipeW + MathF.Round(12f * scale);
+        DrawText(_displayFont, "GOAL!", new Vector2(textX, rect.Position.Y + MathF.Round(8f * scale)), (int)MathF.Round(24f * scale), UiPalette.TextPrimary);
+
+        // Minute pill next to GOAL!
+        if (!string.IsNullOrEmpty(_goalMinuteLabel))
+        {
+            int minFont = (int)MathF.Round(13f * scale);
+            float pillW = MathF.Round(44f * scale);
+            float pillH = MathF.Round(20f * scale);
+            Rect2 minPill = new(textX + MathF.Round(64f * scale), rect.Position.Y + MathF.Round(11f * scale), pillW, pillH);
+            _pillStyle.BgColor = UiPalette.WithAlpha(clubColor, 0.28f);
+            _pillStyle.BorderColor = clubColor;
+            DrawStyleBox(_pillStyle, minPill);
+            DrawTextCenteredAt(_displayTabular, _goalMinuteLabel, minPill.GetCenter(), minFont, UiPalette.TextPrimary);
+        }
+
+        // Scorer name on row 2
+        if (!string.IsNullOrEmpty(_scorerLabel))
+        {
+            DrawText(_bodySemiBold, _scorerLabel, new Vector2(textX, rect.Position.Y + MathF.Round(39f * scale)), (int)MathF.Round(12f * scale), UiPalette.TextSecondary);
+        }
+
+        // Updated scoreline on the right side of the banner
+        string scoreline = $"{_homeShortCode} {FormatScore(_homeScore)}–{FormatScore(_awayScore)} {_awayShortCode}";
+        DrawTextRight(_displayTabular, scoreline, new Vector2(rect.End.X - MathF.Round(14f * scale), rect.Position.Y + MathF.Round(12f * scale)), (int)MathF.Round(16f * scale), UiPalette.TextPrimary);
+    }
+
+    private void DrawSetPieceBanner(Vector2 viewport, float scale)
+    {
+        string title = _activeRestart switch
+        {
+            RestartKind.CornerKick => "CORNER KICK",
+            RestartKind.ThrowIn => "THROW-IN",
+            RestartKind.FreeKick => "FREE KICK",
+            RestartKind.IndirectFreeKick => "INDIRECT FREE KICK",
+            RestartKind.PenaltyKick => "PENALTY KICK",
+            RestartKind.GoalKick => "GOAL KICK",
+            RestartKind.Kickoff => "KICK-OFF",
+            _ => PhaseLabel(_phase)
+        };
+
+        bool isHome = _restartTeam == TeamId.Home;
+        Color accent = isHome ? _homePrimary : _awayPrimary;
+        Texture2D? crest = isHome ? _homeCrestSmall : _awayCrestSmall;
+        string clubCode = isHome ? _homeShortCode : _awayShortCode;
+        string subtitle = string.IsNullOrEmpty(_setPieceTakerLabel)
+            ? clubCode
+            : $"{clubCode}  ·  {_setPieceTakerLabel}";
+
+        int titleFont = (int)MathF.Round(16f * scale);
+        int subFont = (int)MathF.Round(11f * scale);
+        float titleW = _displayFont.GetStringSize(title, HorizontalAlignment.Left, -1f, titleFont).X;
+        float subW = _bodySemiBold.GetStringSize(subtitle, HorizontalAlignment.Left, -1f, subFont).X;
+        float crestSize = MathF.Round(24f * scale);
+        float bannerW = MathF.Round(MathF.Max(236f * scale, MathF.Max(titleW, subW) + crestSize + 44f * scale));
+        float bannerH = MathF.Round(46f * scale);
+
+        Rect2 rect = new(
+            MathF.Round((viewport.X - bannerW) * 0.5f),
+            MathF.Round(BaseEdgeMargin * scale),
+            bannerW,
+            bannerH);
+
+        DrawStyleBox(_panelStyle, rect);
+        DrawTopBevel(rect);
+        DrawRect(new Rect2(rect.Position.X + 1f, rect.Position.Y + 1f, bannerW - 2f, MathF.Round(3f * scale)), accent);
+
+        if (crest is not null)
+        {
+            DrawTextureRect(
+                crest,
+                new Rect2(rect.Position.X + MathF.Round(12f * scale), rect.Position.Y + (bannerH - crestSize) * 0.5f + 1f, crestSize, crestSize),
+                tile: false);
+        }
+
+        float textLeft = rect.Position.X + crestSize + MathF.Round(20f * scale);
+        float textW = rect.End.X - textLeft - MathF.Round(12f * scale);
+        DrawTextCentered(_displayFont, title, new Vector2(textLeft, rect.Position.Y + MathF.Round(7f * scale)), textW, titleFont, UiPalette.TextPrimary);
+        DrawTextCentered(_bodySemiBold, subtitle, new Vector2(textLeft, rect.Position.Y + MathF.Round(26f * scale)), textW, subFont, UiPalette.TextSecondary);
+    }
+
+    private void DrawDynamicPromptBar(Vector2 viewport, float cardY, float scale)
+    {
+        if (_promptCount <= 0)
+        {
+            LastPromptRect = default;
+            return;
+        }
+
+        InputDeviceFamily device = InputDeviceTracker.ActiveDevice;
+        int labelFont = (int)MathF.Round(11f * scale);
+        float glyphH = MathF.Round(18f * scale);
+        float itemGap = MathF.Round(14f * scale);
+        float glyphTextGap = MathF.Round(6f * scale);
+        float padH = MathF.Round(14f * scale);
+        float pillH = MathF.Round(28f * scale);
+
+        // Measure total width without allocations.
+        float contentW = 0f;
+        for (int i = 0; i < _promptCount; i++)
+        {
+            Texture2D glyphTex = UiIcons.GetPrompt(_promptItems[i].Glyph, device);
+            Vector2 glyphSize = UiIcons.ComputePromptDisplaySize(glyphTex, glyphH);
+            float labelW = _bodySemiBold.GetStringSize(_promptItems[i].Label, HorizontalAlignment.Left, -1f, labelFont).X;
+            contentW += glyphSize.X + glyphTextGap + labelW;
+            if (i < _promptCount - 1) contentW += itemGap;
+        }
+
+        float pillW = MathF.Round(contentW + padH * 2f);
+        float anchorBottomY = GameSettings.ShowPitchRadar
+            ? PitchRadarControl.ComputeRadarRect(viewport, scale).Position.Y - MathF.Round(8f * scale)
+            : cardY - MathF.Round(8f * scale);
+
+        Rect2 rect = new(
+            MathF.Round((viewport.X - pillW) * 0.5f),
+            MathF.Round(anchorBottomY - pillH),
+            pillW,
+            pillH);
+
+        LastPromptRect = rect;
+        DrawStyleBox(_panelStyle, rect);
+        DrawTopBevel(rect);
+
+        float x = rect.Position.X + padH;
+        float cy = rect.Position.Y + pillH * 0.5f;
+        for (int i = 0; i < _promptCount; i++)
+        {
+            Texture2D glyphTex = UiIcons.GetPrompt(_promptItems[i].Glyph, device);
+            Vector2 glyphSize = UiIcons.ComputePromptDisplaySize(glyphTex, glyphH);
+            DrawTextureRect(glyphTex, new Rect2(x, cy - glyphSize.Y * 0.5f, glyphSize.X, glyphSize.Y), tile: false);
+            x += glyphSize.X + glyphTextGap;
+
+            float ascent = _bodySemiBold.GetAscent(labelFont);
+            float descent = _bodySemiBold.GetDescent(labelFont);
+            float baselineY = cy + (ascent - descent) * 0.5f;
+            DrawString(_bodySemiBold, new Vector2(x, baselineY), _promptItems[i].Label, HorizontalAlignment.Left, -1f, labelFont, UiPalette.TextPrimary);
+            x += _bodySemiBold.GetStringSize(_promptItems[i].Label, HorizontalAlignment.Left, -1f, labelFont).X + itemGap;
         }
     }
 
-    // ---------------------------------------------------------------------------------------------
-    // Set-piece banner, contextual prompt bar & broadcast skip wipe (SP6)
-    // ---------------------------------------------------------------------------------------------
-
-    private void DrawStoppageOverlay(Vector2 viewport, float cardY)
+    private void PopulateStoppagePromptItems()
     {
-        if (_phase is MatchPhase.FullTime or MatchPhase.HalfTime) return;
-        if (_stoppageSubPhase == StoppageSubPhase.None) return;
+        _promptCount = 0;
+        if (_stoppageSubPhase == StoppageSubPhase.None || _phase is MatchPhase.HalfTime or MatchPhase.FullTime)
+        {
+            return;
+        }
 
-        // Top-center stoppage banner (GOAL!, CORNER KICK, THROW-IN, FREE KICK, PENALTY, GOAL KICK).
-        string title = _phase == MatchPhase.GoalScored
-            ? "GOAL!"
-            : _activeRestart switch
-            {
-                RestartKind.CornerKick => "CORNER KICK",
-                RestartKind.ThrowIn => "THROW-IN",
-                RestartKind.FreeKick => "FREE KICK",
-                RestartKind.IndirectFreeKick => "INDIRECT FREE KICK",
-                RestartKind.PenaltyKick => "PENALTY KICK",
-                RestartKind.GoalKick => "GOAL KICK",
-                RestartKind.Kickoff => "KICK-OFF",
-                _ => PhaseLabel(_phase)
-            };
-
-        string teamTag = _restartTeam == TeamId.Home ? HomeLabel : AwayLabel;
-        string goalScoreline = $"{HomeLabel}  {_homeScore}  –  {_awayScore}  {AwayLabel}";
-        string subtitle = _phase == MatchPhase.GoalScored
-            ? (string.IsNullOrEmpty(_scorerLabel) ? goalScoreline : $"{goalScoreline}  ·  {_scorerLabel}")
-            : string.IsNullOrEmpty(_setPieceTakerLabel)
-                ? teamTag
-                : $"{teamTag}  ·  {_setPieceTakerLabel}";
-
-        float titleW = _font.GetStringSize(title, HorizontalAlignment.Left, -1f, 13).X;
-        float subW = _font.GetStringSize(subtitle, HorizontalAlignment.Left, -1f, 9).X;
-        float bannerW = Mathf.Max(210f, Mathf.Ceil(Mathf.Max(titleW, subW)) + 44f);
-        float bannerH = 44f;
-        var bannerRect = new Rect2((viewport.X - bannerW) * 0.5f, EdgeMargin, bannerW, bannerH);
-        DrawPanel(bannerRect);
-        TeamId bannerTeam = _phase == MatchPhase.GoalScored
-            ? (_scoringTeam ?? (_restartTeam == TeamId.Home ? TeamId.Away : TeamId.Home))
-            : _restartTeam;
-        Color accent = bannerTeam == TeamId.Home ? HomeAccent : AwayAccent;
-        DrawAccentBar(new Rect2(bannerRect.Position.X, bannerRect.Position.Y, bannerRect.Size.X, 3f), accent);
-        DrawTextCentered(title, new Vector2(bannerRect.Position.X, bannerRect.Position.Y + 7f), bannerW, 13, TextPrimary);
-        DrawTextCentered(subtitle, new Vector2(bannerRect.Position.X, bannerRect.Position.Y + 25f), bannerW, 9, TextSecondary);
-
-        // Bottom-right contextual prompt bar (positioned cleanly above the right player card).
-        string prompt = BuildStoppagePrompt();
-        if (string.IsNullOrEmpty(prompt)) return;
-
-        float promptTextW = _font.GetStringSize(prompt, HorizontalAlignment.Left, -1f, 9).X;
-        float promptW = Mathf.Max(210f, Mathf.Ceil(promptTextW) + 28f);
-        float promptH = 26f;
-        float promptX = viewport.X - EdgeMargin - promptW;
-        float promptY = cardY - 8f - promptH;
-        var promptRect = new Rect2(promptX, promptY, promptW, promptH);
-        DrawPanel(promptRect);
-        DrawTextCentered(prompt, new Vector2(promptRect.Position.X, promptRect.Position.Y + 7f), promptW, 9, TextPrimary);
-    }
-
-    private string BuildStoppagePrompt()
-    {
         if (!_humanControlActive)
         {
-            return _canSkipStoppage ? "[Space / A] Skip" : string.Empty;
+            if (_canSkipStoppage) AddPrompt(InputPromptGlyph.Accept, "Skip");
+            return;
         }
 
         if (_stoppageSubPhase is StoppageSubPhase.Aftermath or StoppageSubPhase.TransitionJog)
         {
-            if (_canSkipStoppage && _canTakeSetPiece)
-                return "[Space / A] Skip  ·  [Tab / T] Take Set Piece";
-            if (_canSkipStoppage)
-                return "[Space / A] Skip";
-            if (_canTakeSetPiece)
-                return "[Tab / T] Take Set Piece";
-            return string.Empty;
+            if (_canSkipStoppage) AddPrompt(InputPromptGlyph.Accept, "Skip");
+            if (_canTakeSetPiece) AddPrompt(InputPromptGlyph.Tab, "Take Set Piece");
+            return;
         }
 
         if (_stoppageSubPhase == StoppageSubPhase.Ready)
         {
             if (_isHumanSetPieceTaker)
             {
-                string curveHint = Mathf.Abs(_setPieceCurve01) > 0.05f
-                    ? $" (Curve {(_setPieceCurve01 > 0f ? "+" : "")}{_setPieceCurve01 * 100f:0}%)"
-                    : string.Empty;
-                return _activeRestart switch
+                switch (_activeRestart)
                 {
-                    RestartKind.CornerKick => $"Corner: Aim · [Cross] Whipped · [Pass] Short · [Q/E] Spin{curveHint} · [B] Cam",
-                    RestartKind.FreeKick => $"Free Kick: Aim · [Shot] Direct · [Cross] Box · [Pass] Short · [Q/E] Spin{curveHint} · [B] Cam",
-                    RestartKind.IndirectFreeKick => $"Indirect FK: Aim · [Cross] Delivery · [Pass] Layoff · [Q/E] Spin{curveHint} · [B] Cam",
-                    RestartKind.PenaltyKick => "Penalty: Aim Goal · [Shot] Strike · [Finesse] Curl · [Chip] Panenka · [B] Cam",
-                    RestartKind.ThrowIn => "Throw-In: Aim · [Pass] Short Throw · [Cross] Long Throw · [Call] Signal",
-                    RestartKind.GoalKick => "Goal Kick: Aim · [Pass] Short Build-Up · [Cross] Long Distribution",
-                    RestartKind.Kickoff => "Kick-Off: Aim Teammate · [Pass] Start Play",
-                    _ => string.Empty
-                };
+                    case RestartKind.CornerKick:
+                        AddPrompt(InputPromptGlyph.Secondary, "Whipped");
+                        AddPrompt(InputPromptGlyph.Accept, "Short");
+                        AddPrompt(InputPromptGlyph.TabPrev, "Curve");
+                        AddPrompt(InputPromptGlyph.Cancel, "Camera");
+                        break;
+                    case RestartKind.FreeKick:
+                        AddPrompt(InputPromptGlyph.Secondary, "Strike");
+                        AddPrompt(InputPromptGlyph.Accept, "Short");
+                        AddPrompt(InputPromptGlyph.TabPrev, "Curve");
+                        AddPrompt(InputPromptGlyph.Cancel, "Camera");
+                        break;
+                    case RestartKind.IndirectFreeKick:
+                        AddPrompt(InputPromptGlyph.Secondary, "Delivery");
+                        AddPrompt(InputPromptGlyph.Accept, "Layoff");
+                        AddPrompt(InputPromptGlyph.TabPrev, "Curve");
+                        break;
+                    case RestartKind.PenaltyKick:
+                        AddPrompt(InputPromptGlyph.Secondary, "Strike");
+                        AddPrompt(InputPromptGlyph.TriggerRight, "Finesse");
+                        AddPrompt(InputPromptGlyph.TriggerLeft, "Chip");
+                        AddPrompt(InputPromptGlyph.Cancel, "Camera");
+                        break;
+                    case RestartKind.ThrowIn:
+                        AddPrompt(InputPromptGlyph.Accept, "Short Throw");
+                        AddPrompt(InputPromptGlyph.Secondary, "Long Throw");
+                        break;
+                    case RestartKind.GoalKick:
+                        AddPrompt(InputPromptGlyph.Accept, "Short");
+                        AddPrompt(InputPromptGlyph.Secondary, "Long Kick");
+                        break;
+                    case RestartKind.Kickoff:
+                        AddPrompt(InputPromptGlyph.Accept, "Start Play");
+                        break;
+                }
             }
-
-            return _activeRestart is RestartKind.CornerKick or RestartKind.ThrowIn or RestartKind.FreeKick or RestartKind.IndirectFreeKick
-                ? "[Call] Request Delivery  ·  Hold Assigned Position"
-                : string.Empty;
+            else if (_activeRestart is RestartKind.CornerKick or RestartKind.ThrowIn or RestartKind.FreeKick or RestartKind.IndirectFreeKick)
+            {
+                AddPrompt(InputPromptGlyph.Accept, "Call for Delivery");
+            }
         }
+    }
 
-        return string.Empty;
+    private void AddPrompt(InputPromptGlyph glyph, string label)
+    {
+        if (_promptCount >= _promptItems.Length) return;
+        _promptItems[_promptCount++] = new PromptItem { Glyph = glyph, Label = label };
+    }
+
+    private void DrawSingleGlyphHintCentered(InputPromptGlyph glyph, string label, Vector2 center, float scale)
+    {
+        InputDeviceFamily device = InputDeviceTracker.ActiveDevice;
+        int font = (int)MathF.Round(11f * scale);
+        float glyphH = MathF.Round(18f * scale);
+        float gap = MathF.Round(6f * scale);
+
+        Texture2D tex = UiIcons.GetPrompt(glyph, device);
+        Vector2 glyphSize = UiIcons.ComputePromptDisplaySize(tex, glyphH);
+        float textW = _bodySemiBold.GetStringSize(label, HorizontalAlignment.Left, -1f, font).X;
+        float totalW = glyphSize.X + gap + textW;
+        float startX = center.X - totalW * 0.5f;
+
+        DrawTextureRect(tex, new Rect2(startX, center.Y - glyphSize.Y * 0.5f, glyphSize.X, glyphSize.Y), tile: false);
+        float ascent = _bodySemiBold.GetAscent(font);
+        float descent = _bodySemiBold.GetDescent(font);
+        float baselineY = center.Y + (ascent - descent) * 0.5f;
+        DrawString(_bodySemiBold, new Vector2(startX + glyphSize.X + gap, baselineY), label, HorizontalAlignment.Left, -1f, font, UiPalette.TextSecondary);
     }
 
     private void DrawBroadcastWipe(Vector2 viewport)
     {
         if (_wipeTimer <= 0f || _wipeDuration <= 0f) return;
         float progress = 1f - Mathf.Clamp(_wipeTimer / _wipeDuration, 0f, 1f);
-        // Smooth dark fade-in then fade-out peaking at 0.88 alpha in the middle of the 0.20 s cut.
         float alpha = Mathf.Sin(progress * Mathf.Pi) * 0.88f;
         DrawRect(new Rect2(Vector2.Zero, viewport), new Color(0.02f, 0.03f, 0.05f, alpha));
     }
 
-    private void DrawBanner(Vector2 viewport, Vector2 size, string title, string subtitle, string hint,
-        int titleSize, int subtitleSize)
-    {
-        var rect = new Rect2((viewport - size) * 0.5f, size);
-        DrawPanel(rect);
-
-        float width = rect.Size.X;
-        DrawTextCentered(title, new Vector2(rect.Position.X, rect.Position.Y + 16f), width, titleSize, TextPrimary);
-
-        if (!string.IsNullOrEmpty(subtitle))
-        {
-            DrawTextCentered(subtitle, new Vector2(rect.Position.X, rect.Position.Y + 16f + titleSize + 10f),
-                width, subtitleSize, TextSecondary);
-        }
-
-        if (!string.IsNullOrEmpty(hint))
-        {
-            DrawTextCentered(hint, new Vector2(rect.Position.X, rect.End.Y - 20f), width, 7, TextMuted);
-        }
-    }
-
     // ---------------------------------------------------------------------------------------------
-    // Drawing helpers
+    // Drawing & formatting helpers
     // ---------------------------------------------------------------------------------------------
 
-    private void DrawPanel(Rect2 rect)
+    private void DrawTopBevel(Rect2 rect)
     {
-        _panelStyle.BgColor = PanelBackground;
-        _panelStyle.BorderColor = PanelBorder;
-        DrawStyleBox(_panelStyle, rect);
+        DrawLine(
+            new Vector2(rect.Position.X + 1f, rect.Position.Y + 1f),
+            new Vector2(rect.End.X - 1f, rect.Position.Y + 1f),
+            TopBevel,
+            1f);
     }
 
-    private void DrawAccentBar(Rect2 rect, Color color) => DrawRect(rect, color);
-
-    private void DrawText(string text, Vector2 topLeft, int fontSize, Color color) =>
-        DrawString(_font, new Vector2(topLeft.X, topLeft.Y + _font.GetAscent(fontSize)), text,
+    private void DrawText(Font font, string text, Vector2 topLeft, int fontSize, Color color) =>
+        DrawString(font, new Vector2(topLeft.X, topLeft.Y + font.GetAscent(fontSize)), text,
             HorizontalAlignment.Left, -1f, fontSize, color);
 
-    private void DrawTextRight(string text, Vector2 topRight, int fontSize, Color color)
+    private void DrawTextRight(Font font, string text, Vector2 topRight, int fontSize, Color color)
     {
-        float width = _font.GetStringSize(text, HorizontalAlignment.Left, -1f, fontSize).X;
-        DrawString(_font, new Vector2(topRight.X - width, topRight.Y + _font.GetAscent(fontSize)), text,
+        float width = font.GetStringSize(text, HorizontalAlignment.Left, -1f, fontSize).X;
+        DrawString(font, new Vector2(topRight.X - width, topRight.Y + font.GetAscent(fontSize)), text,
             HorizontalAlignment.Left, -1f, fontSize, color);
     }
 
-    private void DrawTextCentered(string text, Vector2 topLeft, float width, int fontSize, Color color)
+    private void DrawTextCentered(Font font, string text, Vector2 topLeft, float width, int fontSize, Color color)
     {
-        float textWidth = _font.GetStringSize(text, HorizontalAlignment.Left, -1f, fontSize).X;
+        float textWidth = font.GetStringSize(text, HorizontalAlignment.Left, -1f, fontSize).X;
         float x = topLeft.X + (width - textWidth) * 0.5f;
-        DrawString(_font, new Vector2(x, topLeft.Y + _font.GetAscent(fontSize)), text,
+        DrawString(font, new Vector2(x, topLeft.Y + font.GetAscent(fontSize)), text,
             HorizontalAlignment.Left, -1f, fontSize, color);
     }
 
-    private void DrawTextCenteredAt(string text, Vector2 centre, int fontSize, Color color)
+    private void DrawTextCenteredAt(Font font, string text, Vector2 centre, int fontSize, Color color)
     {
-        float textWidth = _font.GetStringSize(text, HorizontalAlignment.Left, -1f, fontSize).X;
+        float textWidth = font.GetStringSize(text, HorizontalAlignment.Left, -1f, fontSize).X;
         float x = centre.X - textWidth * 0.5f;
-        float ascent = _font.GetAscent(fontSize);
-        float descent = _font.GetDescent(fontSize);
+        float ascent = font.GetAscent(fontSize);
+        float descent = font.GetDescent(fontSize);
         float baselineY = centre.Y + (ascent - descent) * 0.5f;
-        DrawString(_font, new Vector2(x, baselineY), text, HorizontalAlignment.Left, -1f, fontSize, color);
+        DrawString(font, new Vector2(x, baselineY), text, HorizontalAlignment.Left, -1f, fontSize, color);
     }
 
-    // ---------------------------------------------------------------------------------------------
-    // Formatting
-    // ---------------------------------------------------------------------------------------------
-
-    private static string FormatClock(float seconds)
+    private void RefreshCrestTextures(int homeClubId, int awayClubId)
     {
-        int total = Mathf.Max(0, Mathf.FloorToInt(seconds));
-        return $"{total / 60:D2}:{total % 60:D2}";
+        _homeCrestSmall = homeClubId > QuickMatchWorld.GenericClubId
+            ? ClubCrestGenerator.GetCrest(homeClubId, _homeName, _homeShortCode, _homePrimary, _homeSecondary, 24)
+            : ClubCrestGenerator.GetGenericCrest(isAway: false, requestedSize: 24);
+        _awayCrestSmall = awayClubId > QuickMatchWorld.GenericClubId
+            ? ClubCrestGenerator.GetCrest(awayClubId, _awayName, _awayShortCode, _awayPrimary, _awaySecondary, 24)
+            : ClubCrestGenerator.GetGenericCrest(isAway: true, requestedSize: 24);
+
+        _homeCrestBanner = homeClubId > QuickMatchWorld.GenericClubId
+            ? ClubCrestGenerator.GetCrest(homeClubId, _homeName, _homeShortCode, _homePrimary, _homeSecondary, 40)
+            : ClubCrestGenerator.GetGenericCrest(isAway: false, requestedSize: 40);
+        _awayCrestBanner = awayClubId > QuickMatchWorld.GenericClubId
+            ? ClubCrestGenerator.GetCrest(awayClubId, _awayName, _awayShortCode, _awayPrimary, _awaySecondary, 40)
+            : ClubCrestGenerator.GetGenericCrest(isAway: true, requestedSize: 40);
+    }
+
+    private string ResolvePlayerDisplayName(FootballerState player)
+    {
+        if (_playerSurnames is not null && _playerSurnames.TryGetValue(player.Id, out string? surname) && !string.IsNullOrWhiteSpace(surname))
+        {
+            return surname;
+        }
+
+        return DescribeRoleLabel(player);
+    }
+
+    private static string FormatScore(int score) =>
+        (uint)score < (uint)ScoreStrings.Length ? ScoreStrings[score] : score.ToString();
+
+    private static string FormatShirt(int shirt) =>
+        (uint)shirt < (uint)ShirtStrings.Length ? ShirtStrings[shirt] : $"#{shirt}";
+
+    private static string DeriveShortCode(string name, string fallback)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return fallback;
+        string trimmed = name.Trim().ToUpperInvariant();
+        return trimmed.Length <= 3 ? trimmed : trimmed[..3];
+    }
+
+    private static StyleBoxFlat MakeHudBox(Color bg, Color border, int borderW, int radius)
+    {
+        var box = new StyleBoxFlat
+        {
+            BgColor = bg,
+            BorderColor = border
+        };
+        box.SetBorderWidthAll(borderW);
+        box.SetCornerRadiusAll(radius);
+        return box;
+    }
+
+    private static string[] BuildRangeStrings(int min, int max, string prefix, string suffix)
+    {
+        var arr = new string[max - min + 1];
+        for (int i = min; i <= max; i++)
+        {
+            arr[i - min] = $"{prefix}{i}{suffix}";
+        }
+        return arr;
     }
 
     private static string PhaseLabel(MatchPhase phase) => phase switch
     {
         MatchPhase.PreKickoff => "KICK-OFF",
-        MatchPhase.FirstHalf => "FIRST HALF",
+        MatchPhase.FirstHalf => "1ST HALF",
         MatchPhase.HalfTime => "HALF TIME",
-        MatchPhase.SecondHalf => "SECOND HALF",
+        MatchPhase.SecondHalf => "2ND HALF",
+        MatchPhase.FullTime => "FULL TIME",
         MatchPhase.GoalScored => "GOAL",
         MatchPhase.ThrowIn => "THROW-IN",
         MatchPhase.GoalKick => "GOAL KICK",
         MatchPhase.CornerKick => "CORNER",
         MatchPhase.FreeKick => "FREE KICK",
         MatchPhase.PenaltyKick => "PENALTY",
-        MatchPhase.FullTime => "FULL TIME",
-        _ => phase.ToString().ToUpperInvariant()
+        _ => "LIVE"
     };
 
-    private static string DescribeRoleLabel(FootballerState player)
+    private static string DescribePositionCode(FootballerState player) => player.Role switch
     {
-        if (player.Team == TeamId.Home && player.ShirtNumber >= 1 && player.ShirtNumber <= 11)
-        {
-            MatchPositionOption option = MatchPositions.Find(player.ShirtNumber);
-            if (option.PlayerId == player.ShirtNumber) return option.Label.ToUpperInvariant();
-        }
+        TacticalRole.Goalkeeper => "GK",
+        TacticalRole.CenterBack => "CB",
+        TacticalRole.FullBack => player.ShirtNumber == 3 ? "LB" : player.ShirtNumber == 2 ? "RB" : "FB",
+        TacticalRole.DefensiveMidfielder => "CDM",
+        TacticalRole.CentralMidfielder => "CM",
+        TacticalRole.Winger => player.ShirtNumber == 11 ? "LW" : player.ShirtNumber == 7 ? "RW" : "WG",
+        TacticalRole.Striker => "ST",
+        _ => "PL"
+    };
 
-        return player.Role switch
-        {
-            TacticalRole.Goalkeeper => "GOALKEEPER",
-            TacticalRole.CenterBack => "CENTRE BACK",
-            TacticalRole.FullBack => "FULL BACK",
-            TacticalRole.DefensiveMidfielder => "DEFENSIVE MID",
-            TacticalRole.CentralMidfielder => "CENTRAL MID",
-            TacticalRole.Winger => "WINGER",
-            TacticalRole.Striker => "STRIKER",
-            _ => player.Role.ToString().ToUpperInvariant()
-        };
-    }
+    private static string DescribeRoleLabel(FootballerState player) => player.Role switch
+    {
+        TacticalRole.Goalkeeper => "GOALKEEPER",
+        TacticalRole.CenterBack => "CENTRE-BACK",
+        TacticalRole.FullBack => player.ShirtNumber == 3 ? "LEFT-BACK" : player.ShirtNumber == 2 ? "RIGHT-BACK" : "FULL-BACK",
+        TacticalRole.DefensiveMidfielder => "DEF. MID",
+        TacticalRole.CentralMidfielder => "MIDFIELDER",
+        TacticalRole.Winger => player.ShirtNumber == 11 ? "LEFT WINGER" : player.ShirtNumber == 7 ? "RIGHT WINGER" : "WINGER",
+        TacticalRole.Striker => "STRIKER",
+        _ => "PLAYER"
+    };
 
     private readonly record struct CardView(
+        TeamId Team,
         int ShirtNumber,
-        string RoleLabel,
-        string TeamLabel,
-        Color TeamAccent,
-        float Stamina01,
+        string DisplayName,
+        string PositionCode,
         string Tag,
-        bool IsHuman)
-    {
-        public static CardView From(FootballerState player, string tag) => new(
-            player.ShirtNumber,
-            DescribeRoleLabel(player),
-            player.Team == TeamId.Home ? "HOME" : "AWAY",
-            player.Team == TeamId.Home ? HomeAccent : AwayAccent,
-            player.Stamina01,
-            tag,
-            tag == "YOU");
-    }
+        float Stamina01);
 }

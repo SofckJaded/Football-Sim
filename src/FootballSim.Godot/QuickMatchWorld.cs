@@ -21,7 +21,26 @@ public sealed record QuickMatchClubEntry(
     string Name,
     string ShortCode,
     float SquadOverall,
-    string TacticalStyle);
+    string TacticalStyle,
+    RgbColor PrimaryColor = default,
+    RgbColor SecondaryColor = default);
+
+/// <summary>
+/// Cached matchday summary for one Quick Match side (either a world club or the generic balanced team),
+/// used by the Matchday Lobby to render XI OVR, tactical identity, cohesion, and kit colours instantly.
+/// </summary>
+public sealed record QuickMatchSideSummary(
+    int ClubId,
+    int Tier,
+    string DivisionName,
+    string Name,
+    string ShortCode,
+    float XiOverall,
+    string TacticalName,
+    float TacticalCohesion01,
+    RgbColor PrimaryColor,
+    RgbColor SecondaryColor,
+    bool IsGeneric);
 
 /// <summary>
 /// Resolved teams handed from Quick Match Setup into <see cref="MatchClientNode"/>. Either side may be a
@@ -30,11 +49,47 @@ public sealed record QuickMatchClubEntry(
 /// </summary>
 public sealed class QuickMatchTeamSetup
 {
+    /// <summary>Default primary colour for the generic home side.</summary>
+    public static readonly RgbColor DefaultHomePrimary = new(44, 102, 196);
+
+    /// <summary>Default secondary colour for the generic home side.</summary>
+    public static readonly RgbColor DefaultHomeSecondary = new(235, 240, 246);
+
+    /// <summary>Default primary colour for the generic away side.</summary>
+    public static readonly RgbColor DefaultAwayPrimary = new(206, 66, 78);
+
+    /// <summary>Default secondary colour for the generic away side.</summary>
+    public static readonly RgbColor DefaultAwaySecondary = new(235, 240, 246);
+
+    /// <summary>Home world club id, or <see cref="QuickMatchWorld.GenericClubId"/> for the generic side.</summary>
+    public int HomeClubId { get; init; } = QuickMatchWorld.GenericClubId;
+
+    /// <summary>Away world club id, or <see cref="QuickMatchWorld.GenericClubId"/> for the generic side.</summary>
+    public int AwayClubId { get; init; } = QuickMatchWorld.GenericClubId;
+
     /// <summary>Home scoreboard display name.</summary>
     public string HomeName { get; init; } = "HOME";
 
     /// <summary>Away scoreboard display name.</summary>
     public string AwayName { get; init; } = "AWAY";
+
+    /// <summary>Home three-letter scoreboard code.</summary>
+    public string HomeShortCode { get; init; } = "HOM";
+
+    /// <summary>Away three-letter scoreboard code.</summary>
+    public string AwayShortCode { get; init; } = "AWY";
+
+    /// <summary>Home primary kit colour.</summary>
+    public RgbColor HomePrimaryColor { get; init; } = DefaultHomePrimary;
+
+    /// <summary>Home secondary/trim kit colour.</summary>
+    public RgbColor HomeSecondaryColor { get; init; } = DefaultHomeSecondary;
+
+    /// <summary>Away primary kit colour.</summary>
+    public RgbColor AwayPrimaryColor { get; init; } = DefaultAwayPrimary;
+
+    /// <summary>Away secondary/trim kit colour.</summary>
+    public RgbColor AwaySecondaryColor { get; init; } = DefaultAwaySecondary;
 
     /// <summary>Home engine tactical profile.</summary>
     public TeamTacticalProfile HomeProfile { get; init; } = TeamTacticalProfile.PossessionControl;
@@ -47,6 +102,9 @@ public sealed class QuickMatchTeamSetup
 
     /// <summary>Explicit away starting XI, or null for the engine's generic balanced squad.</summary>
     public IReadOnlyList<MatchPlayerSpec>? AwayLineup { get; init; }
+
+    /// <summary>Optional engine-player-id to surname map for world clubs (1..11 home, 12..22 away).</summary>
+    public IReadOnlyDictionary<int, string>? PlayerSurnames { get; init; }
 
     /// <summary>True when at least one side is a real world club (so the HUD should display club names).</summary>
     public bool HasWorldClubs => HomeLineup is not null || AwayLineup is not null;
@@ -68,11 +126,16 @@ public static class QuickMatchWorld
     private static WorldState? _world;
     private static string? _loadError;
     private static IReadOnlyList<QuickMatchDivisionEntry> _divisions = Array.Empty<QuickMatchDivisionEntry>();
+    private static IReadOnlyList<QuickMatchClubEntry> _allClubs = Array.Empty<QuickMatchClubEntry>();
     private static Dictionary<int, IReadOnlyList<QuickMatchClubEntry>> _clubsByTier = new();
     private static Dictionary<int, QuickMatchClubEntry> _clubsById = new();
+    private static readonly Dictionary<int, QuickMatchSideSummary> _sideSummaries = new();
 
     /// <summary>Divisions ordered by tier (1..6), empty if the world pack could not be loaded.</summary>
     public static IReadOnlyList<QuickMatchDivisionEntry> Divisions => _divisions;
+
+    /// <summary>All world clubs ordered by tier then pack order, empty if unavailable.</summary>
+    public static IReadOnlyList<QuickMatchClubEntry> AllClubs => _allClubs;
 
     /// <summary>
     /// Ensures the cached world is loaded. Returns false (with a human-readable error) if the data pack
@@ -121,7 +184,9 @@ public static class QuickMatchWorld
                     club.Name,
                     club.ShortCode,
                     ComputeSquadOverall(world, club),
-                    style);
+                    style,
+                    club.PrimaryColor,
+                    club.SecondaryColor);
 
                 byId[entry.ClubId] = entry;
                 if (!byTier.TryGetValue(entry.Tier, out List<QuickMatchClubEntry>? tierList))
@@ -134,15 +199,30 @@ public static class QuickMatchWorld
             }
 
             var frozenByTier = new Dictionary<int, IReadOnlyList<QuickMatchClubEntry>>(byTier.Count);
+            var allClubs = new List<QuickMatchClubEntry>(byId.Count);
+            for (int d = 0; d < divisions.Count; d++)
+            {
+                if (byTier.TryGetValue(divisions[d].Tier, out List<QuickMatchClubEntry>? list))
+                {
+                    frozenByTier[divisions[d].Tier] = list;
+                    allClubs.AddRange(list);
+                }
+            }
             foreach (KeyValuePair<int, List<QuickMatchClubEntry>> pair in byTier)
             {
-                frozenByTier[pair.Key] = pair.Value;
+                if (!frozenByTier.ContainsKey(pair.Key))
+                {
+                    frozenByTier[pair.Key] = pair.Value;
+                    allClubs.AddRange(pair.Value);
+                }
             }
 
             _world = world;
             _divisions = divisions;
+            _allClubs = allClubs;
             _clubsByTier = frozenByTier;
             _clubsById = byId;
+            _sideSummaries.Clear();
             error = string.Empty;
             return true;
         }
@@ -166,24 +246,83 @@ public static class QuickMatchWorld
             ? entry
             : null;
 
+    /// <summary>Returns the display name for <paramref name="tier"/>, or a concise fallback.</summary>
+    public static string FindDivisionName(int tier)
+    {
+        for (int i = 0; i < _divisions.Count; i++)
+        {
+            if (_divisions[i].Tier == tier)
+            {
+                return _divisions[i].Name;
+            }
+        }
+
+        return tier > 0 ? $"Division {tier}" : "Exhibition";
+    }
+
     /// <summary>
-    /// Formats a concise one-line summary for one side in Match Setup (tier, squad OVR, tactical style
-    /// and club-derived tactical cohesion).
+    /// Returns a cached matchday summary (XI OVR, tactical style, cohesion, kit colours) for
+    /// <paramref name="clubId"/> or for the generic balanced Home/Away side when <see cref="GenericClubId"/>.
     /// </summary>
-    public static string DescribeSide(string sideLabel, int clubId, bool isHome)
+    public static QuickMatchSideSummary GetSideSummary(int clubId, bool isHome)
     {
         if (_world is null || clubId <= GenericClubId || !_clubsById.TryGetValue(clubId, out QuickMatchClubEntry? entry))
         {
             TeamTacticalProfile fallback = isHome
                 ? TeamTacticalProfile.PossessionControl
                 : TeamTacticalProfile.DirectCounterattack;
-            return $"{sideLabel}: Default (Generic) · balanced attributes · {fallback.Name} (cohesion {fallback.TacticalCohesion01:F2})";
+            return new QuickMatchSideSummary(
+                GenericClubId,
+                0,
+                "Exhibition · Balanced XI",
+                isHome ? "Default Home" : "Default Away",
+                isHome ? "HOM" : "AWY",
+                70.0f,
+                fallback.Name,
+                fallback.TacticalCohesion01,
+                isHome ? QuickMatchTeamSetup.DefaultHomePrimary : QuickMatchTeamSetup.DefaultAwayPrimary,
+                isHome ? QuickMatchTeamSetup.DefaultHomeSecondary : QuickMatchTeamSetup.DefaultAwaySecondary,
+                IsGeneric: true);
+        }
+
+        if (_sideSummaries.TryGetValue(clubId, out QuickMatchSideSummary? cached))
+        {
+            return cached;
         }
 
         WorldClubMatchSide side = WorldMatchBridge.PrepareClubSide(_world, new ClubId(clubId));
         float xiOverall = ComputeLineupOverall(_world, side.ShirtPlayers);
-        return $"{sideLabel}: {entry.Name} · Div {entry.Tier} · XI OVR {xiOverall:0.0} · " +
-               $"{side.Profile.Name} (cohesion {side.Profile.TacticalCohesion01:F2})";
+        string shortCode = !string.IsNullOrWhiteSpace(entry.ShortCode) ? entry.ShortCode : (isHome ? "HOM" : "AWY");
+        var summary = new QuickMatchSideSummary(
+            entry.ClubId,
+            entry.Tier,
+            FindDivisionName(entry.Tier),
+            entry.Name,
+            shortCode,
+            xiOverall,
+            side.Profile.Name,
+            side.Profile.TacticalCohesion01,
+            entry.PrimaryColor,
+            entry.SecondaryColor,
+            IsGeneric: false);
+        _sideSummaries[clubId] = summary;
+        return summary;
+    }
+
+    /// <summary>
+    /// Formats a concise one-line summary for one side in Match Setup (tier, squad OVR, tactical style
+    /// and club-derived tactical cohesion).
+    /// </summary>
+    public static string DescribeSide(string sideLabel, int clubId, bool isHome)
+    {
+        QuickMatchSideSummary summary = GetSideSummary(clubId, isHome);
+        if (summary.IsGeneric)
+        {
+            return $"{sideLabel}: Default (Generic) · balanced attributes · {summary.TacticalName} (cohesion {summary.TacticalCohesion01:F2})";
+        }
+
+        return $"{sideLabel}: {summary.Name} · Div {summary.Tier} · XI OVR {summary.XiOverall:0.0} · " +
+               $"{summary.TacticalName} (cohesion {summary.TacticalCohesion01:F2})";
     }
 
     /// <summary>
@@ -204,14 +343,40 @@ public static class QuickMatchWorld
 
         if (homeSide is null && awaySide is null) return null;
 
+        var surnames = new Dictionary<int, string>(22);
+        if (homeSide is not null)
+        {
+            for (int i = 0; i < homeSide.ShirtPlayers.Count; i++)
+            {
+                surnames[i + 1] = _world.Players[homeSide.ShirtPlayers[i]].LastName.ToUpperInvariant();
+            }
+        }
+
+        if (awaySide is not null)
+        {
+            for (int i = 0; i < awaySide.ShirtPlayers.Count; i++)
+            {
+                surnames[12 + i] = _world.Players[awaySide.ShirtPlayers[i]].LastName.ToUpperInvariant();
+            }
+        }
+
         return new QuickMatchTeamSetup
         {
+            HomeClubId = homeSide?.ClubId.Value ?? GenericClubId,
+            AwayClubId = awaySide?.ClubId.Value ?? GenericClubId,
             HomeName = homeSide?.ClubName ?? "HOME",
             AwayName = awaySide?.ClubName ?? "AWAY",
+            HomeShortCode = homeSide is not null && !string.IsNullOrWhiteSpace(homeSide.ShortCode) ? homeSide.ShortCode : "HOM",
+            AwayShortCode = awaySide is not null && !string.IsNullOrWhiteSpace(awaySide.ShortCode) ? awaySide.ShortCode : "AWY",
+            HomePrimaryColor = homeSide?.PrimaryColor ?? QuickMatchTeamSetup.DefaultHomePrimary,
+            HomeSecondaryColor = homeSide?.SecondaryColor ?? QuickMatchTeamSetup.DefaultHomeSecondary,
+            AwayPrimaryColor = awaySide?.PrimaryColor ?? QuickMatchTeamSetup.DefaultAwayPrimary,
+            AwaySecondaryColor = awaySide?.SecondaryColor ?? QuickMatchTeamSetup.DefaultAwaySecondary,
             HomeProfile = homeSide?.Profile ?? TeamTacticalProfile.PossessionControl,
             AwayProfile = awaySide?.Profile ?? TeamTacticalProfile.DirectCounterattack,
             HomeLineup = homeSide?.Lineup,
-            AwayLineup = awaySide?.Lineup
+            AwayLineup = awaySide?.Lineup,
+            PlayerSurnames = surnames.Count > 0 ? surnames : null
         };
     }
 

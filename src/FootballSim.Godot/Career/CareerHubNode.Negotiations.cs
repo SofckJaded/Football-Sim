@@ -1,15 +1,28 @@
 using System;
-using Godot;
+using System.Collections.Generic;
+using FootballSim.GodotClient.Ui;
+using FootballSim.GodotClient.Ui.Widgets;
 using FootballSim.World.Career;
 using FootballSim.World.Core;
 using FootballSim.World.Simulation;
 using FootballSim.World.World;
+using Godot;
 
 namespace FootballSim.GodotClient;
 
 public partial class CareerHubNode
 {
+    private static readonly SquadRolePromise[] NegotiableRoles =
+    {
+        SquadRolePromise.YouthProspect,
+        SquadRolePromise.Rotation,
+        SquadRolePromise.FirstTeam,
+        SquadRolePromise.KeyPlayer
+    };
+
     private Control? _negotiationOverlay;
+    private VBoxContainer? _negotiationBox;
+    private LiquidGlassPanel? _negotiationPanel;
     private int _negotiationMessageId;
     private long _proposedWage;
     private int _proposedSeasons = 2;
@@ -17,50 +30,58 @@ public partial class CareerHubNode
     private string _negotiationFeedback = string.Empty;
 
     /// <summary>
-    /// Renders the Stage C4 summary and action buttons for a negotiable inbox offer
-    /// (<see cref="TransferOfferMessage"/> or <see cref="ContractRenewalMessage"/>).
+    /// Renders the summary and action buttons for a negotiable inbox offer inside the Inbox detail pane.
     /// </summary>
-    private void BuildNegotiableOfferActions(CareerInboxMessage message)
+    private void BuildNegotiableOfferActions(VBoxContainer parent, CareerInboxMessage message)
     {
         ContractNegotiationState state = _session.BeginNegotiation(message.Id);
-        string wageText = state.IsAmateur ? "Amateur (£0/wk)" : $"{state.CurrentClubWage:N0}/wk";
+        string wageText = state.IsAmateur ? "Amateur (£0/wk)" : $"£{state.CurrentClubWage:N0}/wk";
         string lengthText = state.CurrentClubSeasons == 1 ? "1 season" : $"{state.CurrentClubSeasons} seasons";
         string roleText = ContractNegotiationState.RoleLabel(state.CurrentClubRole);
 
-        CareerUi.InfoRow(_content, "Current Terms", $"{wageText}  ·  {lengthText}  ·  {roleText}");
+        CareerUi.KeyValueRow(parent, "Current Terms", $"{wageText}  ·  {lengthText}  ·  {roleText}", UiPalette.AccentPrimary, tabularValue: true, keyWidth: 120f);
         if (!string.IsNullOrEmpty(state.ClubPriorityTag))
         {
-            CareerUi.InfoRow(
-                _content,
+            CareerUi.KeyValueRow(
+                parent,
                 "Club Stance",
-                $"{state.ClubPriorityTag}  ·  Patience {state.Patience}%  ·  Round {state.Round}/{ContractNegotiationState.MaxRounds}");
+                $"{state.ClubPriorityTag}  ·  Patience {state.Patience}%  ·  Round {state.Round}/{ContractNegotiationState.MaxRounds}",
+                UiPalette.TextSecondary,
+                tabularValue: true,
+                keyWidth: 120f);
         }
 
-        HBoxContainer actions = CareerUi.Row(_content, separation: 10);
+        var actions = CareerUi.Row(parent, separation: 10);
         int capturedId = message.Id;
         string negotiateLabel = state.Round > 1
-            ? $"Resume Negotiations (Round {state.Round})"
+            ? $"Resume Negotiations (Rd {state.Round})"
             : "Enter Negotiations";
 
-        CareerUi.Button(
+        CareerUi.MakeButton(
             actions,
             negotiateLabel,
             () => OpenNegotiationModal(capturedId),
-            primary: true,
-            enabled: state.IsActive);
+            CareerButtonStyle.Primary,
+            iconName: "contract",
+            enabled: state.IsActive,
+            minHeight: 40f);
 
-        CareerUi.Button(
+        CareerUi.MakeButton(
             actions,
             "Accept As-Is",
-            () => AnswerOffer(capturedId, accept: true));
+            () => AnswerOffer(capturedId, accept: true),
+            CareerButtonStyle.Secondary,
+            minHeight: 40f);
 
-        CareerUi.Button(
+        CareerUi.MakeButton(
             actions,
             "Decline",
-            () => AnswerOffer(capturedId, accept: false));
+            () => AnswerOffer(capturedId, accept: false),
+            CareerButtonStyle.Danger,
+            minHeight: 40f);
     }
 
-    /// <summary>Opens the interactive contract negotiation modal for the given offer or renewal message.</summary>
+    /// <summary>Opens the broadcast contract negotiation modal for the given offer or renewal message.</summary>
     private void OpenNegotiationModal(int messageId)
     {
         ContractNegotiationState state = _session.BeginNegotiation(messageId);
@@ -77,23 +98,24 @@ public partial class CareerHubNode
     {
         if (_negotiationOverlay is not null)
         {
+            UiFocusManager.PopModal(_negotiationOverlay);
             _negotiationOverlay.QueueFree();
             _negotiationOverlay = null;
         }
+        _negotiationBox = null;
+        _negotiationPanel = null;
         _negotiationMessageId = 0;
         _negotiationFeedback = string.Empty;
     }
 
     private void RebuildNegotiationModal()
     {
-        if (_negotiationOverlay is not null)
-        {
-            _negotiationOverlay.QueueFree();
-            _negotiationOverlay = null;
-        }
-
         CareerInboxMessage? message = _session.Inbox.Get(_negotiationMessageId);
-        if (message is null) return;
+        if (message is null)
+        {
+            CloseNegotiationModal();
+            return;
+        }
 
         ContractNegotiationState state = _session.BeginNegotiation(_negotiationMessageId);
         ClubId clubId = message switch
@@ -106,241 +128,285 @@ public partial class CareerHubNode
         string clubTitle = club is not null ? $"{club.Name} (Tier {club.Tier})" : ClubName(clubId);
         string kindLabel = message is ContractRenewalMessage ? "CONTRACT RENEWAL" : "CONTRACT NEGOTIATION";
 
-        _negotiationOverlay = CreateOverlay(out VBoxContainer box);
+        bool isNewModal =
+            _negotiationOverlay is null ||
+            !GodotObject.IsInstanceValid(_negotiationOverlay) ||
+            _negotiationBox is null ||
+            !GodotObject.IsInstanceValid(_negotiationBox) ||
+            _negotiationPanel is null ||
+            !GodotObject.IsInstanceValid(_negotiationPanel);
 
-        // Header + priority tag + round status.
-        CareerUi.Heading(box, $"{kindLabel} — {clubTitle}", 17);
+        if (isNewModal)
+        {
+            _negotiationOverlay = CreateModalOverlay(out _negotiationBox, out _negotiationPanel, minWidth: 700f);
+        }
+        else
+        {
+            // Rebuild content in place while keeping the modal pushed on UiFocusManager to prevent focus flicker.
+            CareerUi.Clear(_negotiationBox!);
+        }
+
+        VBoxContainer box = _negotiationBox!;
+        LiquidGlassPanel panel = _negotiationPanel!;
+        if (club is not null)
+        {
+            panel.SetAccentTints(
+                UiPalette.FromRgb(club.PrimaryColor),
+                UiPalette.FromRgb(club.SecondaryColor),
+                washStrength: 0.16f,
+                topStripePx: 2f);
+        }
+        else
+        {
+            panel.SetAccentTints(UiPalette.AccentPrimary, UiPalette.AccentGold, washStrength: 0.14f, topStripePx: 2f);
+        }
+
+        // Header with Club Crest, Title, Status pill, and Club Stance.
+        var headerRow = CareerUi.Row(box, separation: 14);
+        headerRow.Alignment = BoxContainer.AlignmentMode.Center;
+        headerRow.AddChild(CareerUi.MakeClubBadge(club, 48));
+
+        var titleCol = CareerUi.Column(headerRow, separation: 4);
+        var titleLbl = new Label { Text = $"{kindLabel} — {clubTitle.ToUpperInvariant()}" };
+        UiTheme.ApplyDisplayFont(titleLbl, 24);
+        titleLbl.AddThemeColorOverride("font_color", UiPalette.TextPrimary);
+        titleCol.AddChild(titleLbl);
+
         string statusBadge = state.Status switch
         {
             NegotiationStatus.FinalOffer => "FINAL OFFER",
             NegotiationStatus.Accepted => "DEAL AGREED",
             NegotiationStatus.Collapsed => "TALKS COLLAPSED",
-            _ => $"Round {state.Round} of {ContractNegotiationState.MaxRounds}"
+            _ => $"ROUND {state.Round} OF {ContractNegotiationState.MaxRounds}"
         };
         Color statusColor = state.Status switch
         {
-            NegotiationStatus.FinalOffer => CareerUi.WarnColor,
-            NegotiationStatus.Accepted => CareerUi.GoodColor,
-            NegotiationStatus.Collapsed => CareerUi.WarnColor,
-            _ => CareerUi.Accent
+            NegotiationStatus.FinalOffer => UiPalette.SemanticWarn,
+            NegotiationStatus.Accepted => UiPalette.SemanticGood,
+            NegotiationStatus.Collapsed => UiPalette.SemanticDanger,
+            _ => UiPalette.AccentPrimary
         };
-        CareerUi.Paragraph(
-            box,
-            $"{statusBadge}   ·   Club Stance: {state.ClubPriorityTag}",
-            13,
-            statusColor);
 
-        // Patience meter with mood label.
-        BuildPatienceBar(box, state.Patience);
+        var pills = CareerUi.Row(titleCol, separation: 8);
+        pills.AddChild(CareerUi.MakePill(statusBadge, statusColor, UiPalette.SurfacePressed, UiPalette.WithAlpha(statusColor, 0.55f), tabular: true));
+        if (!string.IsNullOrEmpty(state.ClubPriorityTag))
+        {
+            pills.AddChild(CareerUi.MakePill($"STANCE: {state.ClubPriorityTag.ToUpperInvariant()}", UiPalette.TextSecondary, UiPalette.SurfacePressed, UiPalette.BorderStrong));
+        }
+
+        // Segmented Club Patience Meter.
+        int clampedPatience = Math.Clamp(state.Patience, 0, 100);
+        string mood = clampedPatience switch
+        {
+            >= 70 => "Eager",
+            >= 45 => "Open",
+            >= 21 => "Cautious",
+            > 0 => "Final Warning",
+            _ => "Out of Patience"
+        };
+        var patienceBar = new StatBar
+        {
+            Title = $"Club Patience ({mood})",
+            MinValue = 0f,
+            MaxValue = 100f,
+            Value = clampedPatience,
+            ValueFormat = "0'%'",
+            Segments = 10,
+            BarHeight = 10f
+        };
+        box.AddChild(patienceBar);
 
         // Club's latest response quote.
         if (!string.IsNullOrEmpty(state.LastClubReply))
         {
-            var quotePanel = new PanelContainer();
-            var quoteStyle = new StyleBoxFlat
-            {
-                BgColor = new Color(0.08f, 0.14f, 0.10f, 0.95f),
-                BorderColor = new Color(0.22f, 0.45f, 0.30f),
-                BorderWidthLeft = 3,
-                BorderWidthTop = 1,
-                BorderWidthRight = 1,
-                BorderWidthBottom = 1,
-                ContentMarginLeft = 12,
-                ContentMarginRight = 12,
-                ContentMarginTop = 8,
-                ContentMarginBottom = 8
-            };
-            quoteStyle.SetCornerRadiusAll(8);
+            var quotePanel = new PanelContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+            StyleBoxFlat quoteStyle = (StyleBoxFlat)UiTheme.ElevatedCard().Duplicate();
+            quoteStyle.BorderWidthLeft = 3;
+            quoteStyle.BorderColor = UiPalette.AccentPrimary;
             quotePanel.AddThemeStyleboxOverride("panel", quoteStyle);
             box.AddChild(quotePanel);
-            CareerUi.Paragraph(quotePanel, state.LastClubReply, 13, CareerUi.TextColor);
+            CareerUi.BodyText(quotePanel, $"\"{state.LastClubReply}\"", 13, UiPalette.TextPrimary);
         }
 
         // Current terms on the table.
-        string currentWage = state.IsAmateur ? "Amateur (£0/wk)" : $"{state.CurrentClubWage:N0}/wk";
+        string currentWage = state.IsAmateur ? "Amateur (£0/wk)" : $"£{state.CurrentClubWage:N0}/wk";
         string currentLength = state.CurrentClubSeasons == 1 ? "1 season" : $"{state.CurrentClubSeasons} seasons";
-        CareerUi.InfoRow(
+        CareerUi.KeyValueRow(
             box,
             "On the Table",
             $"{currentWage}   ·   {currentLength}   ·   {ContractNegotiationState.RoleLabel(state.CurrentClubRole)}",
-            labelWidth: 130f);
+            UiPalette.AccentGold,
+            tabularValue: true,
+            keyWidth: 120f);
 
-        box.AddChild(new HSeparator());
+        Control? initialFocus = null;
 
         if (state.IsActive)
         {
-            // Interactive proposal controls.
-            CareerUi.Heading(box, "YOUR PROPOSAL", 14);
-
-            // Quick-pitch strategy presets so negotiations feel fun and tactical in one click.
-            HBoxContainer presetRow = CareerUi.Row(box, separation: 6);
-            var presetLabel = new Label
+            // Quick-Pitch tactical presets.
+            var presetRow = CareerUi.Row(box, separation: 8);
+            presetRow.Alignment = BoxContainer.AlignmentMode.Center;
+            var presetLbl = new Label
             {
-                Text = "Quick Pitch",
-                CustomMinimumSize = new Vector2(130f, 0f),
+                Text = "QUICK PITCH",
+                CustomMinimumSize = new Vector2(110f, 0f),
                 VerticalAlignment = VerticalAlignment.Center
             };
-            presetLabel.AddThemeFontSizeOverride("font_size", 13);
-            presetLabel.AddThemeColorOverride("font_color", CareerUi.MutedColor);
-            presetRow.AddChild(presetLabel);
+            UiTheme.ApplyDisplayFont(presetLbl, 13);
+            presetLbl.AddThemeColorOverride("font_color", UiPalette.TextSecondary);
+            presetRow.AddChild(presetLbl);
 
             long baseStep = Math.Max(25L, state.WageStep);
             if (!state.IsAmateur)
             {
-                CareerUi.Button(presetRow, "Push Wage", () =>
+                CareerUi.MakeButton(presetRow, "Push Wage", () =>
                 {
                     _proposedWage = state.CurrentClubWage + baseStep * 2;
                     _proposedSeasons = state.CurrentClubSeasons;
                     _proposedRole = state.CurrentClubRole;
                     RebuildNegotiationModal();
-                });
+                }, CareerButtonStyle.Ghost, minHeight: 30f);
             }
 
             if (state.CurrentClubRole < SquadRolePromise.KeyPlayer)
             {
                 SquadRolePromise nextRole = state.CurrentClubRole + 1;
-                CareerUi.Button(presetRow, "Trade for Role", () =>
+                CareerUi.MakeButton(presetRow, "Trade for Role", () =>
                 {
                     _proposedWage = state.IsAmateur ? 0L : Math.Max(baseStep, state.CurrentClubWage - baseStep);
                     _proposedSeasons = Math.Min(ContractNegotiationEngine.AbsoluteMaxSeasons, Math.Max(state.CurrentClubSeasons, state.PreferredMaxSeasons));
                     _proposedRole = nextRole;
                     RebuildNegotiationModal();
-                });
+                }, CareerButtonStyle.Ghost, minHeight: 30f);
             }
 
-            CareerUi.Button(presetRow, "Short Deal (1 yr)", () =>
+            CareerUi.MakeButton(presetRow, "Short Deal (1 yr)", () =>
             {
                 _proposedWage = state.CurrentClubWage;
                 _proposedSeasons = 1;
                 _proposedRole = state.CurrentClubRole;
                 RebuildNegotiationModal();
-            });
+            }, CareerButtonStyle.Ghost, minHeight: 30f);
 
             if (!state.IsAmateur)
             {
-                CareerUi.Button(presetRow, "Long-Term + Raise", () =>
+                CareerUi.MakeButton(presetRow, "Long-Term + Raise", () =>
                 {
                     _proposedWage = state.CurrentClubWage + baseStep;
                     _proposedSeasons = Math.Min(ContractNegotiationEngine.AbsoluteMaxSeasons, Math.Max(state.CurrentClubSeasons + 1, 3));
                     _proposedRole = state.CurrentClubRole;
                     RebuildNegotiationModal();
-                });
+                }, CareerButtonStyle.Ghost, minHeight: 30f);
             }
 
-            // 1. Weekly Wage control (or clean Amateur banner).
+            // 1. Wage CycleSelector (D-pad Left/Right friendly) or Amateur banner.
             if (state.IsAmateur)
             {
-                CareerUi.InfoRow(
+                CareerUi.KeyValueRow(
                     box,
                     "Weekly Wage",
                     "Amateur (£0/wk — Expenses Only) · Focus on Length & Squad Role",
-                    labelWidth: 130f);
+                    UiPalette.TextSecondary,
+                    keyWidth: 120f);
             }
             else
             {
                 long step = Math.Max(25L, state.WageStep);
-                long pctStep = Math.Max(step, RoundToWageStep((long)Math.Round(Math.Max(state.CurrentClubWage, step) * 0.10), step));
-                string diffTag = _proposedWage == state.CurrentClubWage
-                    ? " (matches offer)"
-                    : _proposedWage > state.CurrentClubWage
-                        ? $" (+{_proposedWage - state.CurrentClubWage:N0})"
-                        : $" (-{state.CurrentClubWage - _proposedWage:N0} discount)";
-
-                CareerUi.InfoRow(box, "Weekly Wage", $"{_proposedWage:N0}/wk{diffTag}", labelWidth: 130f);
-
-                HBoxContainer wageRow = CareerUi.Row(box, separation: 6);
-                CareerUi.Button(wageRow, $"-{pctStep:N0}", () => AdjustProposedWage(-pctStep, step));
-                CareerUi.Button(wageRow, $"-{step:N0}", () => AdjustProposedWage(-step, step));
-                CareerUi.Button(wageRow, "Match Club", () =>
+                var wageValues = BuildWageStepperOptions(state.CurrentClubWage, _proposedWage, step);
+                var wageOptions = new List<CycleOption>(wageValues.Count);
+                int wageIdx = 0;
+                for (int i = 0; i < wageValues.Count; i++)
                 {
-                    _proposedWage = state.CurrentClubWage;
+                    long w = wageValues[i];
+                    if (w == _proposedWage) wageIdx = i;
+                    string delta = w == state.CurrentClubWage
+                        ? "Matches offer"
+                        : w > state.CurrentClubWage
+                            ? $"+£{w - state.CurrentClubWage:N0} above offer"
+                            : $"-£{state.CurrentClubWage - w:N0} discount";
+                    wageOptions.Add(new CycleOption($"£{w:N0}/wk", delta));
+                }
+
+                var wageSelector = new CycleSelector { Caption = "Weekly Wage", WrapAround = false };
+                wageSelector.SetItems(wageOptions, wageIdx);
+                wageSelector.SelectedIndexChanged += idx =>
+                {
+                    _proposedWage = wageValues[Math.Clamp(idx, 0, wageValues.Count - 1)];
                     RebuildNegotiationModal();
-                });
-                CareerUi.Button(wageRow, $"+{step:N0}", () => AdjustProposedWage(step, step));
-                CareerUi.Button(wageRow, $"+{pctStep:N0}", () => AdjustProposedWage(pctStep, step));
+                };
+                box.AddChild(wageSelector);
+                initialFocus ??= wageSelector;
             }
 
-            // 2. Contract Length pills (1..5 seasons).
-            HBoxContainer lengthRow = CareerUi.Row(box, separation: 6);
-            var lengthLabel = new Label
-            {
-                Text = "Contract Length",
-                CustomMinimumSize = new Vector2(130f, 0f),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            lengthLabel.AddThemeFontSizeOverride("font_size", 13);
-            lengthLabel.AddThemeColorOverride("font_color", CareerUi.MutedColor);
-            lengthRow.AddChild(lengthLabel);
-
+            // 2. Contract Length CycleSelector (1..5 seasons).
+            var lengthOptions = new List<CycleOption>();
+            int lengthIdx = 0;
             for (int yr = ContractNegotiationEngine.AbsoluteMinSeasons; yr <= ContractNegotiationEngine.AbsoluteMaxSeasons; yr++)
             {
-                int capturedYr = yr;
-                CareerUi.Button(
-                    lengthRow,
-                    yr == 1 ? "1 yr" : $"{yr} yrs",
-                    () =>
-                    {
-                        _proposedSeasons = capturedYr;
-                        RebuildNegotiationModal();
-                    },
-                    primary: _proposedSeasons == capturedYr);
+                string lbl = yr == 1 ? "1 Season" : $"{yr} Seasons";
+                string sub = yr == state.CurrentClubSeasons ? "Matches offer" : string.Empty;
+                if (yr == _proposedSeasons) lengthIdx = lengthOptions.Count;
+                lengthOptions.Add(new CycleOption(lbl, sub));
             }
-
-            // 3. Squad Role Promise pills.
-            HBoxContainer roleRow = CareerUi.Row(box, separation: 6);
-            var roleLabel = new Label
+            var lengthSelector = new CycleSelector { Caption = "Contract Length", WrapAround = false };
+            lengthSelector.SetItems(lengthOptions, lengthIdx);
+            lengthSelector.SelectedIndexChanged += idx =>
             {
-                Text = "Squad Role",
-                CustomMinimumSize = new Vector2(130f, 0f),
-                VerticalAlignment = VerticalAlignment.Center
+                _proposedSeasons = ContractNegotiationEngine.AbsoluteMinSeasons + idx;
+                RebuildNegotiationModal();
             };
-            roleLabel.AddThemeFontSizeOverride("font_size", 13);
-            roleLabel.AddThemeColorOverride("font_color", CareerUi.MutedColor);
-            roleRow.AddChild(roleLabel);
+            box.AddChild(lengthSelector);
+            initialFocus ??= lengthSelector;
 
-            SquadRolePromise[] roles =
+            // 3. Squad Role CycleSelector.
+            var roleOptions = new List<CycleOption>(NegotiableRoles.Length);
+            int roleIdx = 0;
+            for (int i = 0; i < NegotiableRoles.Length; i++)
             {
-                SquadRolePromise.YouthProspect,
-                SquadRolePromise.Rotation,
-                SquadRolePromise.FirstTeam,
-                SquadRolePromise.KeyPlayer
-            };
-            for (int i = 0; i < roles.Length; i++)
-            {
-                SquadRolePromise capturedRole = roles[i];
-                CareerUi.Button(
-                    roleRow,
-                    ContractNegotiationState.RoleLabel(capturedRole),
-                    () =>
-                    {
-                        _proposedRole = capturedRole;
-                        RebuildNegotiationModal();
-                    },
-                    primary: _proposedRole == capturedRole);
+                SquadRolePromise role = NegotiableRoles[i];
+                if (role == _proposedRole) roleIdx = i;
+                string sub = role == state.CurrentClubRole ? "Matches offer" : string.Empty;
+                roleOptions.Add(new CycleOption(ContractNegotiationState.RoleLabel(role), sub));
             }
+            var roleSelector = new CycleSelector { Caption = "Squad Role", WrapAround = false };
+            roleSelector.SetItems(roleOptions, roleIdx);
+            roleSelector.SelectedIndexChanged += idx =>
+            {
+                _proposedRole = NegotiableRoles[Math.Clamp(idx, 0, NegotiableRoles.Length - 1)];
+                RebuildNegotiationModal();
+            };
+            box.AddChild(roleSelector);
 
-            // 4. Live Agent Intuition preview bar (zero RNG).
+            // 4. Live Agent Intuition Read (zero RNG).
             ProposalPreview preview = _session.PreviewCounterOffer(
                 _negotiationMessageId, _proposedWage, _proposedSeasons, _proposedRole);
             Color previewColor = preview.Tone switch
             {
-                ProposalTone.LikelyAccepted => CareerUi.GoodColor,
-                ProposalTone.FairCounter => CareerUi.Accent,
-                ProposalTone.AmbitiousPush => new Color(0.95f, 0.80f, 0.42f),
-                _ => CareerUi.WarnColor
+                ProposalTone.LikelyAccepted => UiPalette.SemanticGood,
+                ProposalTone.FairCounter => UiPalette.AccentPrimary,
+                ProposalTone.AmbitiousPush => UiPalette.AccentGold,
+                _ => UiPalette.SemanticDanger
             };
-            CareerUi.Paragraph(box, $"Agent Read: [{preview.Label}]  {preview.Hint}", 12, previewColor);
+
+            var readRow = CareerUi.Row(box, separation: 8);
+            readRow.Alignment = BoxContainer.AlignmentMode.Center;
+            readRow.AddChild(CareerUi.MakePill(
+                $"AGENT READ: {preview.Label.ToUpperInvariant()}",
+                previewColor,
+                UiPalette.SurfacePressed,
+                UiPalette.WithAlpha(previewColor, 0.55f)));
+            CareerUi.BodyText(readRow, preview.Hint, 12, previewColor);
         }
 
         if (!string.IsNullOrEmpty(_negotiationFeedback))
         {
-            CareerUi.Paragraph(box, _negotiationFeedback, 12, CareerUi.Accent);
+            CareerUi.BodyText(box, _negotiationFeedback, 13, UiPalette.AccentPrimary, bold: true);
         }
 
-        box.AddChild(new HSeparator());
-
         // Bottom actions.
-        HBoxContainer footer = CareerUi.Row(box, separation: 10);
+        var footerRow = CareerUi.Row(box, separation: 10);
+        footerRow.Alignment = BoxContainer.AlignmentMode.End;
+
         if (state.IsActive)
         {
             bool proposalMatchesTable =
@@ -348,48 +414,93 @@ public partial class CareerHubNode
                 _proposedSeasons == state.CurrentClubSeasons &&
                 _proposedRole == state.CurrentClubRole;
 
-            CareerUi.Button(
-                footer,
-                "Accept Current Terms",
-                AcceptNegotiationTerms,
-                primary: proposalMatchesTable);
-
-            CareerUi.Button(
-                footer,
-                "Submit Counter-Offer",
-                SubmitNegotiationCounter,
-                primary: !proposalMatchesTable,
-                enabled: !proposalMatchesTable);
-
-            CareerUi.Button(footer, "Walk Away", WalkAwayNegotiation);
-            CareerUi.Button(footer, "Pause & Close", () =>
+            CareerUi.MakeButton(footerRow, "Pause & Close", () =>
             {
                 CloseNegotiationModal();
                 Refresh();
-            });
+            }, CareerButtonStyle.Ghost, minHeight: 38f);
+
+            CareerUi.MakeButton(footerRow, "Walk Away", WalkAwayNegotiation, CareerButtonStyle.Danger, minHeight: 38f);
+
+            Button acceptBtn = CareerUi.MakeButton(
+                footerRow,
+                "Accept Current Terms",
+                AcceptNegotiationTerms,
+                proposalMatchesTable ? CareerButtonStyle.Primary : CareerButtonStyle.Secondary,
+                minHeight: 38f);
+
+            Button counterBtn = CareerUi.MakeButton(
+                footerRow,
+                "Submit Counter-Offer",
+                SubmitNegotiationCounter,
+                !proposalMatchesTable ? CareerButtonStyle.Primary : CareerButtonStyle.Secondary,
+                enabled: !proposalMatchesTable,
+                minHeight: 38f);
+
+            initialFocus ??= proposalMatchesTable ? acceptBtn : counterBtn;
         }
         else
         {
-            CareerUi.Button(footer, "Close", () =>
+            Button closeBtn = CareerUi.MakeButton(footerRow, "Close", () =>
             {
                 CloseNegotiationModal();
                 Refresh();
-            }, primary: true);
+            }, CareerButtonStyle.Primary, minHeight: 38f);
+            initialFocus = closeBtn;
+        }
+
+        var hintBar = new FooterHintBar();
+        hintBar.SetCompactModalStyle(horizontalPadding: 4, centerHints: false);
+        hintBar.SetHints(
+            new FooterHintItem(InputPromptGlyph.Navigate, "Adjust Terms"),
+            new FooterHintItem(InputPromptGlyph.Accept, "Select"),
+            new FooterHintItem(InputPromptGlyph.Cancel, "Close"));
+        box.AddChild(hintBar);
+
+        if (isNewModal)
+        {
+            UiFocusManager.PushModal(_negotiationOverlay!, initialFocus);
+        }
+        else
+        {
+            Control? focusTarget = initialFocus ?? UiFocusManager.FindFirstFocusable(_negotiationOverlay!);
+            if (focusTarget is not null)
+            {
+                Callable.From(() =>
+                {
+                    if (GodotObject.IsInstanceValid(focusTarget) &&
+                        focusTarget.IsInsideTree() &&
+                        focusTarget.IsVisibleInTree())
+                    {
+                        focusTarget.GrabFocus();
+                    }
+                }).CallDeferred();
+            }
         }
     }
 
-    private void AdjustProposedWage(long delta, long step)
+    private static List<long> BuildWageStepperOptions(long tableWage, long proposedWage, long step)
     {
-        long next = Math.Max(0L, _proposedWage + delta);
-        _proposedWage = RoundToWageStep(next, step);
-        RebuildNegotiationModal();
-    }
+        long minWage = Math.Max(step, tableWage - step * 4);
+        long maxWage = Math.Max(tableWage + step * 10, proposedWage + step * 2);
 
-    private static long RoundToWageStep(long value, long step)
-    {
-        if (value <= 0L) return 0L;
-        if (step <= 1L) return value;
-        return (long)Math.Round((double)value / step) * step;
+        var values = new List<long>();
+        for (long w = minWage; w <= maxWage; w += step)
+        {
+            values.Add(w);
+        }
+
+        if (!values.Contains(tableWage))
+        {
+            values.Add(tableWage);
+        }
+        if (!values.Contains(proposedWage) && proposedWage >= 0)
+        {
+            values.Add(proposedWage);
+        }
+
+        values.Sort();
+        return values;
     }
 
     private void AcceptNegotiationTerms()
@@ -431,7 +542,6 @@ public partial class CareerHubNode
                 return;
             }
 
-            // Sync sliders/pills to the club's updated counter so the player can iterate smoothly.
             _proposedWage = result.State.CurrentClubWage;
             _proposedSeasons = result.State.CurrentClubSeasons;
             _proposedRole = result.State.CurrentClubRole;
@@ -441,7 +551,7 @@ public partial class CareerHubNode
             Autosave();
             RebuildNegotiationModal();
         }
-        catch (Exception exception) when (exception is InvalidOperationException or System.Collections.Generic.KeyNotFoundException)
+        catch (Exception exception) when (exception is InvalidOperationException or KeyNotFoundException)
         {
             _negotiationFeedback = exception.Message;
             RebuildNegotiationModal();
@@ -459,64 +569,18 @@ public partial class CareerHubNode
         Refresh();
     }
 
-    private static void BuildPatienceBar(VBoxContainer parent, int patience)
-    {
-        int clamped = Math.Clamp(patience, 0, 100);
-        string mood = clamped switch
-        {
-            >= 70 => "Eager",
-            >= 45 => "Open",
-            >= 21 => "Cautious",
-            > 0 => "Final Warning",
-            _ => "Out of Patience"
-        };
-        Color barColor = clamped switch
-        {
-            >= 60 => CareerUi.GoodColor,
-            >= 30 => new Color(0.95f, 0.78f, 0.35f),
-            _ => CareerUi.WarnColor
-        };
-
-        HBoxContainer row = CareerUi.Row(parent, separation: 10);
-        var label = new Label
-        {
-            Text = $"Club Patience: {clamped}% ({mood})",
-            CustomMinimumSize = new Vector2(220f, 0f),
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        label.AddThemeFontSizeOverride("font_size", 12);
-        label.AddThemeColorOverride("font_color", barColor);
-        row.AddChild(label);
-
-        var bar = new ProgressBar
-        {
-            MinValue = 0,
-            MaxValue = 100,
-            Value = clamped,
-            ShowPercentage = false,
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            CustomMinimumSize = new Vector2(180f, 14f)
-        };
-        var fillStyle = new StyleBoxFlat { BgColor = barColor };
-        fillStyle.SetCornerRadiusAll(5);
-        bar.AddThemeStyleboxOverride("fill", fillStyle);
-        row.AddChild(bar);
-    }
-
-    /// <summary>
-    /// Adds a concise contract &amp; lifetime earnings summary row in the Player tab.
-    /// </summary>
-    private void BuildContractSummarySection()
+    /// <summary>Adds a concise contract &amp; lifetime earnings summary inside the Player tab.</summary>
+    private void BuildContractSummarySection(VBoxContainer parent)
     {
         var human = _session.HumanPlayer;
         string role = ContractNegotiationState.RoleLabel(human.Contract.RolePromise);
         string contractText = human.ClubId.IsValid
             ? (human.Contract.WeeklyWage > 0L
-                ? $"{human.Contract.WeeklyWage:N0}/wk  ·  {role}  ·  ends S{human.Contract.EndSeason}"
+                ? $"£{human.Contract.WeeklyWage:N0}/wk  ·  {role}  ·  ends S{human.Contract.EndSeason}"
                 : $"Amateur (£0/wk)  ·  {role}  ·  ends S{human.Contract.EndSeason}")
             : "Unattached (Free Agent)";
 
-        CareerUi.InfoRow(_content, "Contract", contractText);
-        CareerUi.InfoRow(_content, "Lifetime Earnings", $"£{_session.LifetimeEarnings:N0}");
+        CareerUi.KeyValueRow(parent, "Contract", contractText, UiPalette.TextPrimary, tabularValue: true, keyWidth: 124f);
+        CareerUi.KeyValueRow(parent, "Lifetime Earnings", $"£{_session.LifetimeEarnings:N0}", UiPalette.AccentGold, tabularValue: true, keyWidth: 124f);
     }
 }

@@ -1,19 +1,27 @@
 using System;
 using System.Collections.Generic;
-using Godot;
 using FootballSim;
+using FootballSim.Core;
+using FootballSim.GodotClient.Ui;
+using FootballSim.GodotClient.Ui.Widgets;
 using FootballSim.Scenarios;
 using FootballSim.Training;
+using FootballSim.World.Career;
+using FootballSim.World.Data;
+using FootballSim.World.Simulation;
+using FootballSim.World.World;
+using Godot;
 
 namespace FootballSim.GodotClient;
 
 /// <summary>
-/// Start-up menu: Match (position + half length), Practice (drills), Settings (resolution plus
-/// keyboard and gamepad bindings), Help (read-only controls reference) and Exit.
+/// Start-up broadcast menu built on the Modern Broadcast Slate design system (<c>Ui/</c>):
+/// split-screen Main Menu with contextual preview card, Practice &amp; Drills, 3-tab Settings,
+/// Controls &amp; Help, and Match Setup (bridged cleanly with <see cref="CycleSelector"/> until Stage U3).
 /// </summary>
 public partial class MainMenuNode : Control
 {
-    private enum Page
+    internal enum Page
     {
         Main,
         MatchSetup,
@@ -22,17 +30,31 @@ public partial class MainMenuNode : Control
         Help
     }
 
-    private enum SettingsTab
+    internal enum SettingsTab
     {
+        DisplayAndHud,
         Keyboard,
         Gamepad
     }
 
-    private enum HelpTab
+    internal enum HelpTab
     {
         Gamepad,
         Keyboard,
-        MatchAndDebug
+        MatchGuide,
+        DebugShortcuts
+    }
+
+    private enum MainPreviewKind
+    {
+        ContinueCareer,
+        QuickMatch,
+        CareerMode,
+        Practice,
+        Settings,
+        Help,
+        DebugScenarios,
+        Quit
     }
 
     /// <summary>Display order of the persisted pitch detail tiers in Settings.</summary>
@@ -43,41 +65,85 @@ public partial class MainMenuNode : Control
         PitchQuality.High
     };
 
-    private readonly Color _accent = new(0.34f, 0.86f, 0.50f);
-    private readonly Color _textColor = new(0.90f, 0.96f, 0.90f);
-    private readonly Color _mutedColor = new(0.60f, 0.71f, 0.62f);
-
+    private BroadcastBackdrop _backdrop = null!;
+    private MarginContainer _bodyMargin = null!;
     private VBoxContainer _pageHost = null!;
-    private ScrollContainer? _helpScroll;
+    private FooterHintBar _footerHintBar = null!;
+    private ConfirmModal _confirmModal = null!;
+
+    // Rebind capture modal (pushed onto UiFocusManager while awaiting a key or gamepad input).
+    private Control _captureOverlay = null!;
+    private Label _captureTitle = null!;
+    private Label _captureSubtitle = null!;
+    private Label _captureHint = null!;
+    private Button _captureCancelButton = null!;
+
+    // Main-menu contextual preview host.
+    private LiquidGlassPanel? _showcasePanel;
+    private VBoxContainer? _previewHost;
+    private MainPreviewKind _activePreview = MainPreviewKind.QuickMatch;
+
+    // Active page & tab state.
     private Page _page = Page.Main;
-    private SettingsTab _settingsTab = SettingsTab.Keyboard;
+    private SettingsTab _settingsTab = SettingsTab.DisplayAndHud;
     private HelpTab _helpTab = HelpTab.Gamepad;
     private ControlAction? _awaitingBinding;
     private GamepadAction? _awaitingGamepadBinding;
+
+    // Tracked tabs & nav buttons for programmatic verification and focus management.
+    private TabRail? _activeTabRail;
+    private Button? _debugScenarioButton;
+    private Action? _pendingConfirmAction;
+
+    /// <summary>Current active page (exposed for headless UI verification).</summary>
+    internal Page CurrentPage => _page;
+
+    /// <summary>Current active Settings tab (exposed for headless UI verification).</summary>
+    internal SettingsTab CurrentSettingsTab => _settingsTab;
+
+    /// <summary>Current active Help tab (exposed for headless UI verification).</summary>
+    internal HelpTab CurrentHelpTab => _helpTab;
+
+    /// <summary>Active <see cref="TabRail"/> on Settings or Help pages (exposed for verification).</summary>
+    internal TabRail? ActiveTabRail => _activeTabRail;
+
+    /// <summary>Whether the Developer Utility Strip button is currently mounted on Main Menu.</summary>
+    internal bool HasVisibleDebugScenarioButton =>
+        _debugScenarioButton is not null &&
+        GodotObject.IsInstanceValid(_debugScenarioButton) &&
+        _debugScenarioButton.IsVisibleInTree();
+
+    /// <summary>Shared confirmation modal (exposed for headless UI verification).</summary>
+    internal ConfirmModal SharedConfirmModal => _confirmModal;
 
     public override void _Ready()
     {
         GameSettings.Load();
         GameSettings.ApplyResolution();
-        EnsureGamepadMenuActions();
+        UiInputRouter.EnsureUiActionsRegistered();
+        UiTheme.ApplyTo(this);
 
         BuildChrome();
-        ShowMainMenu();
+        if (GameSession.OpenMatchSetupOnMenuLoad)
+        {
+            GameSession.OpenMatchSetupOnMenuLoad = false;
+            ShowMatchSetup();
+        }
+        else
+        {
+            ShowMainMenu();
+        }
     }
 
-    public override void _Process(double delta)
+    public override void _EnterTree()
     {
-        if (_page != Page.Help || _helpScroll is null || !GodotObject.IsInstanceValid(_helpScroll))
-            return;
+        InputDeviceTracker.DeviceChanged += OnInputDeviceChanged;
+    }
 
-        int padId = GamepadBindings.PrimaryDeviceId;
-        if (padId < 0) return;
-
-        float rsY = Godot.Input.GetJoyAxis(padId, JoyAxis.RightY);
-        if (MathF.Abs(rsY) > 0.25f)
-        {
-            _helpScroll.ScrollVertical = Math.Max(0, _helpScroll.ScrollVertical + (int)MathF.Round(rsY * 420f * (float)delta));
-        }
+    public override void _ExitTree()
+    {
+        InputDeviceTracker.DeviceChanged -= OnInputDeviceChanged;
+        UiFocusManager.Reset();
     }
 
     public override void _Input(InputEvent @event)
@@ -88,197 +154,1404 @@ public partial class MainMenuNode : Control
             return;
         }
 
-        if (_awaitingBinding is ControlAction action)
+        if (_awaitingBinding is ControlAction keyAction)
         {
-            if (@event is not InputEventKey keyEvent || !keyEvent.Pressed || keyEvent.Echo)
-                return;
-
-            if (keyEvent.Keycode == Key.Escape)
-            {
-                _awaitingBinding = null;
-                ShowSettings();
-            }
-            else
-            {
-                GameSettings.Controls.Assign(action, keyEvent.Keycode);
-                GameSettings.Save();
-                _awaitingBinding = null;
-                ShowSettings();
-            }
-
-            GetViewport().SetInputAsHandled();
+            HandleKeyboardBindingInput(keyAction, @event);
             return;
         }
 
-        if (TryGetVisiblePopup(out PopupMenu? visiblePopup) && visiblePopup != null)
+        // Let active modals (e.g. ConfirmModal) handle cancel/navigation themselves.
+        if (UiFocusManager.ModalDepth > 0)
         {
-            if (@event is InputEventJoypadButton popupButton && popupButton.Pressed)
-            {
-                if (popupButton.ButtonIndex == JoyButton.A)
-                {
-                    int focusedItem = visiblePopup.GetFocusedItem();
-                    if (focusedItem >= 0)
-                    {
-                        visiblePopup.EmitSignal(
-                            PopupMenu.SignalName.IdPressed,
-                            visiblePopup.GetItemId(focusedItem));
-                        visiblePopup.Hide();
-                    }
-
-                    GetViewport().SetInputAsHandled();
-                }
-                else if (popupButton.ButtonIndex == JoyButton.B)
-                {
-                    visiblePopup.Hide();
-                    GetViewport().SetInputAsHandled();
-                }
-            }
-
             return;
         }
 
-        if (@event is InputEventJoypadButton padButton && padButton.Pressed &&
-            padButton.ButtonIndex == JoyButton.B)
-        {
-            // B goes back one page (a visible popup was already handled above).
-            if (_page != Page.Main)
-            {
-                ShowMainMenu();
-                GetViewport().SetInputAsHandled();
-            }
-            return;
-        }
-
-        if (@event is InputEventJoypadButton acceptButton && acceptButton.Pressed &&
-            acceptButton.ButtonIndex == JoyButton.A)
-        {
-            Control? focus = GetViewport().GuiGetFocusOwner();
-            if (focus is OptionButton optionButton)
-            {
-                optionButton.ShowPopup();
-            }
-            else if (focus is BaseButton button && !button.Disabled)
-            {
-                button.EmitSignal(BaseButton.SignalName.Pressed);
-            }
-
-            GetViewport().SetInputAsHandled();
-            return;
-        }
-
-        if (@event is InputEventKey escape && escape.Pressed && !escape.Echo &&
-            escape.Keycode == Key.Escape && _page != Page.Main)
+        if (@event.IsActionPressed("ui_cancel", allowEcho: false) && _page != Page.Main)
         {
             ShowMainMenu();
-            GetViewport().SetInputAsHandled();
+            GetViewport()?.SetInputAsHandled();
         }
     }
 
-    private static void EnsureGamepadMenuActions()
+    private void OnInputDeviceChanged(InputDeviceFamily _)
     {
-        AddJoypadButtonToAction("ui_accept", JoyButton.A);
-        AddJoypadButtonToAction("ui_cancel", JoyButton.B);
-    }
-
-    private static void AddJoypadButtonToAction(string action, JoyButton button)
-    {
-        if (!InputMap.HasAction(action)) return;
-
-        foreach (InputEvent inputEvent in InputMap.ActionGetEvents(action))
+        if (_page == Page.Main && _activePreview is MainPreviewKind.Settings or MainPreviewKind.Help)
         {
-            if (inputEvent is InputEventJoypadButton joypad && joypad.ButtonIndex == button)
-                return;
+            RenderMainPreview(_activePreview);
         }
-
-        InputMap.ActionAddEvent(action, new InputEventJoypadButton { ButtonIndex = button });
-    }
-
-    private bool TryGetVisiblePopup(out PopupMenu? popup) => TryFindVisiblePopup(this, out popup);
-
-    private static bool TryFindVisiblePopup(Node node, out PopupMenu? popup)
-    {
-        foreach (Node child in node.GetChildren())
+        else if (_page == Page.Settings && _settingsTab == SettingsTab.Gamepad && _awaitingGamepadBinding is null)
         {
-            if (child is PopupMenu menu && menu.Visible)
-            {
-                popup = menu;
-                return true;
-            }
-
-            if (TryFindVisiblePopup(child, out popup)) return true;
-        }
-
-        popup = null;
-        return false;
-    }
-
-    private void HandleGamepadBindingInput(GamepadAction action, InputEvent @event)
-    {
-        if (@event is InputEventKey keyEvent && keyEvent.Pressed && !keyEvent.Echo &&
-            keyEvent.Keycode == Key.Escape)
-        {
-            _awaitingGamepadBinding = null;
             ShowSettings();
-            GetViewport().SetInputAsHandled();
+        }
+        else if (_page == Page.Help && _helpTab == HelpTab.Gamepad)
+        {
+            ShowHelp();
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Root broadcast chrome (2D backdrop, content region, footer bar, modals)
+    // -------------------------------------------------------------------------
+
+    private void BuildChrome()
+    {
+        SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+
+        _backdrop = new BroadcastBackdrop();
+        AddChild(_backdrop);
+
+        var rootStack = new VBoxContainer();
+        rootStack.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        rootStack.AddThemeConstantOverride("separation", 0);
+        AddChild(rootStack);
+
+        _bodyMargin = new MarginContainer
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill
+        };
+        _bodyMargin.AddThemeConstantOverride("margin_left", 44);
+        _bodyMargin.AddThemeConstantOverride("margin_right", 44);
+        _bodyMargin.AddThemeConstantOverride("margin_top", 28);
+        _bodyMargin.AddThemeConstantOverride("margin_bottom", 20);
+        rootStack.AddChild(_bodyMargin);
+
+        _pageHost = new VBoxContainer
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill
+        };
+        _pageHost.AddThemeConstantOverride("separation", UiPalette.SpaceMd);
+        _bodyMargin.AddChild(_pageHost);
+
+        _footerHintBar = new FooterHintBar();
+        rootStack.AddChild(_footerHintBar);
+
+        _confirmModal = new ConfirmModal();
+        _confirmModal.Confirmed += () =>
+        {
+            Action? action = _pendingConfirmAction;
+            _pendingConfirmAction = null;
+            action?.Invoke();
+        };
+        _confirmModal.Cancelled += () => _pendingConfirmAction = null;
+        AddChild(_confirmModal);
+
+        BuildCaptureOverlay();
+    }
+
+    private void BuildCaptureOverlay()
+    {
+        _captureOverlay = new Control
+        {
+            Visible = false,
+            MouseFilter = MouseFilterEnum.Stop,
+            ProcessMode = ProcessModeEnum.Always
+        };
+        _captureOverlay.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+
+        var scrim = new ColorRect
+        {
+            Color = UiPalette.ModalScrim,
+            MouseFilter = MouseFilterEnum.Stop
+        };
+        scrim.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        _captureOverlay.AddChild(scrim);
+
+        var center = new CenterContainer { MouseFilter = MouseFilterEnum.Ignore };
+        center.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        _captureOverlay.AddChild(center);
+
+        var panel = new PanelContainer { CustomMinimumSize = new Vector2(460f, 0f) };
+        panel.AddThemeStyleboxOverride("panel", UiTheme.ModalPanel());
+        center.AddChild(panel);
+
+        var stack = new VBoxContainer();
+        stack.AddThemeConstantOverride("separation", UiPalette.SpaceMd);
+        panel.AddChild(stack);
+
+        _captureTitle = new Label
+        {
+            Text = "REBIND CONTROL",
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        UiTheme.ApplyDisplayFont(_captureTitle, 28);
+        _captureTitle.AddThemeColorOverride("font_color", UiPalette.AccentPrimary);
+        stack.AddChild(_captureTitle);
+
+        _captureSubtitle = new Label
+        {
+            Text = string.Empty,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart
+        };
+        _captureSubtitle.AddThemeFontOverride("font", UiTheme.BodySemiBold);
+        _captureSubtitle.AddThemeFontSizeOverride("font_size", 16);
+        _captureSubtitle.AddThemeColorOverride("font_color", UiPalette.TextPrimary);
+        stack.AddChild(_captureSubtitle);
+
+        _captureHint = new Label
+        {
+            Text = "Press any key… (Esc to cancel)",
+            HorizontalAlignment = HorizontalAlignment.Center,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart
+        };
+        _captureHint.AddThemeFontOverride("font", UiTheme.BodyFont);
+        _captureHint.AddThemeFontSizeOverride("font_size", 14);
+        _captureHint.AddThemeColorOverride("font_color", UiPalette.TextSecondary);
+        stack.AddChild(_captureHint);
+
+        var cancelRow = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
+        stack.AddChild(cancelRow);
+
+        _captureCancelButton = new Button
+        {
+            Text = "Cancel",
+            CustomMinimumSize = new Vector2(140f, 38f),
+            FocusMode = FocusModeEnum.All
+        };
+        UiTheme.ApplySecondaryButton(_captureCancelButton);
+        _captureCancelButton.Pressed += CancelCaptureOverlay;
+        cancelRow.AddChild(_captureCancelButton);
+
+        AddChild(_captureOverlay);
+    }
+
+    private void OpenConfirmModal(
+        string title,
+        string message,
+        string confirmLabel,
+        string cancelLabel,
+        bool isDestructive,
+        Action onConfirm)
+    {
+        _pendingConfirmAction = onConfirm;
+        _confirmModal.Open(title, message, confirmLabel, cancelLabel, isDestructive);
+    }
+
+    private void BeginPage(Page page, params FooterHintItem[] footerHints)
+    {
+        _page = page;
+        _activeTabRail = null;
+        _debugScenarioButton = null;
+        _showcasePanel = null;
+        _previewHost = null;
+        UiFocusManager.SetPrimaryScrollHost(null);
+
+        foreach (Node child in _pageHost.GetChildren())
+        {
+            _pageHost.RemoveChild(child);
+            child.QueueFree();
+        }
+
+        _footerHintBar.SetHints(footerHints);
+        _footerHintBar.SetRightMetaText(
+            GameSettings.ShowDeveloperTools ? $"DEV BUILD · AI {SimulationVersion.AiBehaviour}" : null,
+            UiPalette.WithAlpha(UiPalette.AccentGold, 0.72f));
+    }
+
+    private void RegisterPageFocus(Control? initialFocus = null)
+    {
+        UiFocusManager.SetPrimaryRoot(_pageHost, initialFocus);
+        UiFocusManager.EnsureFocus(_pageHost, immediate: false);
+    }
+
+    // -------------------------------------------------------------------------
+    // Main Menu — Split-Screen Broadcast Layout
+    // -------------------------------------------------------------------------
+
+    internal void ShowMainMenu()
+    {
+        CloseCaptureOverlaySilent();
+        _backdrop.SetClubTint(null);
+
+        BeginPage(
+            Page.Main,
+            new FooterHintItem(InputPromptGlyph.Navigate, "Navigate"),
+            new FooterHintItem(InputPromptGlyph.Accept, "Select"));
+
+        var split = new HBoxContainer
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill
+        };
+        split.AddThemeConstantOverride("separation", 40);
+        _pageHost.AddChild(split);
+
+        // --- Left Editorial Navigation Rail (~36% width, zero box clutter) ---
+        var leftRail = new VBoxContainer
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill,
+            SizeFlagsStretchRatio = 0.36f,
+            CustomMinimumSize = new Vector2(330f, 0f)
+        };
+        leftRail.AddThemeConstantOverride("separation", 4);
+        split.AddChild(leftRail);
+
+        leftRail.AddChild(BuildTitleLockup());
+
+        leftRail.AddChild(new Control { CustomMinimumSize = new Vector2(0f, 24f) });
+
+        Button? firstFocus = null;
+
+        // Elevated "Continue Career" hero item when an active career or disk save exists.
+        CareerSummaryData? continueSummary = ResolveContinueCareerSummary();
+        if (continueSummary is not null)
+        {
+            Button continueBtn = CreateContinueCareerHeroCard(continueSummary);
+            leftRail.AddChild(continueBtn);
+            firstFocus ??= continueBtn;
+            leftRail.AddChild(new Control { CustomMinimumSize = new Vector2(0f, 8f) });
+        }
+
+        Button quickMatchBtn = CreateNavItem(
+            "QUICK MATCH",
+            "Pick clubs, tactics & kick off",
+            "play",
+            MainPreviewKind.QuickMatch,
+            ShowMatchSetup);
+        leftRail.AddChild(quickMatchBtn);
+        firstFocus ??= quickMatchBtn;
+
+        leftRail.AddChild(CreateNavItem(
+            "CAREER MODE",
+            continueSummary is not null ? "Manage saves or start a new career" : "Begin a player career across 6 divisions",
+            "trophy",
+            MainPreviewKind.CareerMode,
+            OpenCareer));
+
+        leftRail.AddChild(CreateNavItem(
+            "PRACTICE & DRILLS",
+            "Free training pitch & skill drills",
+            "target",
+            MainPreviewKind.Practice,
+            ShowPractice));
+
+        leftRail.AddChild(CreateNavItem(
+            "SETTINGS",
+            "Display, HUD scale & controls",
+            "sliders",
+            MainPreviewKind.Settings,
+            ShowSettings));
+
+        leftRail.AddChild(CreateNavItem(
+            "CONTROLS & HELP",
+            "Gamepad, keyboard & match guide",
+            "help",
+            MainPreviewKind.Help,
+            OpenHelp));
+
+        // Flexible spacer pushing aligned utility links cleanly to the bottom of the rail.
+        leftRail.AddChild(new Control { SizeFlagsVertical = SizeFlags.ExpandFill });
+
+        leftRail.AddChild(new ColorRect
+        {
+            Color = UiPalette.BorderSubtle,
+            CustomMinimumSize = new Vector2(0f, 1f),
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            MouseFilter = MouseFilterEnum.Ignore
+        });
+        leftRail.AddChild(new Control { CustomMinimumSize = new Vector2(0f, 6f) });
+
+        if (GameSettings.ShowDeveloperTools)
+        {
+            leftRail.AddChild(BuildDeveloperUtilityButton());
+        }
+
+        leftRail.AddChild(CreateQuitButton());
+
+        // --- Right Liquid Glass Broadcast Showcase (~64% width, sharp 2px framing) ---
+        _showcasePanel = new LiquidGlassPanel
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill,
+            SizeFlagsStretchRatio = 0.64f
+        };
+        _showcasePanel.SetPadding(30, 30, 24, 22);
+        split.AddChild(_showcasePanel);
+
+        _previewHost = new VBoxContainer
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill
+        };
+        _previewHost.AddThemeConstantOverride("separation", 18);
+        _showcasePanel.AddContent(_previewHost);
+
+        MainPreviewKind initialPreview = continueSummary is not null
+            ? MainPreviewKind.ContinueCareer
+            : MainPreviewKind.QuickMatch;
+        RenderMainPreview(initialPreview);
+
+        RegisterPageFocus(firstFocus);
+    }
+
+    private Control BuildTitleLockup()
+    {
+        var row = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        row.AddThemeConstantOverride("separation", 14);
+
+        var accentBar = new ColorRect
+        {
+            Color = UiPalette.AccentPrimary,
+            CustomMinimumSize = new Vector2(4f, 54f),
+            SizeFlagsVertical = SizeFlags.ShrinkCenter,
+            MouseFilter = MouseFilterEnum.Ignore
+        };
+        row.AddChild(accentBar);
+
+        var titleCol = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        titleCol.AddThemeConstantOverride("separation", 2);
+        row.AddChild(titleCol);
+
+        var title = new Label { Text = "FOOTBALL SIMULATION" };
+        UiTheme.ApplyDisplayFont(title, 42);
+        title.AddThemeColorOverride("font_color", UiPalette.TextPrimary);
+        titleCol.AddChild(title);
+
+        var edition = new Label { Text = "TACTICAL FOOTBALL ENGINE" };
+        edition.AddThemeFontOverride("font", UiTheme.BodySemiBold);
+        edition.AddThemeFontSizeOverride("font_size", 11);
+        edition.AddThemeColorOverride("font_color", UiPalette.TextMuted);
+        titleCol.AddChild(edition);
+
+        return row;
+    }
+
+    private Button CreateContinueCareerHeroCard(CareerSummaryData summary)
+    {
+        var button = new Button
+        {
+            FocusMode = FocusModeEnum.All,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            CustomMinimumSize = new Vector2(0f, 70f)
+        };
+
+        var idleStyle = new StyleBoxFlat
+        {
+            BgColor = UiPalette.WithAlpha(UiPalette.AccentPrimary, 0.14f),
+            BorderColor = UiPalette.WithAlpha(UiPalette.AccentPrimary, 0.55f),
+            BorderWidthLeft = 3,
+            BorderWidthTop = 1,
+            BorderWidthRight = 1,
+            BorderWidthBottom = 1
+        };
+        idleStyle.SetCornerRadiusAll(UiPalette.RadiusMd);
+
+        var activeStyle = new StyleBoxFlat
+        {
+            BgColor = UiPalette.SurfaceActiveLight,
+            BorderColor = UiPalette.AccentPrimary,
+            BorderWidthLeft = 4,
+            BorderWidthTop = 0,
+            BorderWidthRight = 0,
+            BorderWidthBottom = 0
+        };
+        activeStyle.SetCornerRadiusAll(UiPalette.RadiusMd);
+
+        var pressedStyle = new StyleBoxFlat
+        {
+            BgColor = UiPalette.WithAlpha(UiPalette.SurfaceActiveLight, 0.85f),
+            BorderColor = UiPalette.AccentPrimary,
+            BorderWidthLeft = 4
+        };
+        pressedStyle.SetCornerRadiusAll(UiPalette.RadiusMd);
+
+        var hoverStyle = new StyleBoxFlat
+        {
+            BgColor = UiPalette.WithAlpha(UiPalette.AccentPrimary, 0.22f),
+            BorderColor = UiPalette.AccentPrimary,
+            BorderWidthLeft = 3,
+            BorderWidthTop = 1,
+            BorderWidthRight = 1,
+            BorderWidthBottom = 1
+        };
+        hoverStyle.SetCornerRadiusAll(UiPalette.RadiusMd);
+
+        button.AddThemeStyleboxOverride("normal", idleStyle);
+        button.AddThemeStyleboxOverride("hover", hoverStyle);
+        button.AddThemeStyleboxOverride("pressed", pressedStyle);
+        button.AddThemeStyleboxOverride("focus", new StyleBoxEmpty());
+
+        var pad = new MarginContainer { MouseFilter = MouseFilterEnum.Ignore };
+        pad.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        pad.AddThemeConstantOverride("margin_left", 16);
+        pad.AddThemeConstantOverride("margin_right", 14);
+        pad.AddThemeConstantOverride("margin_top", 8);
+        pad.AddThemeConstantOverride("margin_bottom", 8);
+        button.AddChild(pad);
+
+        var content = new HBoxContainer
+        {
+            MouseFilter = MouseFilterEnum.Ignore,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill
+        };
+        content.AddThemeConstantOverride("separation", 12);
+        pad.AddChild(content);
+
+        if (summary.ClubId.HasValue && summary.PrimaryColor.HasValue && summary.SecondaryColor.HasValue)
+        {
+            var crest = new ClubCrestControl();
+            crest.SetClub(
+                summary.ClubId.Value,
+                summary.ClubName,
+                summary.ClubShortCode ?? "CLB",
+                summary.PrimaryColor.Value,
+                summary.SecondaryColor.Value,
+                displaySize: 42);
+            content.AddChild(crest);
+        }
+        else
+        {
+            content.AddChild(CreateIconBadge("trophy", 24, UiPalette.AccentPrimary));
+        }
+
+        var textCol = new VBoxContainer
+        {
+            MouseFilter = MouseFilterEnum.Ignore,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            Alignment = BoxContainer.AlignmentMode.Center
+        };
+        textCol.AddThemeConstantOverride("separation", 1);
+        content.AddChild(textCol);
+
+        var eyebrow = new Label { Text = "CONTINUE CAREER", MouseFilter = MouseFilterEnum.Ignore };
+        eyebrow.AddThemeFontOverride("font", UiTheme.BodyBold);
+        eyebrow.AddThemeFontSizeOverride("font_size", 10);
+        eyebrow.AddThemeColorOverride("font_color", UiPalette.AccentPrimary);
+        textCol.AddChild(eyebrow);
+
+        var headline = new Label
+        {
+            Text = $"{summary.PlayerName} · {summary.ClubName}",
+            MouseFilter = MouseFilterEnum.Ignore,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
+        };
+        UiTheme.ApplyDisplayFont(headline, 20);
+        headline.AddThemeColorOverride("font_color", UiPalette.TextPrimary);
+        textCol.AddChild(headline);
+
+        var meta = new Label
+        {
+            Text = $"Season {summary.Season} · Week {summary.Week}",
+            MouseFilter = MouseFilterEnum.Ignore
+        };
+        meta.AddThemeFontOverride("font", UiTheme.BodyFont);
+        meta.AddThemeFontSizeOverride("font_size", 11);
+        meta.AddThemeColorOverride("font_color", UiPalette.TextSecondary);
+        textCol.AddChild(meta);
+
+        Color darkInk = new(0.03f, 0.05f, 0.08f, 1f);
+        Color darkMuted = new(0.24f, 0.30f, 0.38f, 1f);
+        Color darkEmerald = new(0.05f, 0.48f, 0.28f, 1f);
+
+        void RefreshState()
+        {
+            bool active = button.HasFocus();
+            button.AddThemeStyleboxOverride("normal", active ? activeStyle : idleStyle);
+            button.AddThemeStyleboxOverride("hover", active ? activeStyle : hoverStyle);
+            eyebrow.AddThemeColorOverride("font_color", active ? darkEmerald : UiPalette.AccentPrimary);
+            headline.AddThemeColorOverride("font_color", active ? darkInk : UiPalette.TextPrimary);
+            meta.AddThemeColorOverride("font_color", active ? darkMuted : UiPalette.TextSecondary);
+        }
+
+        button.FocusEntered += () => { RefreshState(); RenderMainPreview(MainPreviewKind.ContinueCareer); };
+        button.FocusExited += RefreshState;
+        button.MouseEntered += () =>
+        {
+            if (UiFocusManager.ModalDepth == 0 && !button.HasFocus())
+            {
+                button.GrabFocus();
+            }
+        };
+        button.Pressed += () => ContinueCareer(summary);
+        return button;
+    }
+
+    private Button CreateNavItem(
+        string title,
+        string caption,
+        string iconName,
+        MainPreviewKind previewKind,
+        Action onPressed)
+    {
+        var button = new Button
+        {
+            FocusMode = FocusModeEnum.All,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            CustomMinimumSize = new Vector2(0f, 54f)
+        };
+
+        var idleStyle = new StyleBoxFlat
+        {
+            BgColor = new Color(0f, 0f, 0f, 0f),
+            BorderColor = new Color(0f, 0f, 0f, 0f)
+        };
+        idleStyle.SetCornerRadiusAll(UiPalette.RadiusMd);
+
+        var activeStyle = new StyleBoxFlat
+        {
+            BgColor = UiPalette.SurfaceActiveLight,
+            BorderColor = UiPalette.AccentPrimary,
+            BorderWidthLeft = 4,
+            BorderWidthTop = 0,
+            BorderWidthRight = 0,
+            BorderWidthBottom = 0
+        };
+        activeStyle.SetCornerRadiusAll(UiPalette.RadiusMd);
+
+        var pressedStyle = new StyleBoxFlat
+        {
+            BgColor = UiPalette.WithAlpha(UiPalette.SurfaceActiveLight, 0.84f),
+            BorderColor = UiPalette.AccentPrimary,
+            BorderWidthLeft = 4
+        };
+        pressedStyle.SetCornerRadiusAll(UiPalette.RadiusMd);
+
+        var hoverStyle = new StyleBoxFlat
+        {
+            BgColor = UiPalette.WithAlpha(UiPalette.SurfaceHover, 0.45f),
+            BorderColor = new Color(0f, 0f, 0f, 0f)
+        };
+        hoverStyle.SetCornerRadiusAll(UiPalette.RadiusMd);
+
+        // The solid liquid-white plate + 4px emerald tick tracks focus exclusively so only ONE item
+        // is ever highlighted white at any moment (mouse hover moves focus cleanly to the hovered row).
+        button.AddThemeStyleboxOverride("normal", idleStyle);
+        button.AddThemeStyleboxOverride("hover", hoverStyle);
+        button.AddThemeStyleboxOverride("pressed", pressedStyle);
+        button.AddThemeStyleboxOverride("focus", new StyleBoxEmpty());
+
+        var pad = new MarginContainer { MouseFilter = MouseFilterEnum.Ignore };
+        pad.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        pad.AddThemeConstantOverride("margin_left", 16);
+        pad.AddThemeConstantOverride("margin_right", 14);
+        pad.AddThemeConstantOverride("margin_top", 6);
+        pad.AddThemeConstantOverride("margin_bottom", 6);
+        button.AddChild(pad);
+
+        var row = new HBoxContainer
+        {
+            MouseFilter = MouseFilterEnum.Ignore,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill
+        };
+        row.AddThemeConstantOverride("separation", 14);
+        pad.AddChild(row);
+
+        var iconRect = new TextureRect
+        {
+            Texture = UiIcons.GetIcon(iconName),
+            CustomMinimumSize = new Vector2(18f, 18f),
+            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+            StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+            TextureFilter = TextureFilterEnum.LinearWithMipmaps,
+            SizeFlagsVertical = SizeFlags.ShrinkCenter,
+            Modulate = UiPalette.TextSecondary,
+            MouseFilter = MouseFilterEnum.Ignore
+        };
+        row.AddChild(iconRect);
+
+        var textCol = new VBoxContainer
+        {
+            MouseFilter = MouseFilterEnum.Ignore,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            Alignment = BoxContainer.AlignmentMode.Center
+        };
+        textCol.AddThemeConstantOverride("separation", 0);
+        row.AddChild(textCol);
+
+        var titleLabel = new Label
+        {
+            Text = title,
+            MouseFilter = MouseFilterEnum.Ignore
+        };
+        UiTheme.ApplyDisplayFont(titleLabel, 22);
+        titleLabel.AddThemeColorOverride("font_color", UiPalette.TextPrimary);
+        textCol.AddChild(titleLabel);
+
+        var captionLabel = new Label
+        {
+            Text = caption,
+            MouseFilter = MouseFilterEnum.Ignore,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
+        };
+        captionLabel.AddThemeFontOverride("font", UiTheme.BodyFont);
+        captionLabel.AddThemeFontSizeOverride("font_size", 11);
+        captionLabel.AddThemeColorOverride("font_color", UiPalette.TextMuted);
+        textCol.AddChild(captionLabel);
+
+        var chevron = new TextureRect
+        {
+            Texture = UiIcons.GetIcon("chevron-right"),
+            CustomMinimumSize = new Vector2(14f, 14f),
+            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+            StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+            TextureFilter = TextureFilterEnum.LinearWithMipmaps,
+            SizeFlagsVertical = SizeFlags.ShrinkCenter,
+            Modulate = new Color(1f, 1f, 1f, 0f),
+            MouseFilter = MouseFilterEnum.Ignore
+        };
+        row.AddChild(chevron);
+
+        Color darkInk = new(0.03f, 0.05f, 0.08f, 1f);
+        Color darkMuted = new(0.24f, 0.30f, 0.38f, 1f);
+
+        void RefreshHighlight()
+        {
+            bool active = button.HasFocus();
+            button.AddThemeStyleboxOverride("normal", active ? activeStyle : idleStyle);
+            button.AddThemeStyleboxOverride("hover", active ? activeStyle : hoverStyle);
+            iconRect.Modulate = active ? darkInk : UiPalette.TextSecondary;
+            titleLabel.AddThemeColorOverride("font_color", active ? darkInk : UiPalette.TextPrimary);
+            captionLabel.AddThemeColorOverride("font_color", active ? darkMuted : UiPalette.TextMuted);
+            chevron.Modulate = active ? darkInk : new Color(1f, 1f, 1f, 0f);
+        }
+
+        button.FocusEntered += () =>
+        {
+            RefreshHighlight();
+            RenderMainPreview(previewKind);
+        };
+        button.FocusExited += RefreshHighlight;
+        button.MouseEntered += () =>
+        {
+            if (UiFocusManager.ModalDepth == 0 && !button.HasFocus())
+            {
+                button.GrabFocus();
+            }
+        };
+        button.Pressed += onPressed;
+        return button;
+    }
+
+    private Button BuildDeveloperUtilityButton()
+    {
+        Button btn = CreateRailUtilityButton(
+            "Debug: One-Two (2v1)",
+            "wrench",
+            UiPalette.AccentGold,
+            MainPreviewKind.DebugScenarios,
+            StartOneTwoDebugScenario);
+        _debugScenarioButton = btn;
+        return btn;
+    }
+
+    private Button CreateQuitButton()
+    {
+        return CreateRailUtilityButton(
+            "Quit Game",
+            "exit",
+            UiPalette.TextSecondary,
+            MainPreviewKind.Quit,
+            () => OpenConfirmModal(
+                "Quit Game",
+                "Exit Football Simulation and return to desktop?",
+                "Quit",
+                "Cancel",
+                isDestructive: true,
+                () => GetTree().Quit()));
+    }
+
+    /// <summary>
+    /// Slim utility button aligned identically to the main left-rail items (exact same 16px left inset).
+    /// </summary>
+    private Button CreateRailUtilityButton(
+        string text,
+        string iconName,
+        Color iconColor,
+        MainPreviewKind previewKind,
+        Action onPressed)
+    {
+        var btn = new Button
+        {
+            Text = text,
+            Icon = UiIcons.GetIcon(iconName),
+            Alignment = HorizontalAlignment.Left,
+            FocusMode = FocusModeEnum.All,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            CustomMinimumSize = new Vector2(0f, 36f)
+        };
+
+        var normal = new StyleBoxFlat
+        {
+            BgColor = new Color(0f, 0f, 0f, 0f),
+            ContentMarginLeft = 16,
+            ContentMarginRight = 14,
+            ContentMarginTop = 6,
+            ContentMarginBottom = 6
+        };
+        normal.SetCornerRadiusAll(UiPalette.RadiusMd);
+
+        var hover = new StyleBoxFlat
+        {
+            BgColor = UiPalette.WithAlpha(UiPalette.SurfaceHover, 0.72f),
+            BorderColor = UiPalette.BorderSubtle,
+            ContentMarginLeft = 16,
+            ContentMarginRight = 14,
+            ContentMarginTop = 6,
+            ContentMarginBottom = 6
+        };
+        hover.SetBorderWidthAll(1);
+        hover.SetCornerRadiusAll(UiPalette.RadiusMd);
+
+        btn.AddThemeStyleboxOverride("normal", normal);
+        btn.AddThemeStyleboxOverride("hover", hover);
+        btn.AddThemeStyleboxOverride("pressed", hover);
+        btn.AddThemeStyleboxOverride("focus", UiTheme.FocusRing());
+        btn.AddThemeFontOverride("font", UiTheme.BodyMedium);
+        btn.AddThemeFontSizeOverride("font_size", 13);
+        btn.AddThemeColorOverride("font_color", UiPalette.TextSecondary);
+        btn.AddThemeColorOverride("font_hover_color", UiPalette.TextPrimary);
+        btn.AddThemeColorOverride("font_focus_color", UiPalette.TextPrimary);
+        btn.AddThemeColorOverride("icon_normal_color", iconColor);
+        btn.AddThemeColorOverride("icon_hover_color", UiPalette.TextPrimary);
+        btn.AddThemeColorOverride("icon_focus_color", UiPalette.TextPrimary);
+        btn.AddThemeConstantOverride("icon_max_width", 16);
+        btn.AddThemeConstantOverride("h_separation", 14);
+
+        btn.FocusEntered += () => RenderMainPreview(previewKind);
+        btn.MouseEntered += () =>
+        {
+            if (UiFocusManager.ModalDepth == 0 && !btn.HasFocus())
+            {
+                btn.GrabFocus();
+            }
+        };
+        btn.Pressed += onPressed;
+        return btn;
+    }
+
+    // -------------------------------------------------------------------------
+    // Contextual Liquid Glass Showcase (Right Column of Main Menu)
+    // -------------------------------------------------------------------------
+
+    private void RenderMainPreview(MainPreviewKind kind)
+    {
+        _activePreview = kind;
+        if (_previewHost is null || !GodotObject.IsInstanceValid(_previewHost))
+        {
             return;
         }
 
-        if (@event is InputEventJoypadButton buttonEvent && buttonEvent.Pressed)
+        foreach (Node child in _previewHost.GetChildren())
         {
-            // The D-pad is a fixed movement control; do not let an action steal it.
-            if (buttonEvent.ButtonIndex is JoyButton.DpadUp or JoyButton.DpadDown or
-                JoyButton.DpadLeft or JoyButton.DpadRight)
-            {
-                return;
-            }
-
-            GameSettings.Gamepad.Assign(action, GamepadBinding.FromButton(buttonEvent.ButtonIndex));
-            GameSettings.Save();
-            _awaitingGamepadBinding = null;
-            ShowSettings();
-            GetViewport().SetInputAsHandled();
-            return;
+            _previewHost.RemoveChild(child);
+            child.QueueFree();
         }
 
-        if (@event is InputEventJoypadMotion motion &&
-            motion.Axis is JoyAxis.TriggerLeft or JoyAxis.TriggerRight &&
-            MathF.Abs(motion.AxisValue) > 0.5f)
+        switch (kind)
         {
-            GameSettings.Gamepad.Assign(action, GamepadBinding.FromAxis(motion.Axis));
-            GameSettings.Save();
-            _awaitingGamepadBinding = null;
-            ShowSettings();
-            GetViewport().SetInputAsHandled();
+            case MainPreviewKind.ContinueCareer:
+                BuildCareerPreviewCard(_previewHost, isContinueHero: true);
+                break;
+            case MainPreviewKind.QuickMatch:
+                BuildQuickMatchPreviewCard(_previewHost);
+                break;
+            case MainPreviewKind.CareerMode:
+                BuildCareerPreviewCard(_previewHost, isContinueHero: false);
+                break;
+            case MainPreviewKind.Practice:
+                BuildPracticePreviewCard(_previewHost);
+                break;
+            case MainPreviewKind.Settings:
+                BuildSettingsPreviewCard(_previewHost);
+                break;
+            case MainPreviewKind.Help:
+                BuildHelpPreviewCard(_previewHost);
+                break;
+            case MainPreviewKind.DebugScenarios:
+                BuildDebugScenarioPreviewCard(_previewHost);
+                break;
+            case MainPreviewKind.Quit:
+                BuildQuitPreviewCard(_previewHost);
+                break;
         }
     }
 
-    private void ShowMainMenu()
+    private static Control CreateHairlineDivider() => new ColorRect
     {
-        _awaitingBinding = null;
-        _awaitingGamepadBinding = null;
-        BeginPage(Page.Main, "MAIN MENU");
+        Color = UiPalette.BorderSubtle,
+        CustomMinimumSize = new Vector2(0f, 1f),
+        SizeFlagsHorizontal = SizeFlags.ExpandFill,
+        MouseFilter = MouseFilterEnum.Ignore
+    };
 
-        AddMenuButton("1.  Match", ShowMatchSetup);
-        AddMenuButton("2.  Career", OpenCareer);
-        AddMenuButton("3.  Practice", ShowPractice);
-        AddMenuButton("4.  Debug: One-Two (2v1)", StartOneTwoDebugScenario);
-        AddMenuButton("5.  Settings", ShowSettings);
-        AddMenuButton("6.  Help", OpenHelp);
-        AddMenuButton("7.  Exit", () => GetTree().Quit());
+    private static void AddShowcaseFooterNote(VBoxContainer host, string iconName, string text)
+    {
+        host.AddChild(CreateHairlineDivider());
+
+        var footerRow = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Begin };
+        footerRow.AddThemeConstantOverride("separation", 10);
+        host.AddChild(footerRow);
+
+        footerRow.AddChild(CreateIconBadge(iconName, 15, UiPalette.AccentPrimary));
+
+        var note = new Label
+        {
+            Text = text,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart
+        };
+        note.AddThemeFontOverride("font", UiTheme.BodyMedium);
+        note.AddThemeFontSizeOverride("font_size", 12);
+        note.AddThemeColorOverride("font_color", UiPalette.TextSecondary);
+        footerRow.AddChild(note);
+    }
+
+    private static Control CreateCleanSpecCell(string labelText, string valueText)
+    {
+        var stack = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        stack.AddThemeConstantOverride("separation", 3);
+
+        var label = new Label { Text = labelText };
+        label.AddThemeFontOverride("font", UiTheme.BodySemiBold);
+        label.AddThemeFontSizeOverride("font_size", 10);
+        label.AddThemeColorOverride("font_color", UiPalette.TextMuted);
+        stack.AddChild(label);
+
+        var value = new Label
+        {
+            Text = valueText,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart
+        };
+        value.AddThemeFontOverride("font", UiTheme.BodySemiBold);
+        value.AddThemeFontSizeOverride("font_size", 14);
+        value.AddThemeColorOverride("font_color", UiPalette.TextPrimary);
+        stack.AddChild(value);
+
+        return stack;
+    }
+
+    /// <summary>Clean dark-glass rating tag (neutral obsidian glass + crisp gold numeral, never muddy brown).</summary>
+    private static Control CreateRatingTag(string? ovrNumber, string? suffix)
+    {
+        var panel = new PanelContainer { SizeFlagsVertical = SizeFlags.ShrinkCenter };
+        var style = new StyleBoxFlat
+        {
+            BgColor = UiPalette.WithAlpha(UiPalette.BgCanvas, 0.72f),
+            BorderColor = UiPalette.BorderSubtle,
+            ContentMarginLeft = 9,
+            ContentMarginRight = 9,
+            ContentMarginTop = 3,
+            ContentMarginBottom = 3
+        };
+        style.SetBorderWidthAll(1);
+        style.SetCornerRadiusAll(UiPalette.RadiusSm);
+        panel.AddThemeStyleboxOverride("panel", style);
+
+        var row = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
+        row.AddThemeConstantOverride("separation", 5);
+        panel.AddChild(row);
+
+        if (!string.IsNullOrEmpty(ovrNumber))
+        {
+            var ovrPrefix = new Label { Text = "OVR" };
+            ovrPrefix.AddThemeFontOverride("font", UiTheme.BodySemiBold);
+            ovrPrefix.AddThemeFontSizeOverride("font_size", 10);
+            ovrPrefix.AddThemeColorOverride("font_color", UiPalette.TextMuted);
+            row.AddChild(ovrPrefix);
+
+            var num = new Label { Text = ovrNumber };
+            num.AddThemeFontOverride("font", UiTheme.BodyTabularFont);
+            num.AddThemeFontSizeOverride("font_size", 12);
+            num.AddThemeColorOverride("font_color", UiPalette.AccentGold);
+            row.AddChild(num);
+        }
+
+        if (!string.IsNullOrEmpty(suffix))
+        {
+            var suf = new Label { Text = suffix };
+            suf.AddThemeFontOverride("font", UiTheme.BodySemiBold);
+            suf.AddThemeFontSizeOverride("font_size", 10);
+            suf.AddThemeColorOverride("font_color", UiPalette.TextSecondary);
+            row.AddChild(suf);
+        }
+
+        return panel;
+    }
+
+    private void BuildQuickMatchPreviewCard(VBoxContainer host)
+    {
+        bool worldReady = QuickMatchWorld.TryEnsureLoaded(out _);
+        QuickMatchClubEntry? home = worldReady ? QuickMatchWorld.FindClub(GameSettings.HomeClubId) : null;
+        QuickMatchClubEntry? away = worldReady ? QuickMatchWorld.FindClub(GameSettings.AwayClubId) : null;
+
+        Color homePrimary = home is not null ? UiPalette.FromRgb(home.PrimaryColor) : UiPalette.GenericHomePrimary;
+        Color homeSecondary = home is not null ? UiPalette.FromRgb(home.SecondaryColor) : UiPalette.GenericHomeSecondary;
+        Color awayPrimary = away is not null ? UiPalette.FromRgb(away.PrimaryColor) : UiPalette.GenericAwayPrimary;
+        Color awaySecondary = away is not null ? UiPalette.FromRgb(away.SecondaryColor) : UiPalette.GenericAwaySecondary;
+
+        _backdrop.SetClubTint(homePrimary, awayPrimary);
+        _showcasePanel?.SetAccentTints(homePrimary, awayPrimary, washStrength: 0.19f, topStripePx: 2f);
+
+        // Top broadcast metadata line
+        var topMeta = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        host.AddChild(topMeta);
+
+        var eyebrow = new Label { Text = "QUICK MATCH  //  NEXT FIXTURE" };
+        eyebrow.AddThemeFontOverride("font", UiTheme.BodySemiBold);
+        eyebrow.AddThemeFontSizeOverride("font_size", 11);
+        eyebrow.AddThemeColorOverride("font_color", UiPalette.AccentPrimary);
+        topMeta.AddChild(eyebrow);
+
+        topMeta.AddChild(new Control { SizeFlagsHorizontal = SizeFlags.ExpandFill });
+
+        string tierTag = home is not null && away is not null
+            ? (home.Tier == away.Tier ? $"DIVISION {home.Tier}" : $"DIV {home.Tier} vs DIV {away.Tier}")
+            : "EXHIBITION";
+        topMeta.AddChild(CreateRatingTag(null, tierTag));
+
+        // Matchup crests & club lockups
+        var matchupRow = new HBoxContainer
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            Alignment = BoxContainer.AlignmentMode.Center
+        };
+        matchupRow.AddThemeConstantOverride("separation", 18);
+        host.AddChild(matchupRow);
+
+        matchupRow.AddChild(BuildClubPreviewColumn("HOME", home, isAway: false));
+
+        var vsCol = new VBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
+        vsCol.AddThemeConstantOverride("separation", 4);
+        matchupRow.AddChild(vsCol);
+
+        var vsLabel = new Label
+        {
+            Text = "VS",
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        UiTheme.ApplyDisplayFont(vsLabel, 26);
+        vsLabel.AddThemeColorOverride("font_color", UiPalette.TextMuted);
+        vsCol.AddChild(vsLabel);
+
+        matchupRow.AddChild(BuildClubPreviewColumn("AWAY", away, isAway: true));
+
+        // 2D Tactical Pitch Preview (eliminates dead space & shows live kit-clash-safe formations)
+        string homeStyle = home?.TacticalStyle ?? TeamTacticalProfile.PossessionControl.Name;
+        string awayStyle = away?.TacticalStyle ?? TeamTacticalProfile.DirectCounterattack.Name;
+
+        var pitchSection = new VBoxContainer
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill
+        };
+        pitchSection.AddThemeConstantOverride("separation", 8);
+        host.AddChild(pitchSection);
+
+        var pitchPreview = new TacticalPitchPreview();
+        pitchPreview.SetMatchup(homePrimary, homeSecondary, homeStyle, awayPrimary, awaySecondary, awayStyle);
+        pitchSection.AddChild(pitchPreview);
+
+        var tacticsRow = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        pitchSection.AddChild(tacticsRow);
+
+        var homeTac = new Label
+        {
+            Text = homeStyle.ToUpperInvariant(),
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
+        };
+        homeTac.AddThemeFontOverride("font", UiTheme.BodySemiBold);
+        homeTac.AddThemeFontSizeOverride("font_size", 11);
+        homeTac.AddThemeColorOverride("font_color", UiPalette.TextSecondary);
+        tacticsRow.AddChild(homeTac);
+
+        var awayTac = new Label
+        {
+            Text = awayStyle.ToUpperInvariant(),
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
+        };
+        awayTac.AddThemeFontOverride("font", UiTheme.BodySemiBold);
+        awayTac.AddThemeFontSizeOverride("font_size", 11);
+        awayTac.AddThemeColorOverride("font_color", UiPalette.TextSecondary);
+        tacticsRow.AddChild(awayTac);
+
+        // Clean bottom match rules strip
+        host.AddChild(CreateHairlineDivider());
+
+        MatchPositionOption pos = MatchPositions.All[
+            Math.Clamp(GameSettings.LastPositionIndex, 0, MatchPositions.All.Count - 1)];
+
+        var specRow = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        specRow.AddThemeConstantOverride("separation", 24);
+        host.AddChild(specRow);
+
+        specRow.AddChild(CreateCleanSpecCell("HALF LENGTH", MatchPresets.DescribeHalfLength(GameSettings.HalfLengthMinutes)));
+        specRow.AddChild(CreateCleanSpecCell("CONTROLLED ROLE", pos.DisplayLabel));
+    }
+
+    private static Control BuildClubPreviewColumn(string sideLabel, QuickMatchClubEntry? club, bool isAway)
+    {
+        var col = new VBoxContainer
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            Alignment = BoxContainer.AlignmentMode.Center
+        };
+        col.AddThemeConstantOverride("separation", 6);
+
+        var side = new Label
+        {
+            Text = sideLabel,
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        side.AddThemeFontOverride("font", UiTheme.BodySemiBold);
+        side.AddThemeFontSizeOverride("font_size", 10);
+        side.AddThemeColorOverride("font_color", UiPalette.TextMuted);
+        col.AddChild(side);
+
+        var crest = new ClubCrestControl();
+        if (club is not null)
+        {
+            crest.SetClub(club, displaySize: 84);
+        }
+        else
+        {
+            crest.SetGeneric(isAway, displaySize: 84);
+        }
+        col.AddChild(crest);
+
+        var name = new Label
+        {
+            Text = (club?.Name ?? (isAway ? "Default Away" : "Default Home")).ToUpperInvariant(),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart
+        };
+        UiTheme.ApplyDisplayFont(name, 23);
+        name.AddThemeColorOverride("font_color", UiPalette.TextPrimary);
+        col.AddChild(name);
+
+        var tagCenter = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
+        tagCenter.AddChild(club is not null
+            ? CreateRatingTag($"{club.SquadOverall:0.0}", $"· DIV {club.Tier}")
+            : CreateRatingTag(null, "BALANCED XI"));
+        col.AddChild(tagCenter);
+
+        return col;
+    }
+
+    private void BuildCareerPreviewCard(VBoxContainer host, bool isContinueHero)
+    {
+        CareerSummaryData? summary = ResolveContinueCareerSummary();
+        if (summary is null)
+        {
+            _backdrop.SetClubTint(UiPalette.AccentPrimary, UiPalette.AccentGold);
+            _showcasePanel?.SetAccentTints(UiPalette.AccentPrimary, UiPalette.AccentGold, washStrength: 0.16f, topStripePx: 2f);
+
+            AddPreviewHeader(host, "CAREER MODE  //  PLAYER PATHWAY", "START YOUR FOOTBALL JOURNEY");
+
+            var lead = new Label
+            {
+                Text = "Create a young footballer and climb from local youth trials to the top division across a living 6-tier football pyramid.",
+                AutowrapMode = TextServer.AutowrapMode.WordSmart
+            };
+            lead.AddThemeFontOverride("font", UiTheme.BodyFont);
+            lead.AddThemeFontSizeOverride("font_size", 14);
+            lead.AddThemeColorOverride("font_color", UiPalette.TextSecondary);
+            host.AddChild(lead);
+
+            host.AddChild(CreateHairlineDivider());
+
+            var pillars = new GridContainer { Columns = 2, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+            pillars.AddThemeConstantOverride("h_separation", 24);
+            pillars.AddThemeConstantOverride("v_separation", 18);
+            host.AddChild(pillars);
+
+            pillars.AddChild(CreateCleanSpecCell("LIVING PYRAMID", "6 Divisions · 108 Clubs · Cups & National Teams"));
+            pillars.AddChild(CreateCleanSpecCell("MATCHDAY CONTROL", "Player-Locked 60 Hz Sim · Real Bench Sub-Ins"));
+            pillars.AddChild(CreateCleanSpecCell("CAREER PROGRESSION", "Contracts, Trials & Position Retraining"));
+            pillars.AddChild(CreateCleanSpecCell("PERSISTENT LEDGER", "Multi-Season Stint Stats · Auto + 3 Save Slots"));
+
+            host.AddChild(new Control { SizeFlagsVertical = SizeFlags.ExpandFill });
+            AddShowcaseFooterNote(host, "trophy", "Select Career Mode to create your player or manage save slots.");
+            return;
+        }
+
+        Color primaryTint = summary.PrimaryColor ?? UiPalette.AccentPrimary;
+        Color secondaryTint = summary.SecondaryColor ?? UiPalette.AccentGold;
+        _backdrop.SetClubTint(primaryTint, secondaryTint);
+        _showcasePanel?.SetAccentTints(primaryTint, secondaryTint, washStrength: 0.18f, topStripePx: 2f);
+
+        AddPreviewHeader(
+            host,
+            isContinueHero ? "CONTINUE CAREER  //  READY" : "CAREER MODE  //  SAVES",
+            summary.IsInMemory ? "ACTIVE SESSION" : $"LATEST SAVE · SLOT {summary.SaveSlot}");
+
+        var row = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        row.AddThemeConstantOverride("separation", 20);
+        host.AddChild(row);
+
+        if (summary.ClubId.HasValue && summary.PrimaryColor.HasValue && summary.SecondaryColor.HasValue)
+        {
+            var crest = new ClubCrestControl();
+            crest.SetClub(
+                summary.ClubId.Value,
+                summary.ClubName,
+                summary.ClubShortCode ?? "CLB",
+                summary.PrimaryColor.Value,
+                summary.SecondaryColor.Value,
+                displaySize: 84);
+            row.AddChild(crest);
+        }
+        else
+        {
+            row.AddChild(CreateIconBadge("trophy", 48, UiPalette.AccentGold));
+        }
+
+        var info = new VBoxContainer
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            Alignment = BoxContainer.AlignmentMode.Center
+        };
+        info.AddThemeConstantOverride("separation", 6);
+        row.AddChild(info);
+
+        var playerName = new Label { Text = summary.PlayerName.ToUpperInvariant() };
+        UiTheme.ApplyDisplayFont(playerName, 32);
+        playerName.AddThemeColorOverride("font_color", UiPalette.TextPrimary);
+        info.AddChild(playerName);
+
+        var clubLine = new Label { Text = summary.ClubName };
+        clubLine.AddThemeFontOverride("font", UiTheme.BodySemiBold);
+        clubLine.AddThemeFontSizeOverride("font_size", 15);
+        clubLine.AddThemeColorOverride("font_color", UiPalette.AccentPrimary);
+        info.AddChild(clubLine);
+
+        var pills = new HBoxContainer();
+        pills.AddThemeConstantOverride("separation", 8);
+        info.AddChild(pills);
+
+        pills.AddChild(CreateRatingTag(null, $"SEASON {summary.Season} · WEEK {summary.Week}"));
+        if (!string.IsNullOrEmpty(summary.PositionLabel))
+        {
+            pills.AddChild(CreateRatingTag(null, summary.PositionLabel.ToUpperInvariant()));
+        }
+        if (summary.Overall.HasValue)
+        {
+            pills.AddChild(CreateRatingTag($"{summary.Overall.Value:0}", null));
+        }
+
+        host.AddChild(CreateHairlineDivider());
+
+        var detailGrid = new GridContainer { Columns = 2, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        detailGrid.AddThemeConstantOverride("h_separation", 24);
+        detailGrid.AddThemeConstantOverride("v_separation", 18);
+        host.AddChild(detailGrid);
+
+        detailGrid.AddChild(CreateCleanSpecCell("NEXT FIXTURE", summary.NextFixtureText ?? "Open Career Hub to view schedule"));
+        detailGrid.AddChild(CreateCleanSpecCell("SAVE STATUS", summary.SavedSummary));
+
+        host.AddChild(new Control { SizeFlagsVertical = SizeFlags.ExpandFill });
+        AddShowcaseFooterNote(
+            host,
+            "trophy",
+            isContinueHero ? "Jump straight back into your Career Hub." : "Manage career saves, switch slots, or begin a fresh player career.");
+    }
+
+    private void BuildPracticePreviewCard(VBoxContainer host)
+    {
+        Color left = UiPalette.AccentPrimary;
+        Color right = new(0.22f, 0.56f, 0.92f, 1f);
+        _backdrop.SetClubTint(left, right);
+        _showcasePanel?.SetAccentTints(left, right, washStrength: 0.16f, topStripePx: 2f);
+
+        AddPreviewHeader(host, "PRACTICE & DRILLS  //  TRAINING GROUND", "SHARPEN YOUR TOUCH");
+
+        var lead = new Label
+        {
+            Text = "Open training pitch with instant respawn after every goal or shot. Dial in shot power, finesse curl, chip weight, and close control.",
+            AutowrapMode = TextServer.AutowrapMode.WordSmart
+        };
+        lead.AddThemeFontOverride("font", UiTheme.BodyFont);
+        lead.AddThemeFontSizeOverride("font_size", 14);
+        lead.AddThemeColorOverride("font_color", UiPalette.TextSecondary);
+        host.AddChild(lead);
+
+        host.AddChild(CreateHairlineDivider());
+
+        var grid = new GridContainer { Columns = 2, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        grid.AddThemeConstantOverride("h_separation", 24);
+        grid.AddThemeConstantOverride("v_separation", 18);
+        host.AddChild(grid);
+
+        grid.AddChild(CreateCleanSpecCell("AVAILABLE DRILL", "Free Training (Open Pitch & GK)"));
+        grid.AddChild(CreateCleanSpecCell("CORE SKILLS", "Finishing, Finesse, Chip & Dribbling"));
+        grid.AddChild(CreateCleanSpecCell("INSTANT RESET", "Auto-respawn on goal or out of play"));
+        grid.AddChild(CreateCleanSpecCell("PRO TIP", "Hold Finesse + Shoot for curled corners"));
+
+        host.AddChild(new Control { SizeFlagsVertical = SizeFlags.ExpandFill });
+        AddShowcaseFooterNote(host, "target", "Double-tap Sprint to knock the ball ahead into open space.");
+    }
+
+    private void BuildSettingsPreviewCard(VBoxContainer host)
+    {
+        Color left = new(0.28f, 0.50f, 0.84f, 1f);
+        Color right = UiPalette.AccentPrimary;
+        _backdrop.SetClubTint(left, right);
+        _showcasePanel?.SetAccentTints(left, right, washStrength: 0.14f, topStripePx: 2f);
+
+        var topRow = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        host.AddChild(topRow);
+
+        var headerCol = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        headerCol.AddThemeConstantOverride("separation", 2);
+        topRow.AddChild(headerCol);
+        AddPreviewHeader(headerCol, "SETTINGS  //  PREFERENCES", "DISPLAY, HUD & INPUT");
+
+        topRow.AddChild(CreateRatingTag(null, DescribeDeviceFamily(InputDeviceTracker.ActiveDevice).ToUpperInvariant()));
+
+        host.AddChild(CreateHairlineDivider());
+
+        var grid = new GridContainer { Columns = 2, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        grid.AddThemeConstantOverride("h_separation", 24);
+        grid.AddThemeConstantOverride("v_separation", 18);
+        host.AddChild(grid);
+
+        grid.AddChild(CreateCleanSpecCell(
+            "DISPLAY",
+            $"{GameSettings.Resolution.X} × {GameSettings.Resolution.Y} · {(GameSettings.BorderlessFullscreen ? "Borderless" : "Windowed")}"));
+        grid.AddChild(CreateCleanSpecCell("PITCH DETAIL", GameSettings.PitchDetail.ToString()));
+        grid.AddChild(CreateCleanSpecCell("HUD SCALE", GameSettings.DescribeHudScale(GameSettings.HudScale)));
+        grid.AddChild(CreateCleanSpecCell(
+            "OVERLAYS",
+            $"Radar: {(GameSettings.ShowPitchRadar ? "On" : "Off")} · FPS: {(GameSettings.ShowFpsCounter ? "On" : "Off")}"));
+
+        host.AddChild(new Control { SizeFlagsVertical = SizeFlags.ExpandFill });
+        AddShowcaseFooterNote(host, "sliders", "Customize resolution, HUD overlays, keyboard keys, gamepad bindings, and developer visibility.");
+    }
+
+    private void BuildHelpPreviewCard(VBoxContainer host)
+    {
+        Color left = UiPalette.AccentPrimary;
+        Color right = new(0.28f, 0.50f, 0.84f, 1f);
+        _backdrop.SetClubTint(left, right);
+        _showcasePanel?.SetAccentTints(left, right, washStrength: 0.14f, topStripePx: 2f);
+
+        InputDeviceFamily device = InputDeviceTracker.ActiveDevice;
+
+        var topRow = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        host.AddChild(topRow);
+
+        var headerCol = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        headerCol.AddThemeConstantOverride("separation", 2);
+        topRow.AddChild(headerCol);
+        AddPreviewHeader(headerCol, "CONTROLS & HELP  //  REFERENCE", "LIVE BINDINGS");
+
+        topRow.AddChild(CreateRatingTag(null, DescribeDeviceFamily(device).ToUpperInvariant()));
+
+        host.AddChild(CreateHairlineDivider());
+
+        var grid = new GridContainer { Columns = 2, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        grid.AddThemeConstantOverride("h_separation", 24);
+        grid.AddThemeConstantOverride("v_separation", 18);
+        host.AddChild(grid);
+
+        if (device == InputDeviceFamily.KeyboardMouse)
+        {
+            grid.AddChild(CreateCleanSpecCell("GROUND PASS", $"{ControlBindings.KeyName(GameSettings.Controls.Get(ControlAction.Pass))} / Left Click"));
+            grid.AddChild(CreateCleanSpecCell("SHOOT", $"{ControlBindings.KeyName(GameSettings.Controls.Get(ControlAction.Shoot))} / Right Click"));
+            grid.AddChild(CreateCleanSpecCell("THROUGH PASS", ControlBindings.KeyName(GameSettings.Controls.Get(ControlAction.ThroughPass))));
+            grid.AddChild(CreateCleanSpecCell("SPRINT", ControlBindings.KeyName(GameSettings.Controls.Get(ControlAction.Sprint))));
+        }
+        else
+        {
+            grid.AddChild(CreateCleanSpecCell("GROUND PASS", FormatGamepadBindingLabel(GameSettings.Gamepad.Get(GamepadAction.Pass), device)));
+            grid.AddChild(CreateCleanSpecCell("SHOOT", FormatGamepadBindingLabel(GameSettings.Gamepad.Get(GamepadAction.Shoot), device)));
+            grid.AddChild(CreateCleanSpecCell("THROUGH PASS", FormatGamepadBindingLabel(GameSettings.Gamepad.Get(GamepadAction.ThroughPass), device)));
+            grid.AddChild(CreateCleanSpecCell("SPRINT", FormatGamepadBindingLabel(GameSettings.Gamepad.Get(GamepadAction.Sprint), device)));
+        }
+
+        host.AddChild(new Control { SizeFlagsVertical = SizeFlags.ExpandFill });
+        AddShowcaseFooterNote(host, "help", "View full attacking, defending, set-piece, and camera controls for gamepad and keyboard.");
+    }
+
+    private void BuildDebugScenarioPreviewCard(VBoxContainer host)
+    {
+        _backdrop.SetClubTint(UiPalette.AccentGold, UiPalette.AccentPrimary);
+        _showcasePanel?.SetAccentTints(UiPalette.AccentGold, UiPalette.AccentPrimary, washStrength: 0.16f, topStripePx: 2f);
+
+        AddPreviewHeader(host, "DEVELOPER TOOLS  //  DIAGNOSTIC", "ONE-TWO (2V1) SCENARIO");
+
+        var lead = new Label
+        {
+            Text = "Tight-space 2v1 combination scenario for inspecting give-and-go timing, into-space passing, and defender commitment.",
+            AutowrapMode = TextServer.AutowrapMode.WordSmart
+        };
+        lead.AddThemeFontOverride("font", UiTheme.BodyFont);
+        lead.AddThemeFontSizeOverride("font_size", 14);
+        lead.AddThemeColorOverride("font_color", UiPalette.TextSecondary);
+        host.AddChild(lead);
+
+        host.AddChild(CreateHairlineDivider());
+
+        var grid = new GridContainer { Columns = 2, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        grid.AddThemeConstantOverride("h_separation", 24);
+        grid.AddThemeConstantOverride("v_separation", 18);
+        host.AddChild(grid);
+
+        grid.AddChild(CreateCleanSpecCell("OVERLAY & RESET", "F5 Toggle AI Debug · F9 Reset"));
+        grid.AddChild(CreateCleanSpecCell("VARIANTS & EXPORT", "F10 Next Variant · F11 Export Report"));
+
+        host.AddChild(new Control { SizeFlagsVertical = SizeFlags.ExpandFill });
+        AddShowcaseFooterNote(host, "wrench", "Hide developer tools anytime under Settings → Display & HUD → Show Developer Tools.");
+    }
+
+    private void BuildQuitPreviewCard(VBoxContainer host)
+    {
+        _backdrop.SetClubTint(new Color(0.20f, 0.28f, 0.42f, 1f), UiPalette.SemanticDanger);
+        _showcasePanel?.SetAccentTints(new Color(0.28f, 0.36f, 0.48f, 1f), UiPalette.SemanticDanger, washStrength: 0.14f, topStripePx: 2f);
+
+        AddPreviewHeader(host, "QUIT GAME  //  SESSION", "EXIT TO DESKTOP");
+
+        var lead = new Label
+        {
+            Text = "Display, HUD, and control preferences save automatically. Active careers can be saved from the Career Hub before exiting.",
+            AutowrapMode = TextServer.AutowrapMode.WordSmart
+        };
+        lead.AddThemeFontOverride("font", UiTheme.BodyFont);
+        lead.AddThemeFontSizeOverride("font_size", 14);
+        lead.AddThemeColorOverride("font_color", UiPalette.TextSecondary);
+        host.AddChild(lead);
+
+        host.AddChild(new Control { SizeFlagsVertical = SizeFlags.ExpandFill });
+        AddShowcaseFooterNote(host, "exit", "A confirmation dialog will appear before closing the application.");
+    }
+
+    // -------------------------------------------------------------------------
+    // Main Menu Actions
+    // -------------------------------------------------------------------------
+
+    private void ContinueCareer(CareerSummaryData summary)
+    {
+        GameSession.PendingScenarioKey = null;
+        GameSession.PendingQuickMatchTeams = null;
 
         if (GameSession.HasActiveCareer)
         {
-            AddParagraph(
-                $"Career in progress: {GameSession.ActiveCareer!.HumanPlayer.DisplayName}, " +
-                $"{GameSession.ActiveCareer.HumanClub?.Name ?? "free agent"} — season " +
-                $"{GameSession.ActiveCareer.Season}.",
-                13, _mutedColor);
+            GetTree().ChangeSceneToFile(GameSession.CareerHubScene);
+            return;
         }
 
-        FocusFirstButtonDeferred();
+        if (summary.SaveSlot.HasValue)
+        {
+            CareerSession? loaded = CareerSaveFiles.TryLoad(summary.SaveSlot.Value, out _);
+            if (loaded is not null)
+            {
+                GameSession.ActiveCareer = loaded;
+                GetTree().ChangeSceneToFile(GameSession.CareerHubScene);
+                return;
+            }
+        }
+
+        GetTree().ChangeSceneToFile(GameSession.CareerEntryScene);
     }
 
-    /// <summary>Opens the career entry flow (continue / load / new career).</summary>
     private void OpenCareer()
     {
         GameSession.PendingScenarioKey = null;
@@ -286,7 +1559,6 @@ public partial class MainMenuNode : Control
         GetTree().ChangeSceneToFile(GameSession.CareerEntryScene);
     }
 
-    /// <summary>Launches the 3-player tight-space one-two / into-space AI debug scenario.</summary>
     private void StartOneTwoDebugScenario()
     {
         GameSession.PendingCareerMatch = null;
@@ -296,999 +1568,331 @@ public partial class MainMenuNode : Control
         GetTree().ChangeSceneToFile(GameSession.MatchScene);
     }
 
-    // ---------------------------------------------------------------------
-    // Match setup
-    // ---------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // Career Summary Discovery (fast sidecar lookup, zero full-save parsing)
+    // -------------------------------------------------------------------------
 
-    private void ShowMatchSetup()
+    private sealed record CareerSummaryData(
+        bool IsInMemory,
+        int? SaveSlot,
+        string PlayerName,
+        string ClubName,
+        int? ClubId,
+        string? ClubShortCode,
+        Color? PrimaryColor,
+        Color? SecondaryColor,
+        int Season,
+        int Week,
+        string? PositionLabel,
+        float? Overall,
+        string? NextFixtureText,
+        string SavedSummary);
+
+    private static CareerSummaryData? ResolveContinueCareerSummary()
     {
-        _awaitingBinding = null;
-        _awaitingGamepadBinding = null;
-        BeginPage(Page.MatchSetup, "MATCH SETUP");
-
-        AddParagraph("Pick any two clubs across Divisions 1–6 (or Default for generic balanced sides) and choose a position to control.");
-
-        bool worldReady = QuickMatchWorld.TryEnsureLoaded(out string worldError);
-        int selectedHomeClubId = worldReady ? NormalizeQuickMatchClubId(GameSettings.HomeClubId) : QuickMatchWorld.GenericClubId;
-        int selectedAwayClubId = worldReady ? NormalizeQuickMatchClubId(GameSettings.AwayClubId) : QuickMatchWorld.GenericClubId;
-
-        Label? matchupSummary = null;
-        void RefreshMatchupSummary()
+        if (GameSession.HasActiveCareer && GameSession.ActiveCareer is { } active)
         {
-            if (matchupSummary is null) return;
-            matchupSummary.Text = worldReady
-                ? QuickMatchWorld.DescribeSide("Home", selectedHomeClubId, isHome: true) + "\n" +
-                  QuickMatchWorld.DescribeSide("Away", selectedAwayClubId, isHome: false)
-                : $"World club pack unavailable ({worldError}). Using generic balanced teams.";
-        }
-
-        if (worldReady)
-        {
-            AddClubPickerRow("Home team", selectedHomeClubId, clubId =>
+            WorldClub? club = active.HumanClub;
+            WorldFixture? next = active.NextFixture();
+            string? nextText = null;
+            if (next is not null)
             {
-                selectedHomeClubId = clubId;
-                RefreshMatchupSummary();
-            });
-            AddClubPickerRow("Away team", selectedAwayClubId, clubId =>
-            {
-                selectedAwayClubId = clubId;
-                RefreshMatchupSummary();
-            });
-        }
-
-        matchupSummary = AddParagraph(string.Empty, 12, _mutedColor);
-        RefreshMatchupSummary();
-
-        var positionOption = new OptionButton
-        {
-            CustomMinimumSize = new Vector2(0f, 40f),
-            SizeFlagsHorizontal = SizeFlags.ExpandFill
-        };
-        foreach (MatchPositionOption position in MatchPositions.All)
-            positionOption.AddItem(position.DisplayLabel);
-        positionOption.Selected = Math.Clamp(GameSettings.LastPositionIndex, 0, MatchPositions.All.Count - 1);
-        StyleOptionButton(positionOption);
-        AddFieldRow("Position", positionOption);
-
-        var halfOption = new OptionButton
-        {
-            CustomMinimumSize = new Vector2(0f, 40f),
-            SizeFlagsHorizontal = SizeFlags.ExpandFill
-        };
-        int halfIndex = 0;
-        for (int i = 0; i < MatchPresets.HalfLengthMinuteOptions.Count; i++)
-        {
-            int minutes = MatchPresets.HalfLengthMinuteOptions[i];
-            halfOption.AddItem(MatchPresets.DescribeHalfLength(minutes));
-            if (minutes == GameSettings.HalfLengthMinutes) halfIndex = i;
-        }
-        halfOption.Selected = halfIndex;
-        StyleOptionButton(halfOption);
-        AddFieldRow("Half length", halfOption);
-
-        var debugOption = new OptionButton
-        {
-            CustomMinimumSize = new Vector2(0f, 40f),
-            SizeFlagsHorizontal = SizeFlags.ExpandFill
-        };
-        debugOption.AddItem("Off");
-        debugOption.AddItem("On — on-pitch AI visual debug");
-        debugOption.Selected = GameSettings.DebugMode ? 1 : 0;
-        StyleOptionButton(debugOption);
-        AddFieldRow("Debug mode", debugOption);
-
-        AddParagraph("Pick None in Position to watch a full 11 v 11 AI match. F5 toggles debug mode in-match " +
-                     "(F4 switches team; F1/F2/F3 slow, pause, speed up).", 12, _mutedColor);
-
-        AddMenuButton("Start Match", () =>
-        {
-            int positionIndex = positionOption.Selected;
-            int minutes = MatchPresets.HalfLengthMinuteOptions[halfOption.Selected];
-            bool debugMode = debugOption.Selected == 1;
-
-            GameSettings.SetLastPositionIndex(positionIndex);
-            GameSettings.SetHalfLengthMinutes(minutes);
-            GameSettings.SetDebugMode(debugMode);
-            if (worldReady)
-            {
-                GameSettings.SetMatchClubs(selectedHomeClubId, selectedAwayClubId);
-            }
-            GameSettings.Save();
-
-            GameSession.PendingScenarioKey = null;
-            GameSession.PendingCareerMatch = null;
-            GameSession.PendingQuickMatchTeams = worldReady
-                ? QuickMatchWorld.BuildTeamSetup(selectedHomeClubId, selectedAwayClubId)
-                : null;
-            GameSession.PendingMatch = GameSettings.BuildMatchSetup();
-
-            GetTree().ChangeSceneToFile(GameSession.MatchScene);
-        });
-
-        AddMenuButton("Back", ShowMainMenu);
-
-        FocusFirstButtonDeferred();
-    }
-
-    private static int NormalizeQuickMatchClubId(int clubId) =>
-        QuickMatchWorld.FindClub(clubId) is not null ? clubId : QuickMatchWorld.GenericClubId;
-
-    private void AddClubPickerRow(string labelText, int initialClubId, Action<int> onClubChanged)
-    {
-        var row = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        row.AddThemeConstantOverride("separation", 8);
-
-        var divisionOption = new OptionButton
-        {
-            CustomMinimumSize = new Vector2(162f, 40f)
-        };
-        divisionOption.AddItem("Default (Generic)", QuickMatchWorld.GenericClubId);
-        foreach (QuickMatchDivisionEntry division in QuickMatchWorld.Divisions)
-        {
-            divisionOption.AddItem($"Div {division.Tier} · {division.ShortName}", division.Tier);
-        }
-        StyleOptionButton(divisionOption);
-
-        var clubOption = new OptionButton
-        {
-            CustomMinimumSize = new Vector2(0f, 40f),
-            SizeFlagsHorizontal = SizeFlags.ExpandFill
-        };
-        StyleOptionButton(clubOption);
-
-        void PopulateClubsForTier(int tier, int? preferredClubId)
-        {
-            clubOption.Clear();
-            if (tier <= 0)
-            {
-                clubOption.AddItem("Standard balanced XI", QuickMatchWorld.GenericClubId);
-                clubOption.Selected = 0;
-                clubOption.Disabled = true;
-                onClubChanged(QuickMatchWorld.GenericClubId);
-                return;
+                string home = active.World.Clubs[next.HomeClubId].Name;
+                string away = active.World.Clubs[next.AwayClubId].Name;
+                nextText = $"{home} vs {away} (Wk {next.Week})";
             }
 
-            IReadOnlyList<QuickMatchClubEntry> clubs = QuickMatchWorld.ClubsInTier(tier);
-            int chosenIndex = 0;
-            for (int index = 0; index < clubs.Count; index++)
-            {
-                QuickMatchClubEntry club = clubs[index];
-                clubOption.AddItem($"{club.Name} ({club.SquadOverall:0})", club.ClubId);
-                if (preferredClubId.HasValue && club.ClubId == preferredClubId.Value)
-                {
-                    chosenIndex = index;
-                }
-            }
-
-            clubOption.Disabled = clubs.Count == 0;
-            if (clubs.Count > 0)
-            {
-                clubOption.Selected = chosenIndex;
-                onClubChanged(clubs[chosenIndex].ClubId);
-            }
-            else
-            {
-                onClubChanged(QuickMatchWorld.GenericClubId);
-            }
+            return new CareerSummaryData(
+                IsInMemory: true,
+                SaveSlot: null,
+                PlayerName: active.HumanPlayer.DisplayName,
+                ClubName: club?.Name ?? "Free Agent",
+                ClubId: club?.Id.Value,
+                ClubShortCode: club?.ShortCode,
+                PrimaryColor: club is not null ? UiPalette.FromRgb(club.PrimaryColor) : null,
+                SecondaryColor: club is not null ? UiPalette.FromRgb(club.SecondaryColor) : null,
+                Season: active.Season,
+                Week: active.Date.Week,
+                PositionLabel: active.HumanPlayer.PrimaryPosition.ToString(),
+                Overall: active.HumanPlayer.Attributes.MeanCurrent(),
+                NextFixtureText: nextText,
+                SavedSummary: "In memory (ready to resume)");
         }
 
-        QuickMatchClubEntry? initialClub = QuickMatchWorld.FindClub(initialClubId);
-        int initialTier = initialClub?.Tier ?? 0;
-        int divisionIndex = 0;
-        for (int index = 0; index < divisionOption.ItemCount; index++)
+        int? latestSlot = CareerSaveFiles.LatestSlot();
+        if (latestSlot is null)
         {
-            if (divisionOption.GetItemId(index) == initialTier)
-            {
-                divisionIndex = index;
-                break;
-            }
-        }
-        divisionOption.Selected = divisionIndex;
-        PopulateClubsForTier(initialTier, initialClub?.ClubId);
-
-        divisionOption.ItemSelected += index =>
-        {
-            int tier = divisionOption.GetItemId((int)index);
-            PopulateClubsForTier(tier, preferredClubId: null);
-        };
-
-        clubOption.ItemSelected += index =>
-        {
-            int clubId = clubOption.GetItemId((int)index);
-            onClubChanged(clubId);
-        };
-
-        row.AddChild(divisionOption);
-        row.AddChild(clubOption);
-        AddFieldRow(labelText, row);
-    }
-
-    // ---------------------------------------------------------------------
-    // Practice
-    // ---------------------------------------------------------------------
-
-    private void ShowPractice()
-    {
-        _awaitingBinding = null;
-        _awaitingGamepadBinding = null;
-        BeginPage(Page.Practice, "PRACTICE");
-
-        AddParagraph("Free Training is live: an empty pitch, one controllable player, a ball and one goal. " +
-                     "Score or put the ball out and everything respawns near the box.");
-
-        foreach (TrainingDrill drill in TrainingDrillRegistry.All)
-        {
-            TrainingDrill captured = drill;
-            AddMenuButton(
-                $"{drill.Title} — {drill.Description}",
-                () => StartDrill(captured),
-                drill.IsAvailable);
+            return null;
         }
 
-        AddParagraph("More drills (passing, dribbling, crossing) plug into the same training session.",
-            13, _mutedColor);
-
-        AddMenuButton("Back", ShowMainMenu);
-
-        FocusFirstButtonDeferred();
-    }
-
-    private void StartDrill(TrainingDrill drill)
-    {
-        GameSession.PendingDrillId = drill.Id;
-        GetTree().ChangeSceneToFile(GameSession.FreeTrainingScene);
-    }
-
-    // ---------------------------------------------------------------------
-    // Settings
-    // ---------------------------------------------------------------------
-
-    private void ShowSettings()
-    {
-        BeginPage(Page.Settings, "SETTINGS");
-
-        var resolutionOption = new OptionButton
+        CareerSaveInfo? info = CareerSaveFiles.Info(latestSlot.Value);
+        if (info is null)
         {
-            CustomMinimumSize = new Vector2(0f, 40f),
-            SizeFlagsHorizontal = SizeFlags.ExpandFill
-        };
-        for (int i = 0; i < GameSettings.Resolutions.Count; i++)
-        {
-            Vector2I size = GameSettings.Resolutions[i];
-            resolutionOption.AddItem($"{size.X} × {size.Y}");
-        }
-        resolutionOption.Selected = GameSettings.ResolutionIndex;
-        StyleOptionButton(resolutionOption);
-        resolutionOption.ItemSelected += index =>
-        {
-            GameSettings.SetResolution((int)index);
-            GameSettings.ApplyResolution();
-            GameSettings.Save();
-        };
-        AddFieldRow("Resolution", resolutionOption);
-
-        var pitchDetailOption = new OptionButton
-        {
-            CustomMinimumSize = new Vector2(0f, 40f),
-            SizeFlagsHorizontal = SizeFlags.ExpandFill
-        };
-        foreach (PitchQuality tier in PitchDetailTiers)
-            pitchDetailOption.AddItem(tier.ToString());
-        int pitchDetailIndex = Array.IndexOf(PitchDetailTiers, GameSettings.PitchDetail);
-        pitchDetailOption.Selected = pitchDetailIndex >= 0 ? pitchDetailIndex : PitchDetailTiers.Length - 1;
-        StyleOptionButton(pitchDetailOption);
-        pitchDetailOption.ItemSelected += index =>
-        {
-            GameSettings.SetPitchDetail(PitchDetailTiers[index]);
-            GameSettings.Save();
-        };
-        AddFieldRow("Pitch detail", pitchDetailOption);
-
-        AddPageHeading("CONTROLS");
-
-        var tabs = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        tabs.AddThemeConstantOverride("separation", 8);
-        _pageHost.AddChild(tabs);
-        AddTabButton(tabs, "Keyboard", _settingsTab == SettingsTab.Keyboard,
-            () => SwitchSettingsTab(SettingsTab.Keyboard));
-        AddTabButton(tabs, "Gamepad", _settingsTab == SettingsTab.Gamepad,
-            () => SwitchSettingsTab(SettingsTab.Gamepad));
-
-        if (_settingsTab == SettingsTab.Keyboard)
-        {
-            AddParagraph("Click a key to rebind it. Esc cancels. Arrow keys remain movement aliases.",
-                13, _mutedColor);
-            BuildKeyboardBindingGrid();
-        }
-        else
-        {
-            AddParagraph("Click a binding, then press a gamepad button (LT / RT included). Esc cancels. " +
-                         "Left stick and D-pad are fixed; aim with the left stick (the right stick is not used). X is Cross with the ball and " +
-                         "Tackle without it.", 13, _mutedColor);
-            BuildGamepadBindingGrid();
+            return null;
         }
 
-        AddMenuButton("Reset Controls to Default", () =>
-        {
-            GameSettings.ResetControls();
-            GameSettings.Save();
-            ShowSettings();
-        });
+        int? metaClubId = info.ClubId > 0 ? info.ClubId : null;
+        string? metaShortCode = !string.IsNullOrWhiteSpace(info.ClubShortCode) ? info.ClubShortCode : null;
+        Color? metaPrimary = !string.IsNullOrWhiteSpace(info.ClubPrimaryHex) && Color.HtmlIsValid(info.ClubPrimaryHex)
+            ? Color.FromHtml(info.ClubPrimaryHex)
+            : null;
+        Color? metaSecondary = !string.IsNullOrWhiteSpace(info.ClubSecondaryHex) && Color.HtmlIsValid(info.ClubSecondaryHex)
+            ? Color.FromHtml(info.ClubSecondaryHex)
+            : (metaPrimary.HasValue ? UiPalette.TextPrimary : null);
+        string? metaPosition = !string.IsNullOrWhiteSpace(info.Position) ? info.Position : null;
+        float? metaOverall = info.Overall > 0 ? info.Overall : null;
 
-        AddMenuButton("Back", ShowMainMenu);
-
-        if (_awaitingBinding is null && _awaitingGamepadBinding is null)
-            FocusFirstButtonDeferred();
+        return new CareerSummaryData(
+            IsInMemory: false,
+            SaveSlot: info.Slot,
+            PlayerName: info.PlayerName,
+            ClubName: info.ClubName,
+            ClubId: metaClubId,
+            ClubShortCode: metaShortCode,
+            PrimaryColor: metaPrimary,
+            SecondaryColor: metaSecondary,
+            Season: info.Season,
+            Week: info.Week,
+            PositionLabel: metaPosition,
+            Overall: metaOverall,
+            NextFixtureText: null,
+            SavedSummary: $"Saved {info.SavedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm}");
     }
 
-    private void SwitchSettingsTab(SettingsTab tab)
-    {
-        _settingsTab = tab;
-        _awaitingBinding = null;
-        _awaitingGamepadBinding = null;
-        ShowSettings();
-    }
+    // -------------------------------------------------------------------------
+    // Shared Broadcast Page Helpers
+    // -------------------------------------------------------------------------
 
-    private Button AddTabButton(HBoxContainer parent, string text, bool active, Action onPressed)
+    private HBoxContainer AddSubPageHeader(string titleText, string subtitleText, Action onBack)
     {
-        var button = new Button
+        var headerRow = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        headerRow.AddThemeConstantOverride("separation", UiPalette.SpaceMd);
+        _pageHost.AddChild(headerRow);
+
+        var accent = new ColorRect
         {
-            Text = text,
-            CustomMinimumSize = new Vector2(0f, 30f),
-            SizeFlagsHorizontal = SizeFlags.ExpandFill
+            Color = UiPalette.AccentPrimary,
+            CustomMinimumSize = new Vector2(4f, 40f),
+            SizeFlagsVertical = SizeFlags.ShrinkCenter,
+            MouseFilter = MouseFilterEnum.Ignore
         };
-        button.AddThemeFontSizeOverride("font_size", 14);
-        StyleButton(button, primary: active);
-        button.Pressed += onPressed;
-        parent.AddChild(button);
-        return button;
-    }
+        headerRow.AddChild(accent);
 
-    private void BuildKeyboardBindingGrid()
-    {
-        (VBoxContainer left, VBoxContainer right) = AddBindingColumns();
+        var titleCol = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        titleCol.AddThemeConstantOverride("separation", 2);
+        headerRow.AddChild(titleCol);
 
-        for (int i = 0; i < ControlBindings.AllActions.Count; i++)
+        var title = new Label { Text = titleText };
+        UiTheme.ApplyDisplayFont(title, 30);
+        title.AddThemeColorOverride("font_color", UiPalette.TextPrimary);
+        titleCol.AddChild(title);
+
+        if (!string.IsNullOrEmpty(subtitleText))
         {
-            ControlAction action = ControlBindings.AllActions[i];
-            ControlAction captured = action;
-            bool awaiting = _awaitingBinding == action;
-            VBoxContainer column = i < (ControlBindings.AllActions.Count + 1) / 2 ? left : right;
-
-            AddBindingRow(
-                column,
-                ControlBindings.DisplayName(action),
-                awaiting ? "Press a key…" : ControlBindings.KeyName(GameSettings.Controls.Get(action)),
-                awaiting,
-                () =>
-                {
-                    _awaitingBinding = captured;
-                    _awaitingGamepadBinding = null;
-                    ShowSettings();
-                });
-        }
-    }
-
-    private void BuildGamepadBindingGrid()
-    {
-        (VBoxContainer left, VBoxContainer right) = AddBindingColumns();
-
-        for (int i = 0; i < GamepadBindings.AllActions.Count; i++)
-        {
-            GamepadAction action = GamepadBindings.AllActions[i];
-            GamepadAction captured = action;
-            bool awaiting = _awaitingGamepadBinding == action;
-            VBoxContainer column = i < (GamepadBindings.AllActions.Count + 1) / 2 ? left : right;
-
-            AddBindingRow(
-                column,
-                GamepadBindings.DisplayName(action),
-                awaiting ? "Press a button…" : GameSettings.Gamepad.Get(action).DisplayName,
-                awaiting,
-                () =>
-                {
-                    _awaitingGamepadBinding = captured;
-                    _awaitingBinding = null;
-                    ShowSettings();
-                });
-        }
-    }
-
-    private (VBoxContainer Left, VBoxContainer Right) AddBindingColumns()
-    {
-        var columns = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        columns.AddThemeConstantOverride("separation", 22);
-        _pageHost.AddChild(columns);
-
-        var left = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        left.AddThemeConstantOverride("separation", 4);
-        var right = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        right.AddThemeConstantOverride("separation", 4);
-        columns.AddChild(left);
-        columns.AddChild(right);
-
-        return (left, right);
-    }
-
-    private void AddBindingRow(
-        VBoxContainer column,
-        string labelText,
-        string buttonText,
-        bool awaiting,
-        Action onPressed)
-    {
-        var row = new HBoxContainer();
-        row.AddThemeConstantOverride("separation", 8);
-
-        var label = new Label
-        {
-            Text = labelText,
-            VerticalAlignment = VerticalAlignment.Center,
-            SizeFlagsHorizontal = SizeFlags.ExpandFill
-        };
-        label.AddThemeColorOverride("font_color", _textColor);
-        label.AddThemeFontSizeOverride("font_size", 13);
-        row.AddChild(label);
-
-        var button = new Button
-        {
-            Text = buttonText,
-            CustomMinimumSize = new Vector2(112f, 28f)
-        };
-        button.AddThemeFontSizeOverride("font_size", 13);
-        StyleButton(button, primary: awaiting);
-        button.Pressed += onPressed;
-        row.AddChild(button);
-
-        if (awaiting && button.IsInsideTree())
-            button.GrabFocus();
-
-        column.AddChild(row);
-    }
-
-    // ---------------------------------------------------------------------
-    // Help (read-only controls reference)
-    // ---------------------------------------------------------------------
-
-    private void OpenHelp()
-    {
-        _helpTab = GamepadBindings.PrimaryDeviceId >= 0 ? HelpTab.Gamepad : HelpTab.Keyboard;
-        ShowHelp();
-    }
-
-    private void ShowHelp()
-    {
-        _awaitingBinding = null;
-        _awaitingGamepadBinding = null;
-        BeginPage(Page.Help, "HELP — CONTROLS");
-
-        AddParagraph(
-            "Read-only reference showing your current bindings. Use Settings to rebind keys or buttons.",
-            13, _mutedColor);
-
-        var tabs = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        tabs.AddThemeConstantOverride("separation", 8);
-        _pageHost.AddChild(tabs);
-        AddTabButton(tabs, "Gamepad", _helpTab == HelpTab.Gamepad,
-            () => SwitchHelpTab(HelpTab.Gamepad));
-        AddTabButton(tabs, "Keyboard & Mouse", _helpTab == HelpTab.Keyboard,
-            () => SwitchHelpTab(HelpTab.Keyboard));
-        AddTabButton(tabs, "Match & Debug", _helpTab == HelpTab.MatchAndDebug,
-            () => SwitchHelpTab(HelpTab.MatchAndDebug));
-
-        var scroll = new ScrollContainer
-        {
-            CustomMinimumSize = new Vector2(0f, 385f),
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled
-        };
-        _pageHost.AddChild(scroll);
-        _helpScroll = scroll;
-
-        var content = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        content.AddThemeConstantOverride("separation", 6);
-        scroll.AddChild(content);
-
-        switch (_helpTab)
-        {
-            case HelpTab.Gamepad:
-                BuildGamepadHelp(content);
-                break;
-            case HelpTab.Keyboard:
-                BuildKeyboardHelp(content);
-                break;
-            case HelpTab.MatchAndDebug:
-                BuildMatchAndDebugHelp(content);
-                break;
+            var subtitle = new Label { Text = subtitleText };
+            subtitle.AddThemeFontOverride("font", UiTheme.BodyFont);
+            subtitle.AddThemeFontSizeOverride("font_size", 13);
+            subtitle.AddThemeColorOverride("font_color", UiPalette.TextSecondary);
+            titleCol.AddChild(subtitle);
         }
 
-        AddMenuButton("Back", ShowMainMenu);
-        FocusFirstButtonDeferred();
-    }
-
-    private void SwitchHelpTab(HelpTab tab)
-    {
-        _helpTab = tab;
-        ShowHelp();
-    }
-
-    private void BuildGamepadHelp(VBoxContainer host)
-    {
-        GamepadBindings pad = GameSettings.Gamepad;
-        string pass = pad.Get(GamepadAction.Pass).DisplayName;
-        string through = pad.Get(GamepadAction.ThroughPass).DisplayName;
-        string cross = pad.Get(GamepadAction.Cross).DisplayName;
-        string shoot = pad.Get(GamepadAction.Shoot).DisplayName;
-        string tackle = pad.Get(GamepadAction.Tackle).DisplayName;
-        string sprint = pad.Get(GamepadAction.Sprint).DisplayName;
-        string shield = pad.Get(GamepadAction.Shield).DisplayName;
-        string finesse = pad.Get(GamepadAction.CloseControl).DisplayName;
-        string trigger = pad.Get(GamepadAction.HighModifier).DisplayName;
-        string chip = pad.Get(GamepadAction.ChipShot).DisplayName;
-        string chipCombo = string.Equals(chip, trigger, StringComparison.Ordinal)
-            ? $"{trigger} + {shoot}"
-            : $"{trigger} / {chip} + {shoot}";
-
-        AddHelpSection(host, "MOVEMENT & DRIBBLING", new[]
+        var backBtn = new Button
         {
-            ("Move / Aim", "Left Stick  /  D-Pad"),
-            ("Sprint", $"Hold {sprint}"),
-            ("Knock-On (burst into space)", $"Double-tap {sprint}  or  RS Forward"),
-            ("Close Control Dribble", $"Hold {finesse}"),
-            ("Shield Ball", $"Hold {shield}"),
-            ("Body Feint", "RS Left / Right  (steer LS to exit)"),
-            ("Drag-Back / Cut-Back", "RS Back"),
-            ("Fake Shot / Fake Cross", $"Tap {pass} while charging {shoot} / {cross}")
-        });
-
-        AddHelpSection(host, "PASSING & CROSSING", new[]
-        {
-            ("Ground Pass", pass),
-            ("Driven Ground Pass", $"{finesse} + {pass}"),
-            ("Give-and-Go (One-Two)", $"{trigger} + {pass}"),
-            ("Through Pass", through),
-            ("Lobbed Through Pass", $"{trigger} + {through}"),
-            ("Threaded Through Pass", $"{finesse} + {through}"),
-            ("Cross (on ball)", cross),
-            ("Early / Lofted Cross", $"{trigger} + {cross}"),
-            ("Low / Driven Cross", $"{finesse} + {cross}")
-        });
-
-        AddHelpSection(host, "SHOOTING", new[]
-        {
-            ("Normal Shot", $"{shoot}  (hold to charge)"),
-            ("Finesse (Curled) Shot", $"{finesse} + {shoot}"),
-            ("Chip Shot", chipCombo),
-            ("Trivela (Outside-Foot) Shot", $"{shield} + {shoot}"),
-            ("Jump Header", "Any kick button on high ball")
-        });
-
-        AddHelpSection(host, "TEAMMATES & DEFENDING", new[]
-        {
-            ("Send Teammate on Run", $"Quick tap {trigger}  (on ball)"),
-            ("Call Teammate Short", $"Quick tap {finesse}  (on ball)"),
-            ("Call for Pass (off ball)", $"{pass}  or  {through}"),
-            ("Standing Tackle (off ball)", tackle),
-            ("Jockey", $"Hold {shield}"),
-            ("Running Jockey", $"Hold {shield} + {sprint}")
-        });
-    }
-
-    private void BuildKeyboardHelp(VBoxContainer host)
-    {
-        ControlBindings kb = GameSettings.Controls;
-        string K(ControlAction a) => ControlBindings.KeyName(kb.Get(a));
-
-        string move = $"{K(ControlAction.MoveUp)} / {K(ControlAction.MoveLeft)} / {K(ControlAction.MoveDown)} / {K(ControlAction.MoveRight)}  or  Arrows";
-        string sprint = K(ControlAction.Sprint);
-        string pass = K(ControlAction.Pass);
-        string through = K(ControlAction.ThroughPass);
-        string cross = K(ControlAction.Cross);
-        string shoot = K(ControlAction.Shoot);
-        string chip = K(ControlAction.ChipShot);
-        string tackle = K(ControlAction.Tackle);
-        string shield = K(ControlAction.Shield);
-        string finesse = K(ControlAction.CloseControl);
-        string feint = K(ControlAction.Feint);
-        string trigger = K(ControlAction.HighModifier);
-
-        AddHelpSection(host, "MOVEMENT & DRIBBLING", new[]
-        {
-            ("Move", move),
-            ("Aim", "Move direction  (or Mouse cursor)"),
-            ("Sprint", $"Hold {sprint}"),
-            ("Knock-On (burst into space)", $"Double-tap {sprint}  or  {feint} + {sprint} + Fwd"),
-            ("Close Control Dribble", $"Hold {finesse}"),
-            ("Shield Ball", $"Hold {shield}"),
-            ("Body Feint", $"{feint} + Side  (neutral {feint} = auto)"),
-            ("Drag-Back / Cut-Back", $"{feint} + Back"),
-            ("Fake Shot / Fake Cross", $"Tap {pass} / {feint} while charging {shoot} / {cross}")
-        });
-
-        AddHelpSection(host, "PASSING & CROSSING", new[]
-        {
-            ("Ground Pass", $"{pass}  /  Left Click"),
-            ("Driven Ground Pass", $"{finesse} + {pass}"),
-            ("Give-and-Go (One-Two)", $"{trigger} / Alt + {pass}"),
-            ("Through Pass", through),
-            ("Lobbed Through Pass", $"{trigger} / Alt + {through}"),
-            ("Threaded Through Pass", $"{finesse} + {through}"),
-            ("Cross", cross),
-            ("Early / Lofted Cross", $"{trigger} / Alt + {cross}"),
-            ("Low / Driven Cross", $"{finesse} + {cross}")
-        });
-
-        AddHelpSection(host, "SHOOTING", new[]
-        {
-            ("Normal Shot", $"{shoot}  /  Right Click  (hold to charge)"),
-            ("Finesse (Curled) Shot", $"{finesse} + {shoot}"),
-            ("Chip Shot", $"{trigger} / Alt / {chip} + {shoot}"),
-            ("Trivela (Outside-Foot) Shot", $"{shield} + {shoot}"),
-            ("Jump Header", "Any kick key on high ball")
-        });
-
-        AddHelpSection(host, "TEAMMATES & DEFENDING", new[]
-        {
-            ("Send Teammate on Run", $"Quick tap {trigger} / Alt  (on ball)"),
-            ("Call Teammate Short", $"Quick tap {finesse}  (on ball)"),
-            ("Call for Pass (off ball)", $"{pass}  /  {through}  /  Left Click"),
-            ("Standing Tackle", tackle),
-            ("Jockey", $"Hold {shield}"),
-            ("Running Jockey", $"Hold {shield} + {sprint}")
-        });
-    }
-
-    private void BuildMatchAndDebugHelp(VBoxContainer host)
-    {
-        AddHelpSection(host, "CAMERA & MATCH", new[]
-        {
-            ("Camera Zoom In / Out", "Mouse Wheel  or  = / -"),
-            ("Pause / Return to Menu", "Esc"),
-            ("Menu Confirm / Back (Pad)", "A  /  B"),
-            ("Scroll Help List (Pad)", "Right Stick Up / Down")
-        });
-
-        AddHelpSection(host, "AI DEBUG OVERLAY", new[]
-        {
-            ("Toggle AI Debug Overlay", "F5"),
-            ("Playback Speed (Slow / Pause / Fast)", "F1  /  F2  /  F3"),
-            ("Switch Inspected Team", "F4"),
-            ("Toggle Decision Rays", "F6"),
-            ("Toggle Off-Ball Jobs", "F7"),
-            ("Toggle Spatial Territory Grid", "F8"),
-            ("Inspect Player", "Left Click on player")
-        });
-
-        AddHelpSection(host, "DEBUG SCENARIOS", new[]
-        {
-            ("Reset Current Scenario", "F9"),
-            ("Next Scenario Variant", "F10"),
-            ("Save Scenario Report", "F11")
-        });
-    }
-
-    private void AddHelpSection(VBoxContainer host, string title, IReadOnlyList<(string Action, string Input)> rows)
-    {
-        var sectionBox = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        sectionBox.AddThemeConstantOverride("separation", 3);
-
-        var header = new Label { Text = title };
-        header.AddThemeFontSizeOverride("font_size", 13);
-        header.AddThemeColorOverride("font_color", _accent);
-        sectionBox.AddChild(header);
-
-        var pillStyle = new StyleBoxFlat
-        {
-            BgColor = new Color(0.08f, 0.16f, 0.10f),
-            BorderColor = new Color(0.18f, 0.40f, 0.25f),
-            BorderWidthLeft = 1,
-            BorderWidthTop = 1,
-            BorderWidthRight = 1,
-            BorderWidthBottom = 1
+            Text = "Back",
+            Icon = UiIcons.GetIcon("chevron-left"),
+            CustomMinimumSize = new Vector2(116f, 38f),
+            FocusMode = FocusModeEnum.All,
+            SizeFlagsVertical = SizeFlags.ShrinkCenter
         };
-        pillStyle.SetCornerRadiusAll(5);
-        pillStyle.ContentMarginLeft = 8f;
-        pillStyle.ContentMarginRight = 8f;
-        pillStyle.ContentMarginTop = 2f;
-        pillStyle.ContentMarginBottom = 2f;
+        UiTheme.ApplySecondaryButton(backBtn);
+        backBtn.Pressed += onBack;
+        headerRow.AddChild(backBtn);
 
-        var rowOddBg = new StyleBoxFlat { BgColor = new Color(0.07f, 0.13f, 0.085f, 0.55f) };
-        rowOddBg.SetCornerRadiusAll(4);
-        rowOddBg.ContentMarginLeft = 6f;
-        rowOddBg.ContentMarginRight = 6f;
-        rowOddBg.ContentMarginTop = 2f;
-        rowOddBg.ContentMarginBottom = 2f;
-
-        var rowEvenBg = new StyleBoxEmpty
-        {
-            ContentMarginLeft = 6f,
-            ContentMarginRight = 6f,
-            ContentMarginTop = 2f,
-            ContentMarginBottom = 2f
-        };
-
-        for (int i = 0; i < rows.Count; i++)
-        {
-            (string actionText, string inputText) = rows[i];
-
-            var rowPanel = new PanelContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
-            rowPanel.AddThemeStyleboxOverride("panel", i % 2 == 0 ? rowOddBg : rowEvenBg);
-
-            var row = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
-            row.AddThemeConstantOverride("separation", 12);
-
-            var actionLabel = new Label
-            {
-                Text = actionText,
-                VerticalAlignment = VerticalAlignment.Center,
-                SizeFlagsHorizontal = SizeFlags.ExpandFill
-            };
-            actionLabel.AddThemeFontSizeOverride("font_size", 13);
-            actionLabel.AddThemeColorOverride("font_color", _textColor);
-            row.AddChild(actionLabel);
-
-            var inputPill = new PanelContainer();
-            inputPill.AddThemeStyleboxOverride("panel", pillStyle);
-            var inputLabel = new Label
-            {
-                Text = inputText,
-                HorizontalAlignment = HorizontalAlignment.Right,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            inputLabel.AddThemeFontSizeOverride("font_size", 12);
-            inputLabel.AddThemeColorOverride("font_color", new Color(0.84f, 1f, 0.86f));
-            inputPill.AddChild(inputLabel);
-            row.AddChild(inputPill);
-
-            rowPanel.AddChild(row);
-            sectionBox.AddChild(rowPanel);
-        }
-
-        host.AddChild(sectionBox);
+        return headerRow;
     }
 
-    // ---------------------------------------------------------------------
-    // Chrome and helpers
-    // ---------------------------------------------------------------------
-
-    private void BuildChrome()
+    private static void AddPreviewHeader(VBoxContainer host, string eyebrowText, string headlineText)
     {
-        SetAnchorsPreset(LayoutPreset.FullRect);
+        var col = new VBoxContainer();
+        col.AddThemeConstantOverride("separation", 2);
+        host.AddChild(col);
 
-        var background = new ColorRect { Color = new Color(0.035f, 0.065f, 0.045f) };
-        background.SetAnchorsPreset(LayoutPreset.FullRect);
-        AddChild(background);
+        var eyebrow = new Label { Text = eyebrowText };
+        eyebrow.AddThemeFontOverride("font", UiTheme.BodySemiBold);
+        eyebrow.AddThemeFontSizeOverride("font_size", 11);
+        eyebrow.AddThemeColorOverride("font_color", UiPalette.AccentPrimary);
+        col.AddChild(eyebrow);
 
-        var center = new CenterContainer();
-        center.SetAnchorsPreset(LayoutPreset.FullRect);
-        AddChild(center);
-
-        var panel = new PanelContainer
-        {
-            CustomMinimumSize = new Vector2(660f, 0f)
-        };
-        var panelStyle = new StyleBoxFlat
-        {
-            BgColor = new Color(0.055f, 0.105f, 0.07f, 0.97f),
-            BorderColor = new Color(0.18f, 0.43f, 0.26f),
-            BorderWidthLeft = 1,
-            BorderWidthTop = 1,
-            BorderWidthRight = 1,
-            BorderWidthBottom = 1,
-            ShadowColor = new Color(0f, 0f, 0f, 0.45f),
-            ShadowSize = 18
-        };
-        panelStyle.SetCornerRadiusAll(18);
-        panel.AddThemeStyleboxOverride("panel", panelStyle);
-
-        var margin = new MarginContainer();
-        margin.AddThemeConstantOverride("margin_left", 30);
-        margin.AddThemeConstantOverride("margin_right", 30);
-        margin.AddThemeConstantOverride("margin_top", 12);
-        margin.AddThemeConstantOverride("margin_bottom", 10);
-        panel.AddChild(margin);
-        center.AddChild(panel);
-
-        var column = new VBoxContainer();
-        column.AddThemeConstantOverride("separation", 10);
-        margin.AddChild(column);
-
-        var title = new Label
-        {
-            Text = "FOOTBALL SIMULATION",
-            HorizontalAlignment = HorizontalAlignment.Center
-        };
-        title.AddThemeFontSizeOverride("font_size", 28);
-        title.AddThemeColorOverride("font_color", new Color(0.84f, 1f, 0.86f));
-        column.AddChild(title);
-
-        column.AddChild(new HSeparator());
-
-        _pageHost = new VBoxContainer();
-        _pageHost.AddThemeConstantOverride("separation", 8);
-        _pageHost.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        column.AddChild(_pageHost);
+        var headline = new Label { Text = headlineText };
+        UiTheme.ApplyDisplayFont(headline, 26);
+        headline.AddThemeColorOverride("font_color", UiPalette.TextPrimary);
+        col.AddChild(headline);
     }
 
-    private void BeginPage(Page page, string title)
+    private static Control CreateMetricTile(string labelText, string valueText)
     {
-        _page = page;
+        var panel = new PanelContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        panel.AddThemeStyleboxOverride("panel", UiTheme.ElevatedCard());
 
-        foreach (Node child in _pageHost.GetChildren())
+        var stack = new VBoxContainer();
+        stack.AddThemeConstantOverride("separation", 2);
+        panel.AddChild(stack);
+
+        var label = new Label { Text = labelText };
+        label.AddThemeFontOverride("font", UiTheme.BodySemiBold);
+        label.AddThemeFontSizeOverride("font_size", 11);
+        label.AddThemeColorOverride("font_color", UiPalette.TextMuted);
+        stack.AddChild(label);
+
+        var value = new Label
         {
-            _pageHost.RemoveChild(child);
-            child.QueueFree();
-        }
-
-        AddPageHeading(title);
-    }
-
-    private Label AddPageHeading(string text)
-    {
-        var heading = new Label { Text = text };
-        heading.AddThemeFontSizeOverride("font_size", 16);
-        heading.AddThemeColorOverride("font_color", _accent);
-        _pageHost.AddChild(heading);
-        return heading;
-    }
-
-    private Label AddParagraph(string text, int fontSize = 14, Color? color = null)
-    {
-        var label = new Label
-        {
-            Text = text,
+            Text = valueText,
             AutowrapMode = TextServer.AutowrapMode.WordSmart
         };
-        label.AddThemeFontSizeOverride("font_size", fontSize);
-        label.AddThemeColorOverride("font_color", color ?? _textColor);
-        _pageHost.AddChild(label);
+        value.AddThemeFontOverride("font", UiTheme.BodySemiBold);
+        value.AddThemeFontSizeOverride("font_size", 14);
+        value.AddThemeColorOverride("font_color", UiPalette.TextPrimary);
+        stack.AddChild(value);
+
+        return panel;
+    }
+
+    private static Control CreateIconBadge(string iconName, int sizePx, Color tint)
+    {
+        return new TextureRect
+        {
+            Texture = UiIcons.GetIcon(iconName),
+            CustomMinimumSize = new Vector2(sizePx, sizePx),
+            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+            StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+            SizeFlagsVertical = SizeFlags.ShrinkCenter,
+            Modulate = tint,
+            MouseFilter = MouseFilterEnum.Ignore
+        };
+    }
+
+    private static Label CreatePillBadge(
+        string text,
+        Color? background = null,
+        Color? border = null,
+        Color? textColor = null)
+    {
+        var label = new Label
+        {
+            Text = text,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            SizeFlagsVertical = SizeFlags.ShrinkCenter,
+            MouseFilter = MouseFilterEnum.Ignore
+        };
+        label.AddThemeFontOverride("font", UiTheme.BodySemiBold);
+        label.AddThemeFontSizeOverride("font_size", 11);
+        label.AddThemeColorOverride("font_color", textColor ?? UiPalette.TextSecondary);
+        label.AddThemeStyleboxOverride("normal", UiTheme.PillBadge(background, border));
         return label;
     }
 
-    private Button AddMenuButton(string text, Action onPressed, bool enabled = true)
-    {
-        var button = new Button
-        {
-            Text = text,
-            Disabled = !enabled,
-            Alignment = HorizontalAlignment.Left,
-            CustomMinimumSize = new Vector2(0f, 44f),
-            SizeFlagsHorizontal = SizeFlags.ExpandFill
-        };
-        StyleButton(button);
-        button.Pressed += onPressed;
-        _pageHost.AddChild(button);
-        return button;
-    }
-
-    private void FocusFirstButtonDeferred()
-    {
-        Callable.From(FocusFirstButton).CallDeferred();
-    }
-
-    private void FocusFirstButton()
-    {
-        if (!IsInsideTree()) return;
-
-        foreach (Node child in _pageHost.GetChildren())
-        {
-            if (child is Button button && !button.Disabled && button.IsInsideTree())
-            {
-                button.GrabFocus();
-                return;
-            }
-        }
-    }
-
-    private void AddFieldRow(string labelText, Control field)
+    private static void AddBulletLine(VBoxContainer host, string text)
     {
         var row = new HBoxContainer();
-        row.AddThemeConstantOverride("separation", 16);
+        row.AddThemeConstantOverride("separation", UiPalette.SpaceSm);
+        host.AddChild(row);
+
+        var dot = new ColorRect
+        {
+            Color = UiPalette.AccentPrimary,
+            CustomMinimumSize = new Vector2(6f, 6f),
+            SizeFlagsVertical = SizeFlags.ShrinkCenter,
+            MouseFilter = MouseFilterEnum.Ignore
+        };
+        row.AddChild(dot);
 
         var label = new Label
         {
-            Text = labelText,
-            CustomMinimumSize = new Vector2(170f, 0f),
-            VerticalAlignment = VerticalAlignment.Center
+            Text = text,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill
         };
-        label.AddThemeFontSizeOverride("font_size", 15);
-        label.AddThemeColorOverride("font_color", _textColor);
+        label.AddThemeFontOverride("font", UiTheme.BodyFont);
+        label.AddThemeFontSizeOverride("font_size", 13);
+        label.AddThemeColorOverride("font_color", UiPalette.TextSecondary);
         row.AddChild(label);
-        row.AddChild(field);
-
-        _pageHost.AddChild(row);
     }
 
-    private void StyleOptionButton(OptionButton option)
+    private static string DescribeDeviceFamily(InputDeviceFamily device) => device switch
     {
-        var normal = new StyleBoxFlat
+        InputDeviceFamily.Xbox => "Xbox Controller",
+        InputDeviceFamily.PlayStation => "PlayStation Controller",
+        _ => "Keyboard & Mouse"
+    };
+
+    private static string FormatGamepadBindingLabel(GamepadBinding binding, InputDeviceFamily device)
+    {
+        if (device != InputDeviceFamily.PlayStation)
         {
-            BgColor = new Color(0.08f, 0.16f, 0.10f),
-            BorderColor = new Color(0.21f, 0.46f, 0.29f),
-            BorderWidthLeft = 1,
-            BorderWidthTop = 1,
-            BorderWidthRight = 1,
-            BorderWidthBottom = 1
-        };
-        normal.SetCornerRadiusAll(8);
-        normal.SetContentMarginAll(8f);
+            return binding.DisplayName;
+        }
 
-        var hover = (StyleBoxFlat)normal.Duplicate();
-        hover.BgColor = new Color(0.12f, 0.25f, 0.16f);
-
-        option.AddThemeStyleboxOverride("normal", normal);
-        option.AddThemeStyleboxOverride("hover", hover);
-        option.AddThemeStyleboxOverride("pressed", normal);
-        option.AddThemeStyleboxOverride("focus", normal);
-        option.AddThemeFontSizeOverride("font_size", 15);
-        option.AddThemeColorOverride("font_color", _textColor);
-        option.AddThemeColorOverride("font_hover_color", Colors.White);
-        option.AddThemeColorOverride("font_pressed_color", _textColor);
-        option.AddThemeColorOverride("font_focus_color", _textColor);
-
-        PopupMenu popup = option.GetPopup();
-        popup.AddThemeColorOverride("font_color", _textColor);
-        popup.AddThemeColorOverride("font_hover_color", Colors.White);
-
-        var popupPanel = new StyleBoxFlat
+        return binding.Kind switch
         {
-            BgColor = new Color(0.05f, 0.10f, 0.065f),
-            BorderColor = new Color(0.21f, 0.46f, 0.29f),
-            BorderWidthLeft = 1,
-            BorderWidthTop = 1,
-            BorderWidthRight = 1,
-            BorderWidthBottom = 1
+            GamepadBindingKind.Button => binding.Button switch
+            {
+                JoyButton.A => "Cross",
+                JoyButton.B => "Circle",
+                JoyButton.X => "Square",
+                JoyButton.Y => "Triangle",
+                JoyButton.LeftShoulder => "L1",
+                JoyButton.RightShoulder => "R1",
+                JoyButton.Start => "Options",
+                _ => binding.DisplayName
+            },
+            GamepadBindingKind.Axis => binding.Axis switch
+            {
+                JoyAxis.TriggerLeft => "L2",
+                JoyAxis.TriggerRight => "R2",
+                _ => binding.DisplayName
+            },
+            _ => "Unbound"
         };
-        popupPanel.SetCornerRadiusAll(6);
-        popupPanel.SetContentMarginAll(6f);
-        popup.AddThemeStyleboxOverride("panel", popupPanel);
     }
 
-    private void StyleButton(Button button, bool primary = false)    {
-        Color baseColor = primary
-            ? new Color(0.18f, 0.47f, 0.26f)
-            : new Color(0.09f, 0.19f, 0.12f);
-        Color hoverColor = primary
-            ? new Color(0.24f, 0.60f, 0.33f)
-            : new Color(0.13f, 0.28f, 0.18f);
+    private static Texture2D? TryGetGamepadBindingGlyph(GamepadBinding binding, InputDeviceFamily device)
+    {
+        InputDeviceFamily glyphFamily = device == InputDeviceFamily.PlayStation
+            ? InputDeviceFamily.PlayStation
+            : InputDeviceFamily.Xbox;
 
-        var normal = new StyleBoxFlat
+        string? glyphName = binding.Kind switch
         {
-            BgColor = baseColor,
-            BorderColor = new Color(0.21f, 0.46f, 0.29f),
-            BorderWidthLeft = 1,
-            BorderWidthTop = 1,
-            BorderWidthRight = 1,
-            BorderWidthBottom = 1
+            GamepadBindingKind.Button => (glyphFamily, binding.Button) switch
+            {
+                (InputDeviceFamily.Xbox, JoyButton.A) => "a",
+                (InputDeviceFamily.Xbox, JoyButton.B) => "b",
+                (InputDeviceFamily.Xbox, JoyButton.X) => "x",
+                (InputDeviceFamily.Xbox, JoyButton.Y) => "y",
+                (InputDeviceFamily.Xbox, JoyButton.LeftShoulder) => "lb",
+                (InputDeviceFamily.Xbox, JoyButton.RightShoulder) => "rb",
+                (InputDeviceFamily.Xbox, JoyButton.Start) => "start",
+                (InputDeviceFamily.PlayStation, JoyButton.A) => "cross",
+                (InputDeviceFamily.PlayStation, JoyButton.B) => "circle",
+                (InputDeviceFamily.PlayStation, JoyButton.X) => "square",
+                (InputDeviceFamily.PlayStation, JoyButton.Y) => "triangle",
+                (InputDeviceFamily.PlayStation, JoyButton.LeftShoulder) => "l1",
+                (InputDeviceFamily.PlayStation, JoyButton.RightShoulder) => "r1",
+                (InputDeviceFamily.PlayStation, JoyButton.Start) => "options",
+                _ => null
+            },
+            GamepadBindingKind.Axis => (glyphFamily, binding.Axis) switch
+            {
+                (InputDeviceFamily.Xbox, JoyAxis.TriggerLeft) => "lt",
+                (InputDeviceFamily.Xbox, JoyAxis.TriggerRight) => "rt",
+                (InputDeviceFamily.PlayStation, JoyAxis.TriggerLeft) => "l2",
+                (InputDeviceFamily.PlayStation, JoyAxis.TriggerRight) => "r2",
+                _ => null
+            },
+            _ => null
         };
-        normal.SetCornerRadiusAll(9);
-        normal.SetContentMarginAll(10f);
 
-        var hover = (StyleBoxFlat)normal.Duplicate();
-        hover.BgColor = hoverColor;
-
-        var pressed = (StyleBoxFlat)normal.Duplicate();
-        pressed.BgColor = new Color(0.07f, 0.15f, 0.10f);
-
-        var focus = (StyleBoxFlat)hover.Duplicate();
-        focus.BorderColor = _accent;
-        focus.BorderWidthLeft = 2;
-        focus.BorderWidthTop = 2;
-        focus.BorderWidthRight = 2;
-        focus.BorderWidthBottom = 2;
-
-        var disabled = (StyleBoxFlat)normal.Duplicate();
-        disabled.BgColor = new Color(0.07f, 0.11f, 0.08f);
-        disabled.BorderColor = new Color(0.13f, 0.22f, 0.15f);
-
-        button.AddThemeStyleboxOverride("normal", normal);
-        button.AddThemeStyleboxOverride("hover", hover);
-        button.AddThemeStyleboxOverride("pressed", pressed);
-        button.AddThemeStyleboxOverride("focus", focus);
-        button.AddThemeStyleboxOverride("disabled", disabled);
-        button.AddThemeFontSizeOverride("font_size", 17);
-        button.AddThemeColorOverride("font_color", _textColor);
-        button.AddThemeColorOverride("font_hover_color", Colors.White);
-        button.AddThemeColorOverride("font_disabled_color", new Color(0.38f, 0.45f, 0.39f));
+        return glyphName is not null ? UiIcons.GetPromptByName(glyphFamily, glyphName) : null;
     }
 }

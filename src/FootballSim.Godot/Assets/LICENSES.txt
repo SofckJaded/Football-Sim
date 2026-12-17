@@ -1,0 +1,143 @@
+THIRD-PARTY ASSET LICENSES — Stage U0 UI/HUD assets
+====================================================
+
+This folder tree (Fonts/, Icons/) contains only third-party open-license assets and
+in-repo-authored vector glyphs. Nothing here requires attribution in-game, but the
+licenses below require that this notice travels with the assets.
+
+Full license texts for the two font families are bundled next to the fonts as
+Fonts/BarlowCondensed-OFL.txt and Fonts/Inter-OFL.txt.
+
+
+1. Barlow Condensed — Fonts/BarlowCondensed-SemiBold.ttf, Fonts/BarlowCondensed-Bold.ttf
+----------------------------------------------------------------------------------------
+Files:    BarlowCondensed-SemiBold.ttf (106.9 KB), BarlowCondensed-Bold.ttf (107.3 KB)
+License:  SIL Open Font License, Version 1.1 (OFL-1.1) — see Fonts/BarlowCondensed-OFL.txt
+Copyright 2017 The Barlow Project Authors (https://github.com/jpt/barlow)
+Source:   https://github.com/google/fonts/tree/main/ofl/barlowcondensed
+          https://github.com/google/fonts/raw/main/ofl/barlowcondensed/BarlowCondensed-SemiBold.ttf
+          https://github.com/google/fonts/raw/main/ofl/barlowcondensed/BarlowCondensed-Bold.ttf
+          https://raw.githubusercontent.com/google/fonts/main/ofl/barlowcondensed/OFL.txt
+Summary:  Free to use, bundle, embed and redistribute inside this application;
+          the font files may not be sold on their own and modified versions must
+          not use the reserved font name "Barlow".
+
+
+2. Inter — Fonts/Inter-Regular.ttf, Inter-Medium.ttf, Inter-SemiBold.ttf, Inter-Bold.ttf
+----------------------------------------------------------------------------------------
+Files:    Inter-Regular.ttf (402.0 KB), Inter-Medium.ttf (407.5 KB),
+          Inter-SemiBold.ttf (409.9 KB), Inter-Bold.ttf (410.6 KB)
+License:  SIL Open Font License, Version 1.1 (OFL-1.1) — see Fonts/Inter-OFL.txt
+Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
+Source:   https://github.com/rsms/inter/releases/tag/v4.1 (Inter-4.1.zip)
+          Static instances extracted from extras/ttf/Inter-{Regular,Medium,SemiBold,Bold}.ttf
+          (variable InterVariable.ttf / Inter.ttc / .woff2 builds deliberately NOT used).
+Summary:  Same OFL-1.1 terms as above; static instances keep runtime font loading
+          deterministic across platforms.
+
+Note: `Inter` here is the static text family (not Inter Display). Static .ttf files
+are used because Godot 4.x needs explicit per-weight resources; variable fonts would
+require runtime variation-axis setup.
+
+
+3. Lucide Icons — 23 of the 26 files in Icons/
+-----------------------------------------------
+Files:    play, trophy, target, sliders, help, exit, wrench, chevron-left,
+          chevron-right, search, filter, save, home, user, dumbbell, table, users,
+          mail, contract, calendar, sub-arrows, shield-fallback, whistle (.svg)
+          (whistle is used from Lucide because Tabler has no `whistle` outline icon)
+License:  ISC License
+Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of
+          Feather (MIT), and for the Lucide Contributors 2022+.
+Source:   https://github.com/lucide-icons/lucide/tree/main/icons
+          https://raw.githubusercontent.com/lucide-icons/lucide/main/icons/<name>.svg
+Upstream icon names (renamed to this project's filenames):
+          play          <- play.svg
+          trophy        <- trophy.svg
+          target        <- target.svg
+          sliders       <- sliders-horizontal.svg
+          help          <- circle-question-mark.svg
+          exit          <- log-out.svg
+          wrench        <- wrench.svg
+          chevron-left  <- chevron-left.svg
+          chevron-right <- chevron-right.svg
+          search        <- search.svg
+          filter        <- list-filter.svg
+          save          <- save.svg
+          home          <- house.svg
+          user          <- user.svg
+          dumbbell      <- dumbbell.svg
+          table         <- table-2.svg
+          users         <- users.svg
+          mail          <- mail.svg
+          contract      <- file-pen.svg
+          calendar      <- calendar.svg
+          sub-arrows    <- arrow-left-right.svg
+          shield-fallback <- shield.svg
+          whistle       <- whistle.svg
+License text (ISC):
+          Permission to use, copy, modify, and/or distribute this software for any
+          purpose with or without fee is hereby granted, provided that the above
+          copyright notice and this permission notice appear in all copies.
+          THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+          WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+          MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+          ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+          WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+          ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+          OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+
+4. Tabler Icons — 1 of the 26 files in Icons/
+---------------------------------------------
+Files:    ball.svg
+License:  MIT License
+Copyright (c) 2020-2024 Paweł Kuna
+Source:   https://github.com/tabler/tabler-icons/tree/main/icons/outline
+          https://raw.githubusercontent.com/tabler/tabler-icons/main/icons/outline/ball-football.svg
+License text (MIT):
+          Permission is hereby granted, free of charge, to any person obtaining a
+          copy of this software and associated documentation files (the "Software"),
+          to deal in the Software without restriction, including without limitation
+          the rights to use, copy, modify, merge, publish, distribute, sublicense,
+          and/or sell copies of the Software, and to permit persons to whom the
+          Software is furnished to do so, subject to the following conditions:
+          The above copyright notice and this permission notice shall be included in
+          all copies or substantial portions of the Software.
+          THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+          IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+          FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+          THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+          LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+          FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+          DEALINGS IN THE SOFTWARE.
+
+
+5. In-repo authored vector glyphs — no third-party license obligations
+----------------------------------------------------------------------
+Files:    Icons/card-yellow.svg, Icons/card-red.svg,
+          Icons/Prompts/Xbox/*.svg (11), Icons/Prompts/PlayStation/*.svg (11),
+          Icons/Prompts/Keyboard/*.svg (8)
+Authorship:
+          These 32 files were authored for this repository (no upstream download).
+          The prompt badges are a small stroke-glyph system defined on a 6x10
+          cap-height grid and emitted as plain <path> primitives, so no glyph
+          depends on a system font at rasterization time (Godot 4 SVG import has
+          no font fallback, and <text> would render differently per OS).
+License:  Same terms as the rest of the repository. No attribution required.
+Note:     Kenney Input Prompts (CC0 1.0, https://kenney.nl/assets/input-prompts) was
+          evaluated as an upstream source but its controller/keyboard prompt art
+          ships as PNG sheets and pixel variants rather than the uniform 24x24 /
+          32x24 monochrome SVGs this design system needs, so the geometric set
+          above is used instead.
+
+
+Godot SVG normalization (applies to every file in Icons/, including the third-party ones)
+----------------------------------------------------------------------------------------
+Godot 4's SVG rasterizer resolves CSS `currentColor` to black, which breaks
+`Modulate` / `icon_normal_color` tinting. Every icon and prompt glyph therefore
+carries explicit `stroke="#FFFFFF"` / `fill="#FFFFFF"` instead of `currentColor`,
+an explicit root `width`, `height` and `viewBox`, and no `<style>` block,
+`<text>` element or `xmlns:xlink` reference. Tint at runtime with `Modulate`.
+card-yellow.svg and card-red.svg are the two intentional exceptions: they keep
+their own yellow/red identity and are never tinted.

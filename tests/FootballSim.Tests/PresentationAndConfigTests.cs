@@ -140,6 +140,27 @@ public sealed class PresentationAndConfigTests
         Assert.Equal(0d, clock.DroppedSeconds);
     }
 
+    [Fact]
+    public void FixedStepClock_SupportsSmoothHighSpeedFastForwardUpTo32x()
+    {
+        var clock = new FixedStepClock();
+
+        // At 60 FPS and 16x speed, one rendered frame should smoothly advance 16 fixed steps without capping.
+        int steps16x = clock.Advance(1.0 / 60.0, timeScale: 16f);
+        Assert.Equal(16, steps16x);
+        Assert.Equal(0, clock.CappedFrames);
+
+        // At 60 FPS and 32x speed, one rendered frame should smoothly advance 32 fixed steps without capping.
+        int steps32x = clock.Advance(1.0 / 60.0, timeScale: 32f);
+        Assert.Equal(32, steps32x);
+        Assert.Equal(0, clock.CappedFrames);
+
+        // Extreme stall even at 32x remains bounded by MaxFastForwardStepsPerFrame.
+        int stalledSteps = clock.Advance(3.0, timeScale: 32f);
+        Assert.Equal(FixedStepClock.MaxFastForwardStepsPerFrame, stalledSteps);
+        Assert.Equal(1, clock.CappedFrames);
+    }
+
     private static Vector3 SettleCamera(float framesPerSecond, float halfLifeSeconds)
     {
         var position = Vector3.Zero;

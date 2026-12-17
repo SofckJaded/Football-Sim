@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using FootballSim.Core;
 using FootballSim.World.Career;
 using FootballSim.World.Core;
+using FootballSim.World.Data;
 using FootballSim.World.Players;
 using FootballSim.World.Simulation;
 using FootballSim.World.World;
@@ -24,6 +25,12 @@ public sealed class WorldClubMatchSide
 
     /// <summary>Three-character short code from the world pack.</summary>
     public string ShortCode { get; init; } = string.Empty;
+
+    /// <summary>Primary kit colour from the world pack.</summary>
+    public RgbColor PrimaryColor { get; init; } = new(44, 102, 196);
+
+    /// <summary>Secondary/trim kit colour from the world pack.</summary>
+    public RgbColor SecondaryColor { get; init; } = new(235, 240, 246);
 
     /// <summary>Division tier (1 = top flight .. 6 = amateur).</summary>
     public int Tier { get; init; }
@@ -73,6 +80,24 @@ public sealed class WorldMatchSetup
 
     /// <summary>Away club display name.</summary>
     public string AwayClubName { get; init; } = string.Empty;
+
+    /// <summary>Home club three-character short code.</summary>
+    public string HomeShortCode { get; init; } = string.Empty;
+
+    /// <summary>Away club three-character short code.</summary>
+    public string AwayShortCode { get; init; } = string.Empty;
+
+    /// <summary>Home club primary kit colour.</summary>
+    public RgbColor HomePrimaryColor { get; init; } = new(44, 102, 196);
+
+    /// <summary>Home club secondary/trim kit colour.</summary>
+    public RgbColor HomeSecondaryColor { get; init; } = new(235, 240, 246);
+
+    /// <summary>Away club primary kit colour.</summary>
+    public RgbColor AwayPrimaryColor { get; init; } = new(206, 66, 78);
+
+    /// <summary>Away club secondary/trim kit colour.</summary>
+    public RgbColor AwaySecondaryColor { get; init; } = new(235, 240, 246);
 
     /// <summary>
     /// World players assigned to the home engine shirts, index 0 = shirt 1 (the goalkeeper). Length is
@@ -293,6 +318,12 @@ public static class WorldMatchBridge
             AwayProfile = awayProfile,
             HomeClubName = home.Name,
             AwayClubName = away.Name,
+            HomeShortCode = home.ShortCode,
+            AwayShortCode = away.ShortCode,
+            HomePrimaryColor = home.PrimaryColor,
+            HomeSecondaryColor = home.SecondaryColor,
+            AwayPrimaryColor = away.PrimaryColor,
+            AwaySecondaryColor = away.SecondaryColor,
             HomeShirtPlayers = homeShirts,
             AwayShirtPlayers = awayShirts,
             HomeBenchPlayers = homeBench,
@@ -362,6 +393,8 @@ public static class WorldMatchBridge
             ClubId = club.Id,
             ClubName = club.Name,
             ShortCode = club.ShortCode,
+            PrimaryColor = club.PrimaryColor,
+            SecondaryColor = club.SecondaryColor,
             Tier = club.Tier,
             Profile = ManagerProfileOf(world, club),
             ShirtPlayers = shirts,
@@ -451,6 +484,12 @@ public static class WorldMatchBridge
             AwayProfile = away.Profile,
             HomeClubName = home.ClubName,
             AwayClubName = away.ClubName,
+            HomeShortCode = home.ShortCode,
+            AwayShortCode = away.ShortCode,
+            HomePrimaryColor = home.PrimaryColor,
+            HomeSecondaryColor = home.SecondaryColor,
+            AwayPrimaryColor = away.PrimaryColor,
+            AwaySecondaryColor = away.SecondaryColor,
             HomeShirtPlayers = home.ShirtPlayers,
             AwayShirtPlayers = away.ShirtPlayers,
             HumanPlayerId = humanWorldPlayerId,
@@ -566,6 +605,12 @@ public static class WorldMatchBridge
             AwayProfile = awayProfile,
             HomeClubName = $"{club.Name} XI",
             AwayClubName = $"{club.Name} Reserves",
+            HomeShortCode = club.ShortCode,
+            AwayShortCode = "RES",
+            HomePrimaryColor = club.PrimaryColor,
+            HomeSecondaryColor = club.SecondaryColor,
+            AwayPrimaryColor = club.SecondaryColor,
+            AwaySecondaryColor = club.PrimaryColor,
             HomeShirtPlayers = homeShirts,
             AwayShirtPlayers = awayShirts,
             HumanPlayerId = humanPlayerId,

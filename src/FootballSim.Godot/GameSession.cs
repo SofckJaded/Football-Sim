@@ -22,6 +22,9 @@ public static class GameSession
     public const string CareerCreationScene = "res://Career/CareerCreationScene.tscn";
     public const string CareerHubScene = "res://Career/CareerHubScene.tscn";
 
+    /// <summary>True when returning to the Main Menu should jump directly to the Match Setup screen.</summary>
+    public static bool OpenMatchSetupOnMenuLoad { get; set; }
+
     public static MatchSetupOptions PendingMatch { get; set; } = new();
 
     /// <summary>

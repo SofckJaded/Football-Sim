@@ -1,21 +1,23 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Godot;
+using FootballSim.GodotClient.Ui;
+using FootballSim.GodotClient.Ui.Widgets;
 using FootballSim.World.Bridge;
 using FootballSim.World.Career;
 using FootballSim.World.Core;
 using FootballSim.World.Players;
 using FootballSim.World.Simulation;
 using FootballSim.World.World;
+using Godot;
 
 namespace FootballSim.GodotClient;
 
 /// <summary>
-/// The career hub (plan stage W6): one top bar (date, club, tier, squad status, unread inbox, save) and six
-/// left-nav panels — Overview, My Player, Training, Competitions, Squad &amp; Club and Inbox &amp; Offers. It
-/// drives the career only through <see cref="CareerSession"/>: every action is a session call, and every number
-/// on screen comes from the session's own read-only API (no simulation state is duplicated here).
+/// Stage U6 Career Hub Dashboard: full-viewport broadcast layout with club-tinted <see cref="BroadcastBackdrop"/>,
+/// persistent <see cref="LiquidGlassPanel"/> header bar, shoulder-switchable <see cref="TabRail"/>, six
+/// redesigned broadcast tabs, and full keyboard/gamepad parity via <see cref="UiFocusManager"/>.
+/// Drives the career strictly through <see cref="CareerSession"/>.
 /// </summary>
 public partial class CareerHubNode : Control
 {
@@ -32,22 +34,29 @@ public partial class CareerHubNode : Control
     /// <summary>Simulated seconds per half when the career player's match is played in the 3D match scene.</summary>
     private const float CareerMatchHalfSeconds = 270f;
 
-    private static readonly string[] TabLabels =
+    private static readonly (string Id, string Label, string Icon)[] TabSpecs =
     {
-        "Overview",
-        "My Player",
-        "Training",
-        "Competitions",
-        "Squad & Club",
-        "Inbox"
+        ("overview", "Overview", "home"),
+        ("player", "Player", "user"),
+        ("training", "Training", "dumbbell"),
+        ("competitions", "Competitions", "table"),
+        ("squad", "Squad", "users"),
+        ("inbox", "Inbox", "mail")
     };
 
     private CareerSession _session = null!;
-    private VBoxContainer _pages = null!;
-    private Label _header = null!;
-    private Label _status = null!;
+    private BroadcastBackdrop _backdrop = null!;
+    private LiquidGlassPanel _headerBar = null!;
+    private HBoxContainer _headerLeft = null!;
+    private HBoxContainer _headerRight = null!;
+    private TabRail _tabRail = null!;
+    private PanelContainer _noticeBar = null!;
+    private Label _noticeLabel = null!;
+    private ScrollContainer _scroll = null!;
     private VBoxContainer _content = null!;
-    private readonly List<Button> _tabButtons = new(6);
+    private FooterHintBar _footer = null!;
+    private ConfirmModal _confirmModal = null!;
+    private Control? _benchOverlay;
 
     private Tab _tab = Tab.Overview;
     private int _selectedMessageId;
@@ -58,108 +67,240 @@ public partial class CareerHubNode : Control
 
     public override void _Ready()
     {
+        SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        UiTheme.ApplyTo(this);
+        UiFocusManager.Reset();
+
         if (GameSession.ActiveCareer is not { } career)
         {
-            // Scene changes are deferred: the tree is still busy instantiating this node.
             Callable.From(() => GetTree().ChangeSceneToFile(GameSession.CareerEntryScene)).CallDeferred();
             return;
         }
 
         _session = career;
         _divisionTier = Math.Clamp(_session.HumanClub?.Tier ?? 6, 1, 6);
-        _pages = CareerUi.BuildChrome(this, minimumWidth: 1180f);
-        BuildLayout();
+        BuildShell();
         Refresh();
     }
 
-    public override void _Input(InputEvent @event)
+    public override void _ExitTree()
     {
-        if (@event is InputEventKey key && key.Pressed && !key.Echo && key.Keycode == Key.Escape)
+        UiFocusManager.Reset();
+    }
+
+    public override void _UnhandledInput(InputEvent @event)
+    {
+        if (_confirmModal.IsOpen)
         {
-            // Leaving to the main menu keeps the loaded career in GameSession, so Continue resumes it.
-            Autosave();
-            GameSession.ReturnToMainMenu(GetTree());
-            GetViewport().SetInputAsHandled();
+            return;
+        }
+
+        if (UiFocusManager.ModalDepth > 0)
+        {
+            if (@event.IsActionPressed("ui_cancel", allowEcho: false))
+            {
+                if (_benchOverlay is not null && ReferenceEquals(UiFocusManager.ActiveModalRoot, _benchOverlay))
+                {
+                    CloseBenchPopup(discardMatch: true);
+                    Refresh();
+                    GetViewport()?.SetInputAsHandled();
+                }
+                else if (_negotiationOverlay is not null && ReferenceEquals(UiFocusManager.ActiveModalRoot, _negotiationOverlay))
+                {
+                    CloseNegotiationModal();
+                    Refresh();
+                    GetViewport()?.SetInputAsHandled();
+                }
+            }
+            return;
+        }
+
+        if (@event.IsActionPressed("ui_cancel", allowEcho: false))
+        {
+            if (_tab != Tab.Overview)
+            {
+                _tab = Tab.Overview;
+                Refresh();
+            }
+            else
+            {
+                PromptReturnToMainMenu();
+            }
+
+            GetViewport()?.SetInputAsHandled();
         }
     }
 
-    // ---------------------------------------------------------------------------------------------
-    // Layout and refresh.
-    // ---------------------------------------------------------------------------------------------
-
-    private void BuildLayout()
+    private void PromptReturnToMainMenu()
     {
-        CareerUi.Clear(_pages);
+        _confirmModal.Open(
+            "Return to Main Menu",
+            "Autosave your career progress and return to the Main Menu?",
+            confirmLabel: "Main Menu",
+            cancelLabel: "Stay in Hub",
+            isDestructive: false);
+    }
 
-        _header = CareerUi.Heading(_pages, string.Empty, 15);
-        _header.AddThemeColorOverride("font_color", CareerUi.TextColor);
+    // ---------------------------------------------------------------------------------------------
+    // Shell layout and refresh.
+    // ---------------------------------------------------------------------------------------------
 
-        HBoxContainer headerRow = CareerUi.Row(_pages);
-        CareerUi.Button(headerRow, "Save", () =>
+    private void BuildShell()
+    {
+        _backdrop = new BroadcastBackdrop();
+        AddChild(_backdrop);
+
+        var rootStack = new VBoxContainer
         {
-            try
-            {
-                CareerSaveFiles.Save(_session, 1);
-                _notice = "Saved to slot 1.";
-            }
-            catch (Exception exception) when (exception is InvalidOperationException or System.IO.IOException or
-                UnauthorizedAccessException)
-            {
-                _notice = $"Save failed: {exception.Message}";
-            }
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill
+        };
+        rootStack.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        rootStack.AddThemeConstantOverride("separation", 0);
+        AddChild(rootStack);
 
+        var outerMargin = new MarginContainer
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill
+        };
+        outerMargin.AddThemeConstantOverride("margin_left", 32);
+        outerMargin.AddThemeConstantOverride("margin_right", 32);
+        outerMargin.AddThemeConstantOverride("margin_top", 18);
+        outerMargin.AddThemeConstantOverride("margin_bottom", 12);
+        rootStack.AddChild(outerMargin);
+
+        var shell = new VBoxContainer
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill
+        };
+        shell.AddThemeConstantOverride("separation", 12);
+        outerMargin.AddChild(shell);
+
+        // 1. Persistent Broadcast Header Bar.
+        _headerBar = new LiquidGlassPanel
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ShrinkBegin
+        };
+        _headerBar.SetPadding(18, 18, 12, 12);
+        shell.AddChild(_headerBar);
+
+        var headerRow = CareerUi.Row(separation: 16);
+        headerRow.Alignment = BoxContainer.AlignmentMode.Center;
+        _headerBar.AddContent(headerRow);
+
+        _headerLeft = new HBoxContainer
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            Alignment = BoxContainer.AlignmentMode.Begin
+        };
+        _headerLeft.AddThemeConstantOverride("separation", 14);
+        headerRow.AddChild(_headerLeft);
+
+        _headerRight = new HBoxContainer
+        {
+            SizeFlagsHorizontal = SizeFlags.ShrinkEnd,
+            Alignment = BoxContainer.AlignmentMode.End
+        };
+        _headerRight.AddThemeConstantOverride("separation", 8);
+        headerRow.AddChild(_headerRight);
+
+        // 2. Persistent TabRail (LB / RB or Q / E).
+        _tabRail = new TabRail();
+        var items = new List<TabRailItem>(TabSpecs.Length);
+        for (int i = 0; i < TabSpecs.Length; i++)
+        {
+            items.Add(new TabRailItem(TabSpecs[i].Id, TabSpecs[i].Label, TabSpecs[i].Icon));
+        }
+        _tabRail.SetTabs(items, (int)_tab);
+        _tabRail.TabChanged += index =>
+        {
+            _tab = (Tab)Math.Clamp(index, 0, TabSpecs.Length - 1);
+            _notice = string.Empty;
             Refresh();
-        });
+        };
+        shell.AddChild(_tabRail);
 
-        CareerUi.Button(headerRow, "Main Menu", () =>
+        // 3. Optional live notice banner.
+        _noticeBar = new PanelContainer
+        {
+            Visible = false,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill
+        };
+        _noticeBar.AddThemeStyleboxOverride(
+            "panel",
+            UiTheme.PillBadge(UiPalette.SurfaceElevated, UiPalette.WithAlpha(UiPalette.AccentPrimary, 0.50f)));
+        shell.AddChild(_noticeBar);
+
+        _noticeLabel = new Label
+        {
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill
+        };
+        _noticeLabel.AddThemeFontOverride("font", UiTheme.BodySemiBold);
+        _noticeLabel.AddThemeFontSizeOverride("font_size", 13);
+        _noticeLabel.AddThemeColorOverride("font_color", UiPalette.AccentPrimary);
+        _noticeBar.AddChild(_noticeLabel);
+
+        // 4. Main scrollable content host.
+        _scroll = new ScrollContainer
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill,
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+            FollowFocus = true
+        };
+        shell.AddChild(_scroll);
+
+        _content = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        _content.AddThemeConstantOverride("separation", 16);
+        _scroll.AddChild(_content);
+
+        // 5. Persistent FooterHintBar & exit confirmation modal.
+        _footer = new FooterHintBar();
+        UpdateFooterHints();
+        rootStack.AddChild(_footer);
+
+        _confirmModal = new ConfirmModal();
+        _confirmModal.Confirmed += () =>
         {
             Autosave();
             GameSession.ReturnToMainMenu(GetTree());
-        });
+        };
+        AddChild(_confirmModal);
+    }
 
-        _pages.AddChild(new HSeparator());
-
-        HBoxContainer body = CareerUi.Row(_pages, separation: 14);
-        body.SizeFlagsVertical = SizeFlags.ExpandFill;
-
-        VBoxContainer nav = new() { CustomMinimumSize = new Vector2(184f, 0f) };
-        nav.AddThemeConstantOverride("separation", 6);
-        body.AddChild(nav);
-
-        for (int index = 0; index < TabLabels.Length; index++)
-        {
-            var tab = (Tab)index;
-            Button button = CareerUi.Button(nav, TabLabels[index], () =>
-            {
-                _tab = tab;
-                _notice = string.Empty;
-                Refresh();
-            });
-            _tabButtons.Add(button);
-        }
-
-        VBoxContainer main = new() { SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        main.AddThemeConstantOverride("separation", 6);
-        body.AddChild(main);
-
-        _status = CareerUi.Paragraph(main, string.Empty, 13, CareerUi.Accent);
-        _content = CareerUi.Scroll(main, minimumHeight: 470);
+    private void UpdateFooterHints()
+    {
+        _footer.SetHints(
+            new FooterHintItem(InputPromptGlyph.Navigate, "Navigate"),
+            new FooterHintItem(InputPromptGlyph.Accept, "Select"),
+            new FooterHintItem(InputPromptGlyph.TabPrev, "Prev Tab"),
+            new FooterHintItem(InputPromptGlyph.TabNext, "Next Tab"),
+            new FooterHintItem(InputPromptGlyph.Scroll, "Scroll"),
+            new FooterHintItem(InputPromptGlyph.Cancel, _tab == Tab.Overview ? "Main Menu" : "Overview"));
     }
 
     private void Refresh()
     {
         if (!IsInsideTree()) return;
 
-        _header.Text = BuildHeaderText();
-        _status.Text = _notice;
+        UpdateClubTheme();
+        RebuildHeaderBar();
+        UpdateFooterHints();
 
-        for (int index = 0; index < _tabButtons.Count; index++)
-        {
-            CareerUi.StyleButton(_tabButtons[index], primary: _tab == (Tab)index);
-        }
+        _tabRail.SelectTab((int)_tab, notify: false);
+        _tabRail.SetBadge((int)Tab.Inbox, _session.Inbox.UnreadCount);
+
+        bool hasNotice = !string.IsNullOrWhiteSpace(_notice);
+        _noticeBar.Visible = hasNotice;
+        _noticeLabel.Text = hasNotice ? _notice : string.Empty;
 
         CareerUi.Clear(_content);
-        Callable.From(() => CareerUi.FocusFirstIfNone(this)).CallDeferred();
+        _scroll.ScrollVertical = 0;
+
         switch (_tab)
         {
             case Tab.Overview:
@@ -181,103 +322,470 @@ public partial class CareerHubNode : Control
                 BuildInbox();
                 break;
         }
+
+        if (UiFocusManager.ModalDepth == 0)
+        {
+            Control? firstFocus = UiFocusManager.FindFirstFocusable(_content);
+            UiFocusManager.SetPrimaryRoot(this, firstFocus);
+            UiFocusManager.SetPrimaryScrollHost(_scroll);
+            UiFocusManager.EnsureFocus(this, immediate: false);
+        }
     }
 
-    private string BuildHeaderText()
+    private void UpdateClubTheme()
     {
+        if (_session.HumanClub is { } club)
+        {
+            Color primary = UiPalette.FromRgb(club.PrimaryColor);
+            Color secondary = UiPalette.FromRgb(club.SecondaryColor);
+            _backdrop.SetClubTint(primary, secondary);
+            _headerBar.SetAccentTints(primary, secondary, washStrength: 0.16f, topStripePx: 2f);
+        }
+        else
+        {
+            _backdrop.SetClubTint(null);
+            _headerBar.SetAccentTints(UiPalette.BorderStrong, UiPalette.BorderSubtle, washStrength: 0.08f, topStripePx: 2f);
+        }
+    }
+
+    private void RebuildHeaderBar()
+    {
+        CareerUi.Clear(_headerLeft);
+        CareerUi.Clear(_headerRight);
+
+        WorldPlayer human = _session.HumanPlayer;
         WorldClub? club = _session.HumanClub;
-        string clubText = club is null
-            ? "Free agent"
-            : $"{club.Name} ({_session.World.LeagueForTier(club.Tier).ShortName}, tier {club.Tier})";
-        int unread = _session.Inbox.UnreadCount;
-        return $"Season {_session.Season}  ·  Week {_session.Date.Week}  ·  {clubText}  ·  " +
-               $"{_session.SquadStatus}  ·  Inbox: {unread} unread";
+        int ovr = Math.Clamp((int)MathF.Round(human.Attributes.MeanCurrent(), MidpointRounding.AwayFromZero), 1, 99);
+
+        _headerLeft.AddChild(CareerUi.MakeClubBadge(club, 44));
+
+        var identityCol = CareerUi.Column(_headerLeft, separation: 3);
+        var topLine = CareerUi.Row(identityCol, separation: 8);
+        topLine.Alignment = BoxContainer.AlignmentMode.Begin;
+
+        var nameLabel = new Label { Text = human.DisplayName.ToUpperInvariant() };
+        UiTheme.ApplyDisplayFont(nameLabel, 24);
+        nameLabel.AddThemeColorOverride("font_color", UiPalette.TextPrimary);
+        topLine.AddChild(nameLabel);
+
+        topLine.AddChild(CareerUi.MakePositionPill(human.PrimaryPosition.ToString()));
+        topLine.AddChild(CareerUi.MakeOvrBadge(ovr, fontSize: 15));
+
+        string clubLine = club is null
+            ? "Unattached Free Agent"
+            : $"{club.Name}  ·  {_session.World.LeagueForTier(club.Tier).Name} (Tier {club.Tier})";
+        CareerUi.BodyText(identityCol, clubLine, 12, UiPalette.TextSecondary);
+
+        // Right-side status pills + quick Save & Main Menu buttons.
+        _headerRight.AddChild(CareerUi.MakePill(
+            $"S{_session.Season} · WK {_session.Date.Week}",
+            fgColor: UiPalette.TextPrimary,
+            bgColor: UiPalette.SurfacePressed,
+            borderColor: UiPalette.BorderStrong,
+            tabular: true,
+            fontSize: 12));
+
+        _headerRight.AddChild(CareerUi.MakePill(
+            _session.SquadStatus.ToUpperInvariant(),
+            fgColor: UiPalette.AccentPrimary,
+            bgColor: UiPalette.SurfacePressed,
+            borderColor: UiPalette.WithAlpha(UiPalette.AccentPrimary, 0.45f),
+            fontSize: 11));
+
+        CareerUi.MakeButton(
+            _headerRight,
+            "Save",
+            SaveToSlotOne,
+            CareerButtonStyle.Secondary,
+            iconName: "save",
+            minHeight: 34f,
+            minWidth: 92f);
+
+        CareerUi.MakeButton(
+            _headerRight,
+            "Main Menu",
+            () =>
+            {
+                Autosave();
+                GameSession.ReturnToMainMenu(GetTree());
+            },
+            CareerButtonStyle.Ghost,
+            iconName: "exit",
+            minHeight: 34f,
+            minWidth: 118f);
+    }
+
+    private void SaveToSlotOne()
+    {
+        try
+        {
+            CareerSaveFiles.Save(_session, 1);
+            _notice = "Saved career to Slot 1.";
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or System.IO.IOException or
+            UnauthorizedAccessException)
+        {
+            _notice = $"Save failed: {exception.Message}";
+        }
+
+        Refresh();
     }
 
     // ---------------------------------------------------------------------------------------------
-    // Overview.
+    // Tab 1: Overview (2-column broadcast dashboard).
     // ---------------------------------------------------------------------------------------------
 
     private void BuildOverview()
     {
-        CareerUi.Heading(_content, "OVERVIEW");
-        CareerUi.Paragraph(_content, DescribeLastEvent(), 13, CareerUi.MutedColor);
-
-        if (!string.IsNullOrEmpty(GameSession.LastCareerMatchSummary))
+        var grid = new HBoxContainer
         {
-            CareerUi.Paragraph(_content, $"Last match — {GameSession.LastCareerMatchSummary}", 13, CareerUi.GoodColor);
-        }
-        else if (!string.IsNullOrEmpty(_lastMatchSummary))
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ShrinkBegin
+        };
+        grid.AddThemeConstantOverride("separation", 18);
+        _content.AddChild(grid);
+
+        var leftCol = CareerUi.Column(grid, separation: 14);
+        leftCol.SizeFlagsStretchRatio = 1.45f;
+
+        var rightCol = CareerUi.Column(grid, separation: 14);
+        rightCol.SizeFlagsStretchRatio = 1.0f;
+
+        // LEFT: Trial banner (if pending) + Next Fixture / Matchday Hero Card + Free Agent Board (if unattached).
+        BuildTrialMatchdayBanner(leftCol);
+        BuildMatchdayHeroCard(leftCol);
+
+        if (!_session.HumanPlayer.ClubId.IsValid)
         {
-            CareerUi.Paragraph(_content, _lastMatchSummary, 13, CareerUi.GoodColor);
+            BuildFreeAgentBoardSection(leftCol);
         }
 
+        // RIGHT: Season Snapshot + Recent Form Strip + Latest News & Match Feed.
+        BuildSeasonSnapshotCard(rightCol);
+        BuildRecentFormCard(rightCol);
+        BuildNewsFeedCard(rightCol);
+    }
+
+    private void BuildMatchdayHeroCard(VBoxContainer parent)
+    {
+        bool hasFixture = _session.HumanFixturesThisWeek().Count > 0 &&
+                          _session.HumanPlayer.IsAvailableForSelection;
+        bool awaitingMatch = _lastEvent?.Kind == CareerEventKind.HumanMatchday;
         WorldFixture? next = _session.NextFixture();
-        CareerUi.InfoRow(
-            _content,
-            "Next fixture",
-            next is null
-                ? "No fixture scheduled (season over)."
-                : $"{ClubName(next.HomeClubId)} v {ClubName(next.AwayClubId)} — week {next.Week}" +
-                  (next.Involves(_session.HumanPlayer.ClubId) ? " (your match)" : string.Empty));
+
+        var hero = new LiquidGlassPanel
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ShrinkBegin
+        };
+        hero.SetPadding(22, 22, 18, 18);
+
+        if (next is not null &&
+            _session.World.Clubs.TryGet(next.HomeClubId, out WorldClub? homeClub) && homeClub is not null &&
+            _session.World.Clubs.TryGet(next.AwayClubId, out WorldClub? awayClub) && awayClub is not null)
+        {
+            hero.SetAccentTints(
+                UiPalette.FromRgb(homeClub.PrimaryColor),
+                UiPalette.FromRgb(awayClub.PrimaryColor),
+                washStrength: 0.16f,
+                topStripePx: 2f);
+        }
+        else
+        {
+            hero.SetAccentTints(UiPalette.AccentPrimary, UiPalette.BorderStrong, washStrength: 0.12f, topStripePx: 2f);
+        }
+        parent.AddChild(hero);
+
+        var stack = CareerUi.Column(separation: 14);
+        hero.AddContent(stack);
+
+        var topRow = CareerUi.Row(stack, separation: 8);
+        topRow.Alignment = BoxContainer.AlignmentMode.Begin;
+
+        var kicker = new Label { Text = awaitingMatch ? "MATCHDAY READY" : "NEXT FIXTURE" };
+        UiTheme.ApplyDisplayFont(kicker, 14);
+        kicker.AddThemeColorOverride("font_color", awaitingMatch ? UiPalette.AccentPrimary : UiPalette.TextSecondary);
+        topRow.AddChild(kicker);
+
+        topRow.AddChild(new Control { SizeFlagsHorizontal = SizeFlags.ExpandFill });
+
+        if (next is not null)
+        {
+            topRow.AddChild(CareerUi.MakePill(
+                $"WEEK {next.Week}",
+                UiPalette.TextPrimary,
+                UiPalette.SurfacePressed,
+                UiPalette.BorderStrong,
+                tabular: true));
+        }
+
+        topRow.AddChild(CareerUi.MakePill(
+            _session.SquadStatus.ToUpperInvariant(),
+            UiPalette.AccentPrimary,
+            UiPalette.SurfacePressed,
+            UiPalette.WithAlpha(UiPalette.AccentPrimary, 0.45f)));
+
+        if (next is not null)
+        {
+            _session.World.Clubs.TryGet(next.HomeClubId, out WorldClub? home);
+            _session.World.Clubs.TryGet(next.AwayClubId, out WorldClub? away);
+
+            var matchup = CareerUi.Row(stack, separation: 16);
+            matchup.Alignment = BoxContainer.AlignmentMode.Center;
+
+            // Home side.
+            var homeCol = CareerUi.Column(matchup, separation: 6);
+            homeCol.Alignment = BoxContainer.AlignmentMode.Center;
+            homeCol.AddChild(CareerUi.MakeClubBadge(home, 56));
+            var homeName = new Label
+            {
+                Text = home?.Name ?? ClubName(next.HomeClubId),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                AutowrapMode = TextServer.AutowrapMode.WordSmart
+            };
+            UiTheme.ApplyDisplayFont(homeName, 20);
+            homeName.AddThemeColorOverride("font_color", UiPalette.TextPrimary);
+            homeCol.AddChild(homeName);
+
+            // VS center column.
+            var vsCol = new VBoxContainer
+            {
+                Alignment = BoxContainer.AlignmentMode.Center,
+                CustomMinimumSize = new Vector2(80f, 0f)
+            };
+            vsCol.AddThemeConstantOverride("separation", 4);
+            matchup.AddChild(vsCol);
+
+            var vsLabel = new Label
+            {
+                Text = "VS",
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            UiTheme.ApplyDisplayFont(vsLabel, 28);
+            vsLabel.AddThemeColorOverride("font_color", UiPalette.AccentPrimary);
+            vsCol.AddChild(vsLabel);
+
+            if (home is not null)
+            {
+                var venueLabel = new Label
+                {
+                    Text = home.Stadium,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    AutowrapMode = TextServer.AutowrapMode.WordSmart
+                };
+                venueLabel.AddThemeFontOverride("font", UiTheme.BodyFont);
+                venueLabel.AddThemeFontSizeOverride("font_size", 11);
+                venueLabel.AddThemeColorOverride("font_color", UiPalette.TextMuted);
+                vsCol.AddChild(venueLabel);
+            }
+
+            // Away side.
+            var awayCol = CareerUi.Column(matchup, separation: 6);
+            awayCol.Alignment = BoxContainer.AlignmentMode.Center;
+            awayCol.AddChild(CareerUi.MakeClubBadge(away, 56));
+            var awayName = new Label
+            {
+                Text = away?.Name ?? ClubName(next.AwayClubId),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                AutowrapMode = TextServer.AutowrapMode.WordSmart
+            };
+            UiTheme.ApplyDisplayFont(awayName, 20);
+            awayName.AddThemeColorOverride("font_color", UiPalette.TextPrimary);
+            awayCol.AddChild(awayName);
+        }
+        else
+        {
+            CareerUi.BodyText(
+                stack,
+                _session.HumanPlayer.ClubId.IsValid
+                    ? "No fixture scheduled (season rollover or off-season)."
+                    : "You are currently unattached. Advance week-by-week to train solo or apply for a club trial below.",
+                13,
+                UiPalette.TextSecondary);
+        }
+
+        // Action buttons.
+        var actions = CareerUi.Row(stack, separation: 10);
+        CareerUi.MakeButton(
+            actions,
+            "Advance Week",
+            AdvanceWeek,
+            awaitingMatch && hasFixture ? CareerButtonStyle.Secondary : CareerButtonStyle.Primary,
+            iconName: "calendar",
+            minHeight: 42f);
+
+        CareerUi.MakeButton(
+            actions,
+            "Play Match",
+            PlayMatchLive,
+            awaitingMatch && hasFixture ? CareerButtonStyle.Primary : CareerButtonStyle.Secondary,
+            iconName: "play",
+            enabled: awaitingMatch && hasFixture,
+            minHeight: 42f);
+
+        CareerUi.MakeButton(
+            actions,
+            "Sim Match",
+            SimMatch,
+            CareerButtonStyle.Secondary,
+            iconName: "whistle",
+            enabled: awaitingMatch && hasFixture,
+            minHeight: 42f);
+
+        string helperText = hasFixture && !awaitingMatch
+            ? "Advance the calendar until the clock stops on your matchday, then Play or Sim."
+            : awaitingMatch
+                ? "Play Match launches the 3D match engine; Sim Match resolves the fixture immediately."
+                : string.Empty;
+        if (!string.IsNullOrEmpty(helperText))
+        {
+            CareerUi.BodyText(stack, helperText, 12, UiPalette.TextMuted);
+        }
+    }
+
+    private void BuildSeasonSnapshotCard(VBoxContainer parent)
+    {
+        VBoxContainer card = CareerUi.AddCard(parent, elevated: false, separation: 12);
+        CareerUi.SectionHeader(card, "SEASON SNAPSHOT", "trophy", 16);
+
+        var stats = _session.HumanPlayer.CurrentSeason;
+        var tiles = CareerUi.Row(card, separation: 8);
+        AddStatTile(tiles, "APPS", stats.Appearances.ToString(), UiPalette.TextPrimary);
+        AddStatTile(tiles, "GOALS", stats.Goals.ToString(), UiPalette.AccentPrimary);
+        AddStatTile(tiles, "ASSISTS", stats.Assists.ToString(), UiPalette.AccentFocus);
+        AddStatTile(
+            tiles,
+            "AVG RTG",
+            stats.Appearances > 0 ? $"{stats.AverageRating:0.00}" : "—",
+            UiPalette.AccentGold);
 
         if (_session.HumanClub is { } club)
         {
             IReadOnlyList<LeagueTableRow> table = _session.CurrentLeagueTable();
-            int position = 0;
-            for (int index = 0; index < table.Count; index++)
+            int pos = 0;
+            for (int i = 0; i < table.Count; i++)
             {
-                if (table[index].ClubId == club.Id)
+                if (table[i].ClubId == club.Id)
                 {
-                    position = index + 1;
+                    pos = i + 1;
                     break;
                 }
             }
 
-            LeagueTableRow? row = position == 0 ? null : table[position - 1];
-            CareerUi.InfoRow(
-                _content,
-                "League position",
-                row is null
-                    ? "—"
-                    : $"{position} of 18 — {row.Points} pts from {row.Played} played " +
-                      $"(W{row.Won} D{row.Drawn} L{row.Lost})");
+            if (pos > 0)
+            {
+                LeagueTableRow row = table[pos - 1];
+                CareerUi.KeyValueRow(
+                    card,
+                    "League Standing",
+                    $"#{pos} of {table.Count}  ·  {row.Points} pts (W{row.Won} D{row.Drawn} L{row.Lost})",
+                    UiPalette.TextPrimary,
+                    tabularValue: true,
+                    keyWidth: 124f);
+            }
         }
 
-        CareerUi.InfoRow(_content, "Squad status", _session.SquadStatus);
-        CareerUi.InfoRow(_content, "Training focus", _session.TrainingFocus.ToString());
-        CareerUi.InfoRow(
-            _content,
-            "Form (last 5)",
-            DescribeRecentForm());
+        CareerUi.KeyValueRow(card, "Training Focus", _session.TrainingFocus.ToString(), UiPalette.AccentPrimary, keyWidth: 124f);
+    }
 
-        CareerUi.Spacer(_content);
+    private static void AddStatTile(HBoxContainer parent, string label, string value, Color valueColor)
+    {
+        var panel = new PanelContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        panel.AddThemeStyleboxOverride("panel", UiTheme.ElevatedCard());
+        parent.AddChild(panel);
 
-        bool hasFixture = _session.HumanFixturesThisWeek().Count > 0 &&
-                          _session.HumanPlayer.IsAvailableForSelection;
-        bool awaitingMatch = _lastEvent?.Kind == CareerEventKind.HumanMatchday;
+        var col = CareerUi.Column(panel, separation: 2);
+        col.Alignment = BoxContainer.AlignmentMode.Center;
 
-        BuildTrialMatchdayBanner();
+        var val = new Label { Text = value, HorizontalAlignment = HorizontalAlignment.Center };
+        UiTheme.ApplyDisplayFont(val, 24, tabular: true);
+        val.AddThemeColorOverride("font_color", valueColor);
+        col.AddChild(val);
 
-        HBoxContainer actions = CareerUi.Row(_content, separation: 10);
-        CareerUi.Button(actions, "Advance Week", AdvanceWeek, primary: true);
-        CareerUi.Button(actions, "Sim Match", SimMatch, enabled: awaitingMatch && hasFixture);
-        CareerUi.Button(actions, "Play Match", PlayMatchLive, enabled: awaitingMatch && hasFixture);
+        var lbl = new Label { Text = label, HorizontalAlignment = HorizontalAlignment.Center };
+        lbl.AddThemeFontOverride("font", UiTheme.BodySemiBold);
+        lbl.AddThemeFontSizeOverride("font_size", 10);
+        lbl.AddThemeColorOverride("font_color", UiPalette.TextSecondary);
+        col.AddChild(lbl);
+    }
 
-        if (!_session.HumanPlayer.ClubId.IsValid)
+    private void BuildRecentFormCard(VBoxContainer parent)
+    {
+        VBoxContainer card = CareerUi.AddCard(parent, elevated: false, separation: 10);
+        CareerUi.SectionHeader(card, "RECENT FORM", "target", 16);
+
+        IReadOnlyList<MatchAppearance> appearances = _session.HumanPlayer.Form.Appearances;
+        if (appearances.Count == 0)
         {
-            CareerUi.Spacer(_content);
-            BuildFreeAgentBoardSection();
+            CareerUi.BodyText(card, "No competitive appearances yet this season.", 12, UiPalette.TextMuted);
+        }
+        else
+        {
+            var strip = CareerUi.Row(card, separation: 8);
+            int start = Math.Max(0, appearances.Count - 5);
+            for (int i = start; i < appearances.Count; i++)
+            {
+                float r = appearances[i].Rating;
+                Color c = r >= 7.5f ? UiPalette.SemanticGood
+                    : r >= 6.5f ? UiPalette.AccentGold
+                    : UiPalette.SemanticDanger;
+                Label pill = CareerUi.MakePill(
+                    $"{r:0.0}",
+                    fgColor: c,
+                    bgColor: UiPalette.SurfacePressed,
+                    borderColor: UiPalette.WithAlpha(c, 0.55f),
+                    tabular: true,
+                    fontSize: 13);
+                pill.CustomMinimumSize = new Vector2(46f, 28f);
+                strip.AddChild(pill);
+            }
         }
 
-        CareerUi.Paragraph(
-            _content,
-            hasFixture && !awaitingMatch
-                ? "Advance until the clock stops on your matchday, then simulate or play the match."
-                : awaitingMatch
-                    ? "Play Match runs the real 3D match; Sim Match resolves it with the world quick sim."
-                    : string.Empty,
-            12, CareerUi.MutedColor);
+        var condBar = new StatBar
+        {
+            Title = "Condition",
+            MinValue = 0f,
+            MaxValue = 100f,
+            Value = _session.HumanPlayer.Condition01 * 100f,
+            ValueFormat = "0'%'",
+            BarHeight = 8f
+        };
+        card.AddChild(condBar);
+
+        var formBar = new StatBar
+        {
+            Title = "Match Form",
+            MinValue = 0f,
+            MaxValue = 100f,
+            Value = _session.HumanPlayer.Form.Form01() * 100f,
+            ValueFormat = "0'%'",
+            BarHeight = 8f
+        };
+        card.AddChild(formBar);
+    }
+
+    private void BuildNewsFeedCard(VBoxContainer parent)
+    {
+        VBoxContainer card = CareerUi.AddCard(parent, elevated: false, separation: 8);
+        CareerUi.SectionHeader(card, "LATEST FEED", "mail", 16);
+
+        CareerUi.BodyText(card, DescribeLastEvent(), 13, UiPalette.TextPrimary);
+
+        string lastMatch = !string.IsNullOrEmpty(GameSession.LastCareerMatchSummary)
+            ? GameSession.LastCareerMatchSummary
+            : _lastMatchSummary;
+        if (!string.IsNullOrEmpty(lastMatch))
+        {
+            var divider = new ColorRect
+            {
+                Color = UiPalette.BorderSubtle,
+                CustomMinimumSize = new Vector2(0f, 1f),
+                SizeFlagsHorizontal = SizeFlags.ExpandFill,
+                MouseFilter = MouseFilterEnum.Ignore
+            };
+            card.AddChild(divider);
+            CareerUi.BodyText(card, $"Last Match: {lastMatch}", 12, UiPalette.SemanticGood);
+        }
     }
 
     private string DescribeLastEvent() => _lastEvent switch
@@ -287,97 +795,133 @@ public partial class CareerHubNode : Control
         { Kind: CareerEventKind.InboxAction } result => $"An inbox message needs an answer: {result.Message?.Subject}.",
         { Kind: CareerEventKind.NeedsClub } => "You are unattached: train solo, check the Free Agent Board, or advance.",
         { Kind: CareerEventKind.SeasonRolledOver } result =>
-            $"Season {result.SeasonSummary?.Season} is complete — the world has rolled over into season " +
-            $"{_session.Season}.",
+            $"Season {result.SeasonSummary?.Season} is complete — the world has rolled over into Season {_session.Season}.",
         { Kind: CareerEventKind.CareerOver } => "Your career is over.",
-        _ => "Ready. Advance the clock when you are."
+        _ => "Ready. Advance the calendar when you are."
     };
 
-    private string DescribeRecentForm()
-    {
-        IReadOnlyList<MatchAppearance> appearances = _session.HumanPlayer.Form.Appearances;
-        if (appearances.Count == 0) return "No competitive minutes yet.";
-        int start = Math.Max(0, appearances.Count - 5);
-        var parts = new List<string>(5);
-        for (int index = start; index < appearances.Count; index++)
-        {
-            parts.Add($"{appearances[index].Rating:0.0}");
-        }
-
-        return string.Join(" · ", parts);
-    }
-
     // ---------------------------------------------------------------------------------------------
-    // My Player.
+    // Tab 2: My Player & Career History.
     // ---------------------------------------------------------------------------------------------
 
     private void BuildPlayer()
     {
         PlayerPublicView view = _session.GetPlayerPublicView();
         WorldPlayer human = _session.HumanPlayer;
-        CareerUi.Heading(_content, view.DisplayName);
-        CareerUi.InfoRow(_content, "Age / foot", $"{view.Age}  ·  {view.PreferredFoot}");
-        CareerUi.InfoRow(
-            _content,
-            "Primary position",
+
+        // Top 2-column profile & contract/coach summary.
+        var topRow = CareerUi.Row(_content, separation: 16);
+
+        VBoxContainer profileCard = CareerUi.AddCard(topRow, elevated: false, separation: 8);
+        CareerUi.SectionHeader(profileCard, "PLAYER PROFILE", "user", 16);
+        CareerUi.KeyValueRow(profileCard, "Age / Foot", $"{view.Age}  ·  {view.PreferredFoot}", keyWidth: 132f);
+        CareerUi.KeyValueRow(
+            profileCard,
+            "Primary Position",
             PositionGraph.DisplayName(human.PrimaryPosition) +
             (human.RetrainingTarget is { } activeTarget
-                ? $"  ·  Retraining: {activeTarget} ({human.FamiliarityOf(activeTarget):0}%)"
-                : string.Empty));
-        CareerUi.InfoRow(
-            _content,
-            "Emergent role",
-            view.PrimaryRole + (view.SecondaryRoles.Count > 0
-                ? $", also {string.Join(", ", view.SecondaryRoles)}"
-                : string.Empty));
-        CareerUi.InfoRow(
-            _content,
-            "Playing style",
-            view.StyleTags.Count == 0 ? "—" : string.Join(", ", view.StyleTags));
-        CareerUi.InfoRow(
-            _content,
-            "Condition / form",
-            $"{view.Condition01 * 100f:0}% fit  ·  form {view.Form01 * 100f:0}%  ·  " +
-            $"visibility {view.Visibility01 * 100f:0}%");
+                ? $"  ·  Retraining {activeTarget} ({human.FamiliarityOf(activeTarget):0}%)"
+                : string.Empty),
+            UiPalette.AccentPrimary,
+            keyWidth: 132f);
+        CareerUi.KeyValueRow(
+            profileCard,
+            "Emergent Role",
+            view.PrimaryRole + (view.SecondaryRoles.Count > 0 ? $", {string.Join(", ", view.SecondaryRoles)}" : string.Empty),
+            keyWidth: 132f);
+        CareerUi.KeyValueRow(
+            profileCard,
+            "Playing Style",
+            view.StyleTags.Count == 0 ? "Developing" : string.Join(", ", view.StyleTags),
+            keyWidth: 132f);
+        CareerUi.KeyValueRow(
+            profileCard,
+            "Visibility",
+            $"{view.Visibility01 * 100f:0}% scouted",
+            tabularValue: true,
+            keyWidth: 132f);
 
-        CareerUi.Heading(_content, "COACH REPORT", 15);
-        CareerUi.Paragraph(_content, view.CoachReport.Text, 13);
+        VBoxContainer rightProfile = CareerUi.Column(topRow, separation: 12);
+        VBoxContainer coachCard = CareerUi.AddCard(rightProfile, elevated: false, separation: 6);
+        CareerUi.SectionHeader(coachCard, "COACH REPORT", "whistle", 16);
+        CareerUi.BodyText(coachCard, view.CoachReport.Text, 13, UiPalette.TextPrimary);
 
+        VBoxContainer contractCard = CareerUi.AddCard(rightProfile, elevated: false, separation: 6);
+        CareerUi.SectionHeader(contractCard, "CONTRACT & EARNINGS", "contract", 16);
+        BuildContractSummarySection(contractCard);
+
+        // Grouped Attribute Bars (2-column grid of cards).
+        CareerUi.SectionHeader(_content, "ATTRIBUTES", "sliders", 18);
         bool showPotential = _session.Config.Mode == CareerCreationMode.Custom &&
                              _session.Config.ShowHiddenPotential;
+
+        var attrGrid = new GridContainer { Columns = 2, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        attrGrid.AddThemeConstantOverride("h_separation", 14);
+        attrGrid.AddThemeConstantOverride("v_separation", 14);
+        _content.AddChild(attrGrid);
+
         foreach (PublicAttributeGroup group in view.AttributeGroups)
         {
-            CareerUi.Heading(_content, group.Label.ToUpperInvariant(), 14);
-            GridContainer grid = AddGrid(showPotential ? 5 : 4);
-            grid.AddChild(LabelCell("Attribute", CareerUi.MutedColor));
-            grid.AddChild(LabelCell("Value", CareerUi.MutedColor));
-            if (showPotential) grid.AddChild(LabelCell("Ceiling", CareerUi.MutedColor));
-            grid.AddChild(LabelCell("Trend", CareerUi.MutedColor));
-            grid.AddChild(LabelCell("Type", CareerUi.MutedColor));
-            foreach (PublicAttributeView attribute in group.Attributes)
+            VBoxContainer groupCard = CareerUi.AddCard(attrGrid, elevated: false, separation: 6);
+            Color groupColor = ResolveAttributeGroupColor(group.Label);
+
+            var groupTitle = new Label { Text = group.Label.ToUpperInvariant() };
+            UiTheme.ApplyDisplayFont(groupTitle, 16);
+            groupTitle.AddThemeColorOverride("font_color", groupColor);
+            groupCard.AddChild(groupTitle);
+
+            foreach (PublicAttributeView attr in group.Attributes)
             {
-                grid.AddChild(LabelCell(attribute.Label));
-                grid.AddChild(LabelCell(attribute.Current.ToString(), CareerUi.Accent));
+                var attrRow = CareerUi.Row(groupCard, separation: 8);
+                attrRow.Alignment = BoxContainer.AlignmentMode.Center;
+
+                var bar = new StatBar
+                {
+                    Title = attr.Label,
+                    MinValue = 0f,
+                    MaxValue = 99f,
+                    Value = attr.Current,
+                    ValueFormat = "0",
+                    BarHeight = 7f,
+                    CustomFillColor = groupColor
+                };
+                attrRow.AddChild(bar);
+
                 if (showPotential)
                 {
                     int ceiling = Math.Clamp(
-                        (int)MathF.Round(_session.HumanPlayer.Attributes.Ceiling(attribute.Id), MidpointRounding.AwayFromZero),
+                        (int)MathF.Round(human.Attributes.Ceiling(attr.Id), MidpointRounding.AwayFromZero),
                         1, 99);
-                    grid.AddChild(LabelCell(ceiling.ToString(), CareerUi.GoodColor));
+                    attrRow.AddChild(CareerUi.MakePill(
+                        $"MAX {ceiling}",
+                        UiPalette.AccentGold,
+                        UiPalette.SurfacePressed,
+                        UiPalette.WithAlpha(UiPalette.AccentGold, 0.45f),
+                        tabular: true,
+                        fontSize: 10));
                 }
 
-                Color trendColor = attribute.TrendArrow == "^"
-                    ? CareerUi.GoodColor
-                    : attribute.TrendArrow == "v" ? CareerUi.WarnColor : CareerUi.MutedColor;
-                grid.AddChild(LabelCell(attribute.TrendArrow, trendColor));
-                grid.AddChild(LabelCell(attribute.Category.ToString(), CareerUi.MutedColor));
+                Color trendColor = attr.TrendArrow == "^"
+                    ? UiPalette.SemanticGood
+                    : attr.TrendArrow == "v" ? UiPalette.SemanticDanger : UiPalette.TextMuted;
+                var trend = new Label
+                {
+                    Text = attr.TrendArrow,
+                    CustomMinimumSize = new Vector2(16f, 0f),
+                    HorizontalAlignment = HorizontalAlignment.Center
+                };
+                trend.AddThemeFontOverride("font", UiTheme.BodyBold);
+                trend.AddThemeFontSizeOverride("font_size", 12);
+                trend.AddThemeColorOverride("font_color", trendColor);
+                attrRow.AddChild(trend);
             }
         }
 
-        CareerUi.Heading(_content, "CONTRACT & EARNINGS", 15);
-        BuildContractSummarySection();
+        // Position Familiarity + Emergent Role Suitability (visual StatBars).
+        var famRoleRow = CareerUi.Row(_content, separation: 16);
 
-        CareerUi.Heading(_content, "POSITION FAMILIARITY", 15);
+        VBoxContainer famCard = CareerUi.AddCard(famRoleRow, elevated: false, separation: 8);
+        CareerUi.SectionHeader(famCard, "POSITION FAMILIARITY", "target", 16);
         foreach (PlayerPosition pos in PositionGraph.All)
         {
             float familiarity = human.FamiliarityOf(pos);
@@ -386,111 +930,168 @@ public partial class CareerHubNode : Control
             if (!isPrimary && !isTarget && familiarity < 1f) continue;
 
             string tag = isPrimary ? " (Primary)" : isTarget ? " (Retraining)" : string.Empty;
-            CareerUi.InfoRow(
-                _content,
-                $"{pos}{tag}",
-                $"{FormatFamiliarityBar(familiarity)} {familiarity:0}%",
-                labelWidth: 160f);
+            var bar = new StatBar
+            {
+                Title = $"{pos}{tag}",
+                MinValue = 0f,
+                MaxValue = 100f,
+                Value = familiarity,
+                ValueFormat = "0'%'",
+                Segments = 10,
+                BarHeight = 8f,
+                CustomFillColor = isPrimary ? UiPalette.AccentPrimary : isTarget ? UiPalette.AccentGold : null
+            };
+            famCard.AddChild(bar);
         }
 
-        CareerUi.Heading(_content, "EMERGENT ROLE SUITABILITY", 15);
+        VBoxContainer roleCard = CareerUi.AddCard(famRoleRow, elevated: false, separation: 8);
+        CareerUi.SectionHeader(roleCard, "EMERGENT ROLE SUITABILITY", "user", 16);
         foreach (RoleSuitability suitability in view.RoleSuitabilities)
         {
-            CareerUi.InfoRow(
-                _content,
-                suitability.Role.ToString(),
-                $"{suitability.Score:0} / 100",
-                labelWidth: 150f);
+            var bar = new StatBar
+            {
+                Title = suitability.Role.ToString(),
+                MinValue = 0f,
+                MaxValue = 100f,
+                Value = suitability.Score,
+                ValueFormat = "0",
+                BarHeight = 8f
+            };
+            roleCard.AddChild(bar);
         }
 
+        // Career Stint Ledger (History partial).
         BuildCareerHistorySection();
     }
 
+    private static Color ResolveAttributeGroupColor(string label)
+    {
+        if (label.Contains("Physical", StringComparison.OrdinalIgnoreCase)) return new Color(0.98f, 0.56f, 0.36f, 1f);
+        if (label.Contains("Technical", StringComparison.OrdinalIgnoreCase)) return UiPalette.AccentPrimary;
+        if (label.Contains("Mental", StringComparison.OrdinalIgnoreCase)) return new Color(0.42f, 0.72f, 0.98f, 1f);
+        if (label.Contains("Goal", StringComparison.OrdinalIgnoreCase)) return UiPalette.AccentGold;
+        return UiPalette.AccentPrimary;
+    }
+
     // ---------------------------------------------------------------------------------------------
-    // Training.
+    // Tab 3: Training & Retraining.
     // ---------------------------------------------------------------------------------------------
 
     private void BuildTraining()
     {
-        CareerUi.Heading(_content, "TRAINING");
         BuildPositionRetrainingSection();
-        CareerUi.Heading(_content, "WEEKLY TRAINING FOCUS", 15);
-        CareerUi.Paragraph(
+
+        CareerUi.SectionHeader(_content, "WEEKLY TRAINING FOCUS", "dumbbell", 18);
+        CareerUi.BodyText(
             _content,
-            $"Current focus: {_session.TrainingFocus}. One focus applies to the whole week; match minutes " +
-            "accelerate skill growth, and body-trainable work carries explicit trade-offs.",
-            13, CareerUi.MutedColor);
+            $"Current focus: {_session.TrainingFocus}. One focus applies to the whole week; match minutes accelerate growth and physical work carries trade-offs.",
+            13,
+            UiPalette.TextSecondary);
+
+        var focusGrid = new GridContainer { Columns = 2, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        focusGrid.AddThemeConstantOverride("h_separation", 14);
+        focusGrid.AddThemeConstantOverride("v_separation", 14);
+        _content.AddChild(focusGrid);
 
         foreach (TrainingFocusDescription description in TrainingPlanner.DescribeAll())
         {
             TrainingFocusDescription captured = description;
             bool active = _session.TrainingFocus == description.Focus;
 
-            CareerUi.Heading(_content, description.Label + (active ? "  (active)" : string.Empty), 14);
-            CareerUi.Paragraph(_content, description.Summary, 12, CareerUi.MutedColor);
+            VBoxContainer card = CareerUi.AddCard(focusGrid, elevated: active, separation: 8);
+
+            var top = CareerUi.Row(card, separation: 8);
+            top.Alignment = BoxContainer.AlignmentMode.Center;
+            var title = new Label
+            {
+                Text = description.Label.ToUpperInvariant(),
+                SizeFlagsHorizontal = SizeFlags.ExpandFill
+            };
+            UiTheme.ApplyDisplayFont(title, 18);
+            title.AddThemeColorOverride("font_color", active ? UiPalette.AccentPrimary : UiPalette.TextPrimary);
+            top.AddChild(title);
+
+            if (active)
+            {
+                top.AddChild(CareerUi.MakePill("ACTIVE", UiPalette.TextOnAccent, UiPalette.AccentPrimary, UiPalette.AccentPrimary));
+            }
+
+            CareerUi.BodyText(card, description.Summary, 12, UiPalette.TextSecondary);
+
             if (description.BoostedLabels.Count > 0)
             {
-                CareerUi.Paragraph(
-                    _content,
-                    $"Boosts: {string.Join(", ", description.BoostedLabels)}",
-                    12, CareerUi.GoodColor);
+                CareerUi.BodyText(card, $"Boosts: {string.Join(", ", description.BoostedLabels)}", 12, UiPalette.SemanticGood);
             }
 
             if (description.TradeOffNote.Length > 0)
             {
-                CareerUi.Paragraph(_content, $"Trade-off: {description.TradeOffNote}", 12, CareerUi.WarnColor);
+                CareerUi.BodyText(card, $"Trade-off: {description.TradeOffNote}", 12, UiPalette.SemanticWarn);
             }
 
-            CareerUi.Button(
-                _content,
-                active ? "Focus already set" : $"Train: {description.Label}",
+            CareerUi.MakeButton(
+                card,
+                active ? "Current Weekly Focus" : $"Select {description.Label}",
                 () =>
                 {
                     _session.SetTrainingFocus(captured.Focus);
                     _notice = $"Training focus set to {captured.Label}.";
                     Refresh();
                 },
-                enabled: !active);
+                active ? CareerButtonStyle.Ghost : CareerButtonStyle.Secondary,
+                enabled: !active,
+                minHeight: 34f);
         }
     }
 
     private void BuildPositionRetrainingSection()
     {
         WorldPlayer human = _session.HumanPlayer;
-        CareerUi.Heading(_content, "POSITION & RETRAINING", 15);
-        CareerUi.InfoRow(_content, "Primary position", PositionGraph.DisplayName(human.PrimaryPosition));
+        VBoxContainer card = CareerUi.AddCard(_content, elevated: false, separation: 10);
+        CareerUi.SectionHeader(card, "POSITION & RETRAINING", "target", 18);
+
+        var headerRow = CareerUi.Row(card, separation: 10);
+        headerRow.Alignment = BoxContainer.AlignmentMode.Center;
+        headerRow.AddChild(CareerUi.MakePositionPill(human.PrimaryPosition.ToString()));
+        CareerUi.BodyText(
+            headerRow,
+            $"Primary Position: {PositionGraph.DisplayName(human.PrimaryPosition)}",
+            14,
+            UiPalette.TextPrimary,
+            bold: true);
+
+        if (human.RetrainingTarget is { } activeTarget)
+        {
+            headerRow.AddChild(CareerUi.MakePill(
+                $"RETRAINING {activeTarget} ({human.FamiliarityOf(activeTarget):0}%)",
+                UiPalette.AccentGold,
+                UiPalette.SurfacePressed,
+                UiPalette.WithAlpha(UiPalette.AccentGold, 0.50f),
+                tabular: true));
+            CareerUi.MakeButton(
+                headerRow,
+                "Stop Retraining",
+                () =>
+                {
+                    _session.SetRetrainingTarget(null);
+                    _notice = "Position retraining stopped.";
+                    Refresh();
+                },
+                CareerButtonStyle.Ghost,
+                minHeight: 32f);
+        }
 
         IReadOnlyList<PlayerPosition> adjacent = PositionGraph.AdjacentOf(human.PrimaryPosition);
         if (adjacent.Count == 0)
         {
-            CareerUi.Paragraph(
-                _content,
-                "Goalkeepers cannot retrain into outfield positions.",
-                12, CareerUi.MutedColor);
+            CareerUi.BodyText(card, "Goalkeepers cannot retrain into outfield positions.", 12, UiPalette.TextMuted);
             return;
         }
 
-        CareerUi.Paragraph(
-            _content,
-            "You can retrain into an adjacent position alongside your weekly training focus. " +
-            $"Reach {CareerSession.RetrainingMasteryThreshold:0}% familiarity to switch your primary position " +
-            "(your old position keeps its learned familiarity).",
-            12, CareerUi.MutedColor);
-
-        if (human.RetrainingTarget is { } activeTarget)
-        {
-            HBoxContainer activeRow = CareerUi.Row(_content, separation: 8);
-            CareerUi.Paragraph(
-                activeRow,
-                $"Active retraining: {PositionGraph.DisplayName(activeTarget)} ({human.FamiliarityOf(activeTarget):0}%)",
-                13, CareerUi.Accent);
-            CareerUi.Button(activeRow, "Stop Retraining", () =>
-            {
-                _session.SetRetrainingTarget(null);
-                _notice = "Position retraining stopped.";
-                Refresh();
-            });
-        }
+        CareerUi.BodyText(
+            card,
+            $"Retrain into an adjacent position alongside your weekly focus. Reach {CareerSession.RetrainingMasteryThreshold:0}% familiarity to switch your primary position.",
+            12,
+            UiPalette.TextSecondary);
 
         foreach (PlayerPosition candidate in adjacent)
         {
@@ -499,136 +1100,223 @@ public partial class CareerHubNode : Control
             bool isTarget = human.RetrainingTarget == candidate;
             bool canConfirm = _session.CanConfirmPositionChange(candidate);
 
-            HBoxContainer row = CareerUi.Row(_content, separation: 8);
-            CareerUi.InfoRow(
-                row,
-                $"{candidate}  ({PositionGraph.FlankOf(candidate)})",
-                $"{FormatFamiliarityBar(familiarity)} {familiarity:0}%",
-                labelWidth: 140f);
+            var rowPanel = new PanelContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+            rowPanel.AddThemeStyleboxOverride("panel", UiTheme.ElevatedCard());
+            card.AddChild(rowPanel);
 
-            CareerUi.Button(
+            var row = CareerUi.Row(rowPanel, separation: 12);
+            row.Alignment = BoxContainer.AlignmentMode.Center;
+
+            row.AddChild(CareerUi.MakePositionPill(candidate.ToString()));
+
+            var bar = new StatBar
+            {
+                Title = $"{PositionGraph.DisplayName(candidate)} ({PositionGraph.FlankOf(candidate)})",
+                MinValue = 0f,
+                MaxValue = 100f,
+                Value = familiarity,
+                ValueFormat = "0'%'",
+                Segments = 10,
+                BarHeight = 9f,
+                CustomFillColor = canConfirm ? UiPalette.SemanticGood : isTarget ? UiPalette.AccentGold : null
+            };
+            row.AddChild(bar);
+
+            CareerUi.MakeButton(
                 row,
-                isTarget ? "Retraining" : $"Retrain {candidate}",
+                isTarget ? "Active Target" : $"Retrain {candidate}",
                 () =>
                 {
                     _session.SetRetrainingTarget(captured);
                     _notice = $"Now retraining toward {PositionGraph.DisplayName(captured)}.";
                     Refresh();
                 },
-                enabled: !isTarget);
+                isTarget ? CareerButtonStyle.Ghost : CareerButtonStyle.Secondary,
+                enabled: !isTarget,
+                minHeight: 34f,
+                minWidth: 126f);
 
             if (canConfirm)
             {
-                CareerUi.Button(
+                CareerUi.MakeButton(
                     row,
-                    $"Switch Primary → {candidate}",
+                    $"Confirm {candidate}",
                     () =>
                     {
                         _session.ConfirmPositionChange(captured);
                         _notice = $"Primary position changed to {PositionGraph.DisplayName(captured)}.";
                         Refresh();
                     },
-                    primary: true);
+                    CareerButtonStyle.Primary,
+                    minHeight: 34f,
+                    minWidth: 132f);
             }
         }
     }
 
-    private static string FormatFamiliarityBar(float familiarity)
-    {
-        int filled = Math.Clamp((int)MathF.Round(familiarity / 10f, MidpointRounding.AwayFromZero), 0, 10);
-        return new string('█', filled) + new string('░', 10 - filled);
-    }
-
     // ---------------------------------------------------------------------------------------------
-    // Competitions.
+    // Tab 4: Competitions (Division CycleSelector + Broadcast League Table + Cup/Scorers).
     // ---------------------------------------------------------------------------------------------
 
     private void BuildCompetitions()
     {
-        CareerUi.Heading(_content, "COMPETITIONS");
-
-        OptionButton divisions = CareerUi.Option();
+        var divisionItems = new List<CycleOption>(6);
         for (int tier = 1; tier <= 6; tier++)
         {
-            divisions.AddItem(_session.World.LeagueForTier(tier).Name);
+            WorldLeague div = _session.World.LeagueForTier(tier);
+            divisionItems.Add(new CycleOption(div.Name, $"Tier {tier}"));
         }
 
-        divisions.Selected = _divisionTier - 1;
-        divisions.ItemSelected += index =>
+        var selector = new CycleSelector { Caption = "Division" };
+        selector.SetItems(divisionItems, Math.Clamp(_divisionTier - 1, 0, 5));
+        selector.SelectedIndexChanged += idx =>
         {
-            _divisionTier = (int)index + 1;
+            _divisionTier = Math.Clamp(idx + 1, 1, 6);
             Refresh();
         };
-        CareerUi.FieldRow(_content, "Division", divisions);
+        _content.AddChild(selector);
 
         WorldLeague league = _session.World.LeagueForTier(_divisionTier);
         IReadOnlyList<LeagueTableRow> table = StandingsCalculator.Calculate(league);
-        CareerUi.Heading(_content, "LEAGUE TABLE", 15);
-        GridContainer grid = AddGrid(9);
-        foreach (string header in new[] { "Pos", "Club", "P", "W", "D", "L", "GF", "GA", "Pts" })
+
+        // League Table Card.
+        VBoxContainer tableCard = CareerUi.AddCard(_content, elevated: false, separation: 4);
+        CareerUi.SectionHeader(tableCard, $"{league.Name} STANDINGS", "table", 18);
+
+        // Header row.
+        var headerPanel = new PanelContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        headerPanel.AddThemeStyleboxOverride("panel", UiTheme.ElevatedCard());
+        tableCard.AddChild(headerPanel);
+        var hdr = CareerUi.Row(headerPanel, separation: 8);
+        hdr.AddChild(CareerUi.TableCell("#", header: true, align: HorizontalAlignment.Center, minWidth: 28f));
+        hdr.AddChild(new Control { CustomMinimumSize = new Vector2(24f, 0f) });
+        Label clubHdr = CareerUi.TableCell("CLUB", header: true);
+        clubHdr.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        hdr.AddChild(clubHdr);
+        foreach (string col in new[] { "P", "W", "D", "L", "GD", "PTS" })
         {
-            grid.AddChild(LabelCell(header, CareerUi.MutedColor));
+            hdr.AddChild(CareerUi.TableCell(col, header: true, align: HorizontalAlignment.Right, minWidth: 38f));
         }
 
-        for (int index = 0; index < table.Count; index++)
+        ClubId humanClubId = _session.HumanPlayer.ClubId;
+        for (int i = 0; i < table.Count; i++)
         {
-            LeagueTableRow row = table[index];
-            grid.AddChild(LabelCell((index + 1).ToString()));
-            grid.AddChild(LabelCell(ClubName(row.ClubId)));
-            grid.AddChild(LabelCell(row.Played.ToString()));
-            grid.AddChild(LabelCell(row.Won.ToString()));
-            grid.AddChild(LabelCell(row.Drawn.ToString()));
-            grid.AddChild(LabelCell(row.Lost.ToString()));
-            grid.AddChild(LabelCell(row.GoalsFor.ToString()));
-            grid.AddChild(LabelCell(row.GoalsAgainst.ToString()));
-            grid.AddChild(LabelCell(row.Points.ToString(), CareerUi.Accent));
+            LeagueTableRow row = table[i];
+            int rank = i + 1;
+            bool isHumanClub = humanClubId.IsValid && row.ClubId == humanClubId;
+            bool isPromo = _divisionTier > 1 && rank <= 2;
+            bool isTitle = _divisionTier == 1 && rank == 1;
+            bool isReleg = _divisionTier < 6 && rank > table.Count - 3;
+
+            var rowPanel = new PanelContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+            StyleBoxFlat rowStyle = isHumanClub
+                ? UiTheme.TableRowHighlight()
+                : (i % 2 == 0 ? UiTheme.TableRowEven() : UiTheme.TableRowOdd());
+
+            if (isTitle || isPromo || isReleg)
+            {
+                rowStyle = (StyleBoxFlat)rowStyle.Duplicate();
+                rowStyle.BorderWidthLeft = 3;
+                rowStyle.BorderColor = isTitle ? UiPalette.AccentGold
+                    : isPromo ? UiPalette.SemanticGood
+                    : UiPalette.SemanticDanger;
+            }
+
+            rowPanel.AddThemeStyleboxOverride("panel", rowStyle);
+            tableCard.AddChild(rowPanel);
+
+            var r = CareerUi.Row(rowPanel, separation: 8);
+            r.Alignment = BoxContainer.AlignmentMode.Center;
+
+            Color rankColor = isTitle ? UiPalette.AccentGold
+                : isPromo ? UiPalette.SemanticGood
+                : isReleg ? UiPalette.SemanticDanger
+                : UiPalette.TextSecondary;
+            r.AddChild(CareerUi.TableCell(rank.ToString(), rankColor, tabular: true, align: HorizontalAlignment.Center, minWidth: 28f));
+
+            _session.World.Clubs.TryGet(row.ClubId, out WorldClub? club);
+            r.AddChild(CareerUi.MakeClubBadge(club, 22));
+
+            Label nameCell = CareerUi.TableCell(
+                club?.Name ?? ClubName(row.ClubId),
+                isHumanClub ? UiPalette.AccentPrimary : UiPalette.TextPrimary);
+            nameCell.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            if (isHumanClub) nameCell.AddThemeFontOverride("font", UiTheme.BodySemiBold);
+            r.AddChild(nameCell);
+
+            int gd = row.GoalsFor - row.GoalsAgainst;
+            string gdText = gd > 0 ? $"+{gd}" : gd.ToString();
+            r.AddChild(CareerUi.TableCell(row.Played.ToString(), tabular: true, align: HorizontalAlignment.Right, minWidth: 38f));
+            r.AddChild(CareerUi.TableCell(row.Won.ToString(), tabular: true, align: HorizontalAlignment.Right, minWidth: 38f));
+            r.AddChild(CareerUi.TableCell(row.Drawn.ToString(), tabular: true, align: HorizontalAlignment.Right, minWidth: 38f));
+            r.AddChild(CareerUi.TableCell(row.Lost.ToString(), tabular: true, align: HorizontalAlignment.Right, minWidth: 38f));
+            r.AddChild(CareerUi.TableCell(gdText, gd > 0 ? UiPalette.SemanticGood : gd < 0 ? UiPalette.SemanticDanger : UiPalette.TextSecondary, tabular: true, align: HorizontalAlignment.Right, minWidth: 38f));
+            r.AddChild(CareerUi.TableCell(row.Points.ToString(), UiPalette.AccentPrimary, tabular: true, align: HorizontalAlignment.Right, minWidth: 38f));
         }
 
-        CareerUi.Heading(_content, "TOP SCORERS", 15);
-        foreach (string line in TopScorersOf(league, 8)) CareerUi.Paragraph(_content, line, 13);
+        // Bottom 2-column grid: Top Scorers + Recent Results / Cup.
+        var bottomRow = CareerUi.Row(_content, separation: 16);
 
-        CareerUi.Heading(_content, "RECENT RESULTS", 15);
-        int shown = 0;
-        for (int index = league.Fixtures.Count - 1; index >= 0 && shown < 6; index--)
+        VBoxContainer scorersCard = CareerUi.AddCard(bottomRow, elevated: false, separation: 6);
+        CareerUi.SectionHeader(scorersCard, "TOP SCORERS", "ball", 16);
+        IReadOnlyList<string> scorers = TopScorersOf(league, 8);
+        if (scorers.Count == 0)
         {
-            WorldFixture fixture = league.Fixtures[index];
-            if (!fixture.IsPlayed) continue;
-            CareerUi.Paragraph(
-                _content,
-                $"Week {fixture.Week}: {ClubName(fixture.HomeClubId)} {fixture.HomeGoals}-" +
-                $"{fixture.AwayGoals} {ClubName(fixture.AwayClubId)}",
-                12);
-            shown++;
-        }
-
-        if (shown == 0) CareerUi.Paragraph(_content, "No matches played yet.", 12, CareerUi.MutedColor);
-
-        CareerUi.Heading(_content, "DOMESTIC CUP", 15);
-        CupRoundBracket? round = _session.World.Cup.CurrentRound;
-        if (round is null)
-        {
-            CareerUi.Paragraph(_content, "No cup round drawn yet.", 13, CareerUi.MutedColor);
+            CareerUi.BodyText(scorersCard, "No goals scored yet this season.", 12, UiPalette.TextMuted);
         }
         else
         {
-            CareerUi.Paragraph(
-                _content,
-                $"{_session.World.Cup.Name} — {round.Round} (week {round.Week}), " +
-                $"{round.Ties.Count} ties, {round.Byes.Count} byes.",
-                13, CareerUi.MutedColor);
-            for (int index = 0; index < round.Ties.Count; index++)
+            foreach (string line in scorers)
             {
-                WorldFixture tie = round.Ties[index].Fixture;
+                CareerUi.BodyText(scorersCard, line, 12, UiPalette.TextPrimary);
+            }
+        }
+
+        VBoxContainer rightCol = CareerUi.Column(bottomRow, separation: 14);
+        VBoxContainer resultsCard = CareerUi.AddCard(rightCol, elevated: false, separation: 6);
+        CareerUi.SectionHeader(resultsCard, "RECENT RESULTS", "calendar", 16);
+        int shown = 0;
+        for (int i = league.Fixtures.Count - 1; i >= 0 && shown < 6; i--)
+        {
+            WorldFixture fx = league.Fixtures[i];
+            if (!fx.IsPlayed) continue;
+            CareerUi.BodyText(
+                resultsCard,
+                $"Wk {fx.Week}: {ClubName(fx.HomeClubId)} {fx.HomeGoals}–{fx.AwayGoals} {ClubName(fx.AwayClubId)}",
+                12,
+                UiPalette.TextPrimary);
+            shown++;
+        }
+        if (shown == 0)
+        {
+            CareerUi.BodyText(resultsCard, "No matches played yet.", 12, UiPalette.TextMuted);
+        }
+
+        VBoxContainer cupCard = CareerUi.AddCard(rightCol, elevated: false, separation: 6);
+        CareerUi.SectionHeader(cupCard, "DOMESTIC CUP", "trophy", 16);
+        CupRoundBracket? round = _session.World.Cup.CurrentRound;
+        if (round is null)
+        {
+            CareerUi.BodyText(cupCard, "No cup round drawn yet.", 12, UiPalette.TextMuted);
+        }
+        else
+        {
+            CareerUi.BodyText(
+                cupCard,
+                $"{_session.World.Cup.Name} — {round.Round} (Week {round.Week}), {round.Ties.Count} ties, {round.Byes.Count} byes.",
+                12,
+                UiPalette.TextSecondary);
+            int maxTies = Math.Min(round.Ties.Count, 12);
+            for (int i = 0; i < maxTies; i++)
+            {
+                WorldFixture tie = round.Ties[i].Fixture;
                 string score = tie.IsPlayed
-                    ? $" — {tie.HomeGoals}-{tie.AwayGoals}" +
+                    ? $" — {tie.HomeGoals}–{tie.AwayGoals}" +
                       (tie.HomePenaltyGoals + tie.AwayPenaltyGoals > 0
-                          ? $" (pens {tie.HomePenaltyGoals}-{tie.AwayPenaltyGoals})"
+                          ? $" (pens {tie.HomePenaltyGoals}–{tie.AwayPenaltyGoals})"
                           : string.Empty)
                     : string.Empty;
-                CareerUi.Paragraph(
-                    _content,
-                    $"{ClubName(tie.HomeClubId)} v {ClubName(tie.AwayClubId)}{score}",
-                    12);
+                CareerUi.BodyText(cupCard, $"{ClubName(tie.HomeClubId)} v {ClubName(tie.AwayClubId)}{score}", 12, UiPalette.TextPrimary);
             }
         }
     }
@@ -658,167 +1346,290 @@ public partial class CareerHubNode : Control
         {
             WorldPlayer player = _session.World.Players[scorers[index].PlayerId];
             lines.Add(
-                $"{index + 1}. {player.DisplayName} ({ClubName(scorers[index].ClubId)}) — " +
-                $"{scorers[index].Goals} goals");
+                $"{index + 1}. {player.DisplayName} ({ClubName(scorers[index].ClubId)}) — {scorers[index].Goals} goals");
         }
 
         return lines;
     }
 
     // ---------------------------------------------------------------------------------------------
-    // Squad & club.
+    // Tab 5: Squad & Club (grouped by GK / DEF / MID / FWD with role pills & OVR badges).
     // ---------------------------------------------------------------------------------------------
 
     private void BuildSquad()
     {
         WorldClub? club = _session.HumanClub;
-        CareerUi.Heading(_content, "SQUAD & CLUB");
         if (club is null)
         {
-            CareerUi.Paragraph(_content, "You are currently unattached. Use the Free Agent Board below to apply for trials.", 13,
-                CareerUi.WarnColor);
-            BuildFreeAgentBoardSection();
+            VBoxContainer infoCard = CareerUi.AddCard(_content, elevated: false, separation: 8);
+            CareerUi.SectionHeader(infoCard, "UNATTACHED FREE AGENT", "users", 18);
+            CareerUi.BodyText(
+                infoCard,
+                "You are currently without a club. Use the Free Agent & Trials Board below to apply for trials.",
+                13,
+                UiPalette.SemanticWarn);
+            BuildFreeAgentBoardSection(_content);
             return;
         }
 
-        BuildContractedMobilitySection();
-        CareerUi.Spacer(_content);
+        // Club Overview + Mobility 2-column row.
+        var topRow = CareerUi.Row(_content, separation: 16);
 
-        CareerUi.InfoRow(_content, "Club", $"{club.Name} ({club.ShortCode})");
-        CareerUi.InfoRow(_content, "Division", _session.World.LeagueForTier(club.Tier).Name);
-        CareerUi.InfoRow(_content, "Stadium", $"{club.Stadium}, {club.City} — {club.Capacity:N0} seats");
-        CareerUi.InfoRow(
-            _content,
+        VBoxContainer clubCard = CareerUi.AddCard(topRow, elevated: false, separation: 8);
+        CareerUi.SectionHeader(clubCard, $"{club.Name} ({club.ShortCode})", "home", 16);
+        CareerUi.KeyValueRow(clubCard, "Division", _session.World.LeagueForTier(club.Tier).Name, keyWidth: 118f);
+        CareerUi.KeyValueRow(clubCard, "Stadium", $"{club.Stadium}, {club.City} ({club.Capacity:N0})", keyWidth: 118f);
+        CareerUi.KeyValueRow(
+            clubCard,
             "Finances",
-            $"balance {club.Finances.Balance:N0}  ·  wage bill {club.Finances.WeeklyWageBill:N0} of " +
-            $"{club.Finances.WeeklyWageBudget:N0}  ·  transfer budget {club.Finances.TransferBudget:N0}");
-        CareerUi.InfoRow(
-            _content,
+            $"Balance £{club.Finances.Balance:N0} · Wages £{club.Finances.WeeklyWageBill:N0}/£{club.Finances.WeeklyWageBudget:N0}",
+            tabularValue: true,
+            keyWidth: 118f);
+        CareerUi.KeyValueRow(
+            clubCard,
             "Facilities",
-            $"coaching {club.Facilities.CoachingQuality01:0.00}  ·  medical " +
-            $"{club.Facilities.MedicalQuality01:0.00}  ·  youth {club.Facilities.YouthQuality01:0.00}  ·  " +
-            $"{club.Facilities.WeeklyTrainingSessions} sessions/week");
+            $"Coaching {club.Facilities.CoachingQuality01:0.00} · Medical {club.Facilities.MedicalQuality01:0.00} · Youth {club.Facilities.YouthQuality01:0.00}",
+            tabularValue: true,
+            keyWidth: 118f);
 
         if (_session.World.Managers.TryGet(club.ManagerId, out WorldManager? manager) && manager is not null)
         {
-            CareerUi.InfoRow(
-                _content,
+            CareerUi.KeyValueRow(
+                clubCard,
                 "Manager",
-                $"{manager.DisplayName} — {manager.TacticalProfile.Name}, {manager.Formation}, " +
-                $"board confidence {manager.BoardConfidence01 * 100f:0}%");
+                $"{manager.DisplayName} — {manager.TacticalProfile.Name} ({manager.Formation}, {manager.BoardConfidence01 * 100f:0}% board)",
+                keyWidth: 118f);
         }
 
-        CareerUi.Heading(_content, "SQUAD", 15);
+        BuildContractedMobilitySection(topRow);
+
+        // Grouped Squad Roster.
+        CareerUi.SectionHeader(_content, "FIRST-TEAM SQUAD", "users", 18);
         SelectedLineup lineup = SquadSelector.Select(_session.World, club);
-        GridContainer grid = AddGrid(7);
-        foreach (string header in new[] { "Player", "Role", "Age", "Cond", "Form", "Value", "Status" })
+
+        var groups = new Dictionary<string, List<WorldPlayer>>
         {
-            grid.AddChild(LabelCell(header, CareerUi.MutedColor));
+            ["GK"] = new(),
+            ["DEF"] = new(),
+            ["MID"] = new(),
+            ["FWD"] = new()
+        };
+
+        foreach (PlayerId pid in club.Squad)
+        {
+            WorldPlayer p = _session.World.Players[pid];
+            if (p.IsRetired) continue;
+            string grp = p.PrimaryPosition switch
+            {
+                PlayerPosition.GK => "GK",
+                PlayerPosition.CB or PlayerPosition.LB or PlayerPosition.RB => "DEF",
+                PlayerPosition.CDM or PlayerPosition.CM or PlayerPosition.CAM => "MID",
+                _ => "FWD"
+            };
+            groups[grp].Add(p);
         }
 
-        foreach (PlayerId playerId in club.Squad)
+        foreach (string grpKey in new[] { "GK", "DEF", "MID", "FWD" })
         {
-            WorldPlayer player = _session.World.Players[playerId];
-            if (player.IsRetired) continue;
+            List<WorldPlayer> list = groups[grpKey];
+            if (list.Count == 0) continue;
 
-            string status = lineup.StartingXI.Contains(playerId)
-                ? "XI"
-                : lineup.Bench.Contains(playerId) ? "Bench" : player.IsAvailableForSelection ? "Squad" : "Out";
-            if (playerId == _session.HumanPlayerId) status = $"YOU ({status})";
+            list.Sort((a, b) => b.Attributes.MeanCurrent().CompareTo(a.Attributes.MeanCurrent()));
 
-            grid.AddChild(LabelCell(player.DisplayName));
-            grid.AddChild(LabelCell(playerId == _session.HumanPlayerId
-                ? IdentityEvaluator.Evaluate(player).PrimaryRole.ToString()
-                : SquadSelector.SquadStatusOf(_session.World, club, playerId)));
-            grid.AddChild(LabelCell(player.Age.ToString()));
-            grid.AddChild(LabelCell($"{player.Condition01 * 100f:0}%"));
-            grid.AddChild(LabelCell($"{player.Form.Form01() * 100f:0}%"));
-            grid.AddChild(LabelCell($"{player.Attributes.MeanCurrent():0.0}"));
-            grid.AddChild(LabelCell(status));
+            VBoxContainer grpCard = CareerUi.AddCard(_content, elevated: false, separation: 4);
+            var grpLabel = new Label { Text = $"{grpKey} ({list.Count})" };
+            UiTheme.ApplyDisplayFont(grpLabel, 15);
+            grpLabel.AddThemeColorOverride("font_color", UiPalette.AccentPrimary);
+            grpCard.AddChild(grpLabel);
+
+            for (int i = 0; i < list.Count; i++)
+            {
+                WorldPlayer p = list[i];
+                bool isHuman = p.Id == _session.HumanPlayerId;
+                string status = lineup.StartingXI.Contains(p.Id)
+                    ? "XI"
+                    : lineup.Bench.Contains(p.Id) ? "BENCH" : p.IsAvailableForSelection ? "SQUAD" : "OUT";
+
+                var rowPanel = new PanelContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+                rowPanel.AddThemeStyleboxOverride(
+                    "panel",
+                    isHuman ? UiTheme.TableRowHighlight() : (i % 2 == 0 ? UiTheme.TableRowEven() : UiTheme.TableRowOdd()));
+                grpCard.AddChild(rowPanel);
+
+                var row = CareerUi.Row(rowPanel, separation: 10);
+                row.Alignment = BoxContainer.AlignmentMode.Center;
+
+                row.AddChild(CareerUi.MakePositionPill(p.PrimaryPosition.ToString()));
+
+                Label nameLbl = CareerUi.TableCell(
+                    isHuman ? $"{p.DisplayName} (YOU)" : p.DisplayName,
+                    isHuman ? UiPalette.AccentPrimary : UiPalette.TextPrimary);
+                nameLbl.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+                if (isHuman) nameLbl.AddThemeFontOverride("font", UiTheme.BodySemiBold);
+                row.AddChild(nameLbl);
+
+                string roleText = isHuman
+                    ? IdentityEvaluator.Evaluate(p).PrimaryRole.ToString()
+                    : SquadSelector.SquadStatusOf(_session.World, club, p.Id);
+                row.AddChild(CareerUi.TableCell(roleText, UiPalette.TextSecondary, minWidth: 120f));
+                row.AddChild(CareerUi.TableCell($"Age {p.Age}", UiPalette.TextSecondary, tabular: true, align: HorizontalAlignment.Right, minWidth: 52f));
+                row.AddChild(CareerUi.TableCell($"Cond {p.Condition01 * 100f:0}%", UiPalette.TextSecondary, tabular: true, align: HorizontalAlignment.Right, minWidth: 74f));
+                row.AddChild(CareerUi.TableCell($"Form {p.Form.Form01() * 100f:0}%", UiPalette.TextSecondary, tabular: true, align: HorizontalAlignment.Right, minWidth: 74f));
+
+                int ovr = Math.Clamp((int)MathF.Round(p.Attributes.MeanCurrent(), MidpointRounding.AwayFromZero), 1, 99);
+                row.AddChild(CareerUi.MakeOvrBadge(ovr, fontSize: 13, prefix: string.Empty));
+
+                Color statusColor = status == "XI" ? UiPalette.SemanticGood
+                    : status == "BENCH" ? UiPalette.AccentGold
+                    : status == "OUT" ? UiPalette.SemanticDanger
+                    : UiPalette.TextSecondary;
+                row.AddChild(CareerUi.MakePill(
+                    status,
+                    statusColor,
+                    UiPalette.SurfacePressed,
+                    UiPalette.WithAlpha(statusColor, 0.45f),
+                    fontSize: 10));
+            }
         }
     }
 
     // ---------------------------------------------------------------------------------------------
-    // Inbox.
+    // Tab 6: Inbox & Offers (Split-pane selectable list + detail pane).
     // ---------------------------------------------------------------------------------------------
 
     private void BuildInbox()
     {
-        CareerUi.Heading(_content, "INBOX & OFFERS");
-        CareerUi.Paragraph(
-            _content,
-            $"{_session.Inbox.UnreadCount} unread of {_session.Inbox.Count} messages. Offers must be answered " +
-            "before the career clock can advance.",
-            13, CareerUi.MutedColor);
+        var topBar = CareerUi.Row(_content, separation: 12);
+        topBar.Alignment = BoxContainer.AlignmentMode.Center;
+        CareerUi.BodyText(
+            topBar,
+            $"{_session.Inbox.UnreadCount} unread of {_session.Inbox.Count} messages. Pending offers must be answered before the clock can advance.",
+            13,
+            UiPalette.TextSecondary);
 
         if (!_session.HumanPlayer.ClubId.IsValid)
         {
-            CareerUi.Button(_content, "Request Amateur Trial", RequestTrial, primary: true, enabled: !_session.HasPendingTrialMatch);
+            CareerUi.MakeButton(
+                topBar,
+                "Request Amateur Trial",
+                RequestTrial,
+                CareerButtonStyle.Primary,
+                iconName: "whistle",
+                enabled: !_session.HasPendingTrialMatch,
+                minHeight: 36f);
         }
 
         IReadOnlyList<CareerInboxMessage> messages = _session.Inbox.Messages;
         if (messages.Count == 0)
         {
-            CareerUi.Paragraph(_content, "No messages yet.", 13, CareerUi.MutedColor);
+            VBoxContainer empty = CareerUi.AddCard(_content, elevated: false, separation: 8);
+            CareerUi.BodyText(empty, "Your inbox is empty.", 13, UiPalette.TextMuted);
             return;
         }
 
-        CareerUi.Heading(_content, "MESSAGES", 15);
-        for (int index = messages.Count - 1; index >= 0; index--)
+        // Auto-select latest message if none selected.
+        if (_selectedMessageId == 0 || _session.Inbox.Get(_selectedMessageId) is null)
         {
-            CareerInboxMessage message = messages[index];
-            int captured = message.Id;
-            string marker = message.IsResolved ? "✓ " : message.IsRead ? "· " : "● ";
-            CareerUi.Button(
-                _content,
-                $"{marker}{message.Subject}  (week {message.Week})",
+            _selectedMessageId = messages[^1].Id;
+        }
+
+        var split = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        split.AddThemeConstantOverride("separation", 16);
+        _content.AddChild(split);
+
+        // Left pane: message list.
+        VBoxContainer listCard = CareerUi.AddCard(split, elevated: false, separation: 6);
+        listCard.SizeFlagsStretchRatio = 0.95f;
+        CareerUi.SectionHeader(listCard, "MESSAGES", "mail", 15);
+
+        for (int i = messages.Count - 1; i >= 0; i--)
+        {
+            CareerInboxMessage msg = messages[i];
+            int capturedId = msg.Id;
+            bool isSelected = msg.Id == _selectedMessageId;
+            bool unread = !msg.IsRead && !msg.IsResolved;
+
+            string icon = msg switch
+            {
+                TransferOfferMessage or ContractRenewalMessage => "contract",
+                TrialInviteMessage => "whistle",
+                CoachReportMessage => "user",
+                _ => "mail"
+            };
+            string prefix = unread ? "● " : msg.IsResolved ? "✓ " : string.Empty;
+
+            Button btn = CareerUi.MakeButton(
+                listCard,
+                $"{prefix}{msg.Subject}  (Wk {msg.Week})",
                 () =>
                 {
-                    _selectedMessageId = captured;
-                    _session.Inbox.MarkRead(captured);
+                    _selectedMessageId = capturedId;
+                    _session.Inbox.MarkRead(capturedId);
                     _notice = string.Empty;
                     Refresh();
                 },
-                primary: message.Id == _selectedMessageId);
+                isSelected ? CareerButtonStyle.Primary : CareerButtonStyle.Secondary,
+                iconName: icon,
+                minHeight: 38f);
+            btn.Alignment = HorizontalAlignment.Left;
+            btn.ClipText = true;
         }
+
+        // Right pane: selected message detail.
+        VBoxContainer detailCard = CareerUi.AddCard(split, elevated: true, separation: 12);
+        detailCard.SizeFlagsStretchRatio = 1.35f;
 
         if (_session.Inbox.Get(_selectedMessageId) is { } selected)
         {
-            CareerUi.Heading(_content, selected.Subject, 15);
-            CareerUi.Paragraph(_content, selected.Body, 13);
-            CareerUi.InfoRow(
-                _content,
-                "Status",
-                selected.IsResolved
-                    ? "Answered"
-                    : selected.IsAwaitingResponse(_session.Season, _session.Date.Week)
-                        ? $"Awaiting your answer (expires week {selected.ExpiresWeek})"
-                        : "Informational");
-
-            if (selected.IsAwaitingResponse(_session.Season, _session.Date.Week))
+            var subj = new Label
             {
-                if (selected is TransferOfferMessage or ContractRenewalMessage)
-                {
-                    BuildNegotiableOfferActions(selected);
-                }
-                else
-                {
-                    HBoxContainer actions = CareerUi.Row(_content, separation: 10);
-                    int capturedId = selected.Id;
-                    CareerUi.Button(actions, "Accept", () => AnswerOffer(capturedId, accept: true), primary: true);
-                    CareerUi.Button(actions, "Decline", () => AnswerOffer(capturedId, accept: false));
-                }
-            }
+                Text = selected.Subject.ToUpperInvariant(),
+                AutowrapMode = TextServer.AutowrapMode.WordSmart
+            };
+            UiTheme.ApplyDisplayFont(subj, 22);
+            subj.AddThemeColorOverride("font_color", UiPalette.TextPrimary);
+            detailCard.AddChild(subj);
+
+            bool awaiting = selected.IsAwaitingResponse(_session.Season, _session.Date.Week);
+            string statusText = selected.IsResolved
+                ? "ANSWERED"
+                : awaiting
+                    ? $"AWAITING ANSWER (EXPIRES WK {selected.ExpiresWeek})"
+                    : "INFORMATIONAL";
+            Color statusCol = selected.IsResolved
+                ? UiPalette.TextMuted
+                : awaiting ? UiPalette.AccentGold : UiPalette.TextSecondary;
+
+            var metaRow = CareerUi.Row(detailCard, separation: 8);
+            metaRow.AddChild(CareerUi.MakePill($"SEASON {selected.Season} · WK {selected.Week}", UiPalette.TextSecondary, UiPalette.SurfacePressed, UiPalette.BorderStrong, tabular: true));
+            metaRow.AddChild(CareerUi.MakePill(statusText, statusCol, UiPalette.SurfacePressed, UiPalette.WithAlpha(statusCol, 0.50f)));
+
+            CareerUi.BodyText(detailCard, selected.Body, 14, UiPalette.TextPrimary);
 
             if (selected is CoachReportMessage report)
             {
-                CareerUi.InfoRow(_content, "Verdict", report.Summary);
+                CareerUi.KeyValueRow(detailCard, "Verdict", report.Summary, UiPalette.AccentPrimary, keyWidth: 100f);
+            }
+
+            if (awaiting)
+            {
+                if (selected is TransferOfferMessage or ContractRenewalMessage)
+                {
+                    BuildNegotiableOfferActions(detailCard, selected);
+                }
+                else
+                {
+                    var actions = CareerUi.Row(detailCard, separation: 10);
+                    int capturedId = selected.Id;
+                    CareerUi.MakeButton(actions, "Accept", () => AnswerOffer(capturedId, accept: true), CareerButtonStyle.Primary, iconName: "play", minHeight: 40f);
+                    CareerUi.MakeButton(actions, "Decline", () => AnswerOffer(capturedId, accept: false), CareerButtonStyle.Danger, minHeight: 40f);
+                }
             }
         }
     }
 
     // ---------------------------------------------------------------------------------------------
-    // Actions.
+    // Actions & Bench Modal.
     // ---------------------------------------------------------------------------------------------
 
     private void AdvanceWeek()
@@ -898,98 +1709,130 @@ public partial class CareerHubNode : Control
         }
     }
 
-    /// <summary>
-    /// <summary>
-    /// Stage C5 bench flow: the human starts on the bench. He can either quick-sim the match from the hub
-    /// or enter the live 3D match on the bench (fast-simming to sub-in or watching from the touchline).
-    /// </summary>
     private void ShowBenchPopup()
     {
-        Control overlay = CreateOverlay(out VBoxContainer box);
-        CareerUi.Heading(box, "YOU'RE ON THE BENCH", 19);
+        CloseBenchPopup(discardMatch: false);
+
+        Control overlay = CreateModalOverlay(out VBoxContainer box, out LiquidGlassPanel panel, minWidth: 560f);
+        panel.SetAccentTints(UiPalette.AccentGold, UiPalette.AccentPrimary, washStrength: 0.14f, topStripePx: 2f);
+        _benchOverlay = overlay;
+
+        var heading = new Label { Text = "STARTING ON THE BENCH" };
+        UiTheme.ApplyDisplayFont(heading, 26);
+        heading.AddThemeColorOverride("font_color", UiPalette.AccentGold);
+        box.AddChild(heading);
+
         WorldFixture? fixture = _session.HumanFixturesThisWeek().Count > 0
             ? _session.HumanFixturesThisWeek()[0]
             : _session.NextFixture();
         string match = fixture is null
             ? "today's match"
             : $"{ClubName(fixture.HomeClubId)} v {ClubName(fixture.AwayClubId)}";
-        CareerUi.Paragraph(
+        CareerUi.BodyText(
             box,
-            $"The manager has named you on the substitutes' bench for {match}. Enter the match to fast-sim " +
-            "until you're called off the bench (or watch from the touchline), or quick-sim the full fixture.",
-            13, CareerUi.MutedColor);
+            $"The manager has named you on the substitutes' bench for {match}. Enter the live match to fast-sim until you're called off the bench (or watch from the touchline), or quick-sim the full fixture.",
+            13,
+            UiPalette.TextSecondary);
 
-        CareerUi.Button(box, "Start Match on the Bench", () =>
-        {
-            overlay.QueueFree();
-            _session.DiscardLiveMatch();
-            try
+        var actions = CareerUi.Row(box, separation: 10);
+        Button startBenchBtn = CareerUi.MakeButton(
+            actions,
+            "Start Match on Bench",
+            () =>
             {
-                WorldMatchSetup setup = _session.PrepareHumanLiveMatchSetup(CareerMatchHalfSeconds);
-                GameSession.PendingCareerMatch = setup;
-                GetTree().ChangeSceneToFile(GameSession.MatchScene);
-            }
-            catch (InvalidOperationException exception)
+                CloseBenchPopup(discardMatch: true);
+                try
+                {
+                    WorldMatchSetup setup = _session.PrepareHumanLiveMatchSetup(CareerMatchHalfSeconds);
+                    GameSession.PendingCareerMatch = setup;
+                    GetTree().ChangeSceneToFile(GameSession.MatchScene);
+                }
+                catch (InvalidOperationException exception)
+                {
+                    _notice = exception.Message;
+                    Refresh();
+                }
+            },
+            CareerButtonStyle.Primary,
+            iconName: "play",
+            minHeight: 40f);
+
+        CareerUi.MakeButton(
+            actions,
+            "Quick-Sim Match",
+            () =>
             {
-                _notice = exception.Message;
+                CloseBenchPopup(discardMatch: true);
+                SimMatch();
+            },
+            CareerButtonStyle.Secondary,
+            iconName: "whistle",
+            minHeight: 40f);
+
+        CareerUi.MakeButton(
+            actions,
+            "Back",
+            () =>
+            {
+                CloseBenchPopup(discardMatch: true);
                 Refresh();
-            }
-        }, primary: true);
+            },
+            CareerButtonStyle.Ghost,
+            minHeight: 40f);
 
-        CareerUi.Button(box, "Quick-Sim Match", () =>
-        {
-            overlay.QueueFree();
-            _session.DiscardLiveMatch();
-            SimMatch();
-        });
-
-        CareerUi.Button(box, "Back", () =>
-        {
-            overlay.QueueFree();
-            _session.DiscardLiveMatch();
-            Refresh();
-        });
+        UiFocusManager.PushModal(overlay, startBenchBtn);
     }
 
-    /// <summary>Builds a dark centred overlay over the hub and returns the VBox content host.</summary>
-    private Control CreateOverlay(out VBoxContainer box)
+    private void CloseBenchPopup(bool discardMatch)
     {
-        var overlay = new Control { MouseFilter = MouseFilterEnum.Stop };
-        overlay.SetAnchorsPreset(LayoutPreset.FullRect);
+        if (_benchOverlay is not null)
+        {
+            UiFocusManager.PopModal(_benchOverlay);
+            _benchOverlay.QueueFree();
+            _benchOverlay = null;
+        }
+
+        if (discardMatch)
+        {
+            _session.DiscardLiveMatch();
+        }
+    }
+
+    /// <summary>Builds a Liquid Glass broadcast modal overlay with scrim and returns its content stack.</summary>
+    private Control CreateModalOverlay(out VBoxContainer box, out LiquidGlassPanel panel, float minWidth = 640f)
+    {
+        var overlay = new Control
+        {
+            MouseFilter = MouseFilterEnum.Stop,
+            ProcessMode = ProcessModeEnum.Always
+        };
+        overlay.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         AddChild(overlay);
 
-        var background = new ColorRect { Color = new Color(0f, 0f, 0f, 0.62f) };
-        background.SetAnchorsPreset(LayoutPreset.FullRect);
-        overlay.AddChild(background);
+        var scrim = new ColorRect
+        {
+            Color = UiPalette.ModalScrim,
+            MouseFilter = MouseFilterEnum.Stop
+        };
+        scrim.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        overlay.AddChild(scrim);
 
-        var center = new CenterContainer();
-        center.SetAnchorsPreset(LayoutPreset.FullRect);
+        var center = new CenterContainer { MouseFilter = MouseFilterEnum.Ignore };
+        center.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         overlay.AddChild(center);
 
-        var panel = new PanelContainer { CustomMinimumSize = new Vector2(620f, 0f) };
-        var style = new StyleBoxFlat
+        panel = new LiquidGlassPanel
         {
-            BgColor = new Color(0.055f, 0.105f, 0.07f, 0.98f),
-            BorderColor = new Color(0.18f, 0.43f, 0.26f),
-            BorderWidthLeft = 1,
-            BorderWidthTop = 1,
-            BorderWidthRight = 1,
-            BorderWidthBottom = 1
+            CustomMinimumSize = new Vector2(minWidth, 0f),
+            SizeFlagsHorizontal = SizeFlags.ShrinkCenter,
+            SizeFlagsVertical = SizeFlags.ShrinkCenter
         };
-        style.SetCornerRadiusAll(16);
-        panel.AddThemeStyleboxOverride("panel", style);
+        panel.SetPadding(24, 24, 20, 20);
+        panel.SetGlassStyle(new Color(0.045f, 0.068f, 0.112f, 0.90f), blurLod: 3.0f, sheenStrength: 0.04f);
         center.AddChild(panel);
 
-        var margin = new MarginContainer();
-        margin.AddThemeConstantOverride("margin_left", 24);
-        margin.AddThemeConstantOverride("margin_right", 24);
-        margin.AddThemeConstantOverride("margin_top", 16);
-        margin.AddThemeConstantOverride("margin_bottom", 16);
-        panel.AddChild(margin);
-
-        box = new VBoxContainer();
-        box.AddThemeConstantOverride("separation", 8);
-        margin.AddChild(box);
+        box = CareerUi.Column(separation: 12);
+        panel.AddContent(box);
         return overlay;
     }
 
@@ -1030,25 +1873,23 @@ public partial class CareerHubNode : Control
     }
 
     // ---------------------------------------------------------------------------------------------
-    // Dev-only boot check support.
+    // Dev-only boot check support (preserved for CareerBootCheckScene.tscn).
     // ---------------------------------------------------------------------------------------------
 
     /// <summary>
     /// Development-only: rebuilds every hub panel once so the headless boot check exercises all six
-    /// screens plus Stage C1-C5 UI paths (retraining, career history filters, negotiation modal).
-    /// Never called by the game itself.
+    /// screens plus Stage C1-C5 / U6 UI paths (retraining, career history filters, negotiation modal).
     /// </summary>
     public void BootCheckExercisePanels()
     {
         Tab original = _tab;
-        for (int index = 0; index < TabLabels.Length; index++)
+        for (int index = 0; index < TabSpecs.Length; index++)
         {
             _tab = (Tab)index;
             Refresh();
-            GD.Print($"CAREER_BOOT: panel {TabLabels[index]} ok");
+            GD.Print($"CAREER_BOOT: panel {TabSpecs[index].Label} ok");
         }
 
-        // Stage C1: exercise Training tab with an active retraining target.
         PlayerPosition? originalRetrain = _session.HumanPlayer.RetrainingTarget;
         IReadOnlyList<PlayerPosition> adjacent = PositionGraph.AdjacentOf(_session.HumanPlayer.PrimaryPosition);
         if (adjacent.Count > 0)
@@ -1060,7 +1901,6 @@ public partial class CareerHubNode : Control
             _session.SetRetrainingTarget(originalRetrain);
         }
 
-        // Stage C2: exercise Player tab's Career History competition filters (All/League/Cup/International).
         CompetitionBucket originalFilter = _historyFilter;
         _tab = Tab.Player;
         for (int i = 0; i < HistoryFilterOptions.Length; i++)
@@ -1072,7 +1912,6 @@ public partial class CareerHubNode : Control
         }
         _historyFilter = originalFilter;
 
-        // Stage C4: if an open TransferOfferMessage or ContractRenewalMessage exists, open & close the negotiation modal.
         CareerInboxMessage? negotiable = _session.Inbox.Messages.FirstOrDefault(
             m => !m.IsResolved && m is TransferOfferMessage or ContractRenewalMessage);
         if (negotiable is not null)
@@ -1084,27 +1923,6 @@ public partial class CareerHubNode : Control
 
         _tab = original;
         Refresh();
-    }
-
-    // ---------------------------------------------------------------------------------------------
-    // Small UI helpers.
-    // ---------------------------------------------------------------------------------------------
-
-    private GridContainer AddGrid(int columns)
-    {
-        var grid = new GridContainer { Columns = columns, SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        grid.AddThemeConstantOverride("h_separation", 14);
-        grid.AddThemeConstantOverride("v_separation", 2);
-        _content.AddChild(grid);
-        return grid;
-    }
-
-    private static Label LabelCell(string text, Color? color = null)
-    {
-        var label = new Label { Text = text };
-        label.AddThemeFontSizeOverride("font_size", 12);
-        label.AddThemeColorOverride("font_color", color ?? CareerUi.TextColor);
-        return label;
     }
 
     private string ClubName(ClubId clubId) =>
