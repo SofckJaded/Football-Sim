@@ -1,0 +1,81 @@
+﻿=== Coupled AI Scorecard: 8 seeds x 480 s ===
+SimulationVersion : ai89-rs1
+
+  Seed 1/8 (20260901) | High-Press Gegenpressing vs Possession / Positional Play | 4-0 | PassComp=92.1% | OpenCarry=26.2% | StCov=2723 | WngOpp=2.7% | CbOv=1100
+  Seed 2/8 (20268820) | Possession / Positional Play vs Direct Counterattack | 1-1 | PassComp=91.8% | OpenCarry=26.5% | StCov=2902 | WngOpp=2.7% | CbOv=525
+  Seed 3/8 (20276739) | Direct Counterattack vs High-Press Gegenpressing | 2-1 | PassComp=89.6% | OpenCarry=27.0% | StCov=3004 | WngOpp=3.0% | CbOv=433
+  Seed 4/8 (20284658) | Possession / Positional Play vs High-Press Gegenpressing | 0-1 | PassComp=90.9% | OpenCarry=22.4% | StCov=2698 | WngOpp=1.0% | CbOv=432
+  Seed 5/8 (20292577) | Direct Counterattack vs Possession / Positional Play | 0-1 | PassComp=89.7% | OpenCarry=30.1% | StCov=1852 | WngOpp=3.7% | CbOv=402
+  Seed 6/8 (20300496) | High-Press Gegenpressing vs Direct Counterattack | 2-0 | PassComp=89.8% | OpenCarry=25.3% | StCov=2154 | WngOpp=6.4% | CbOv=443
+  Seed 7/8 (20308415) | High-Press Gegenpressing vs Possession / Positional Play | 2-1 | PassComp=94.0% | OpenCarry=25.5% | StCov=3011 | WngOpp=3.8% | CbOv=706
+  Seed 8/8 (20316334) | Possession / Positional Play vs Direct Counterattack | 1-0 | PassComp=92.6% | OpenCarry=28.2% | StCov=1438 | WngOpp=6.4% | CbOv=688
+
+--- MULTI-STYLE MATRIX (8 seeds x 480 s) ---
+Completed: 8/8 | LiveMinutes: 64.0
+
+[1. Pass Progression vs Safety]
+  Side A | ForwardPassShare%            : 44.9% (960/2136)
+  Side A | BackwardPassShare%           : 37.9% (809/2136)
+  Side A | ProgressivePassesPerMatch    : 44.8
+  Side B | OverallPassCompletion%       : 91.3% (1950/2136)
+  Side B | PassInterceptionRate%        : 7.1% (151)
+
+[2. Open-Space Carry vs Tackle Safety]
+  Side A | OpenCorridorForwardCarryRate%: 26.4% (506/1917)
+  Side A | CarryForwardMetersPerPoss    : 2.32 m
+  Side B | CarryDispossessionRate%      : 8.5% (191/2247)
+  Side B | TackleOnCarryFromFront%      : 56.5% (108/191)
+  Side B | UnpromptedControlDrops       : 11 (1.4/match)
+
+[3. Defensive Line vs Role Discipline]
+  Side A | BackLineXSpreadMeters        : 6.07 m
+  Side A | SingleDefenderLagOver2_5m%   : 9.6%
+  Side A | BandSnapOver3mPerMin         : 35.48 /min (2271 snaps)
+  Side B | StrikerCoverDefenderTicks    : 19782
+  Side B | StrikerMeanDefProjX          : -2.64 m
+  Side B | FarSideWingerOppositeFlank   : 3.72% (7393/198925 ticks)
+  Side B | LongMarkerTetherOver18m      : 9.49% (47654/502084 ticks)
+  Side B | CbOverlapUnder2mTicks        : 4729
+
+[4. Overall Match Health]
+  Side A | ShotsPerMatch                : 7.6
+  Side A | GoalsPerMatch                : 2.12
+  Side A | PossessionBalance (Home%)    : 49.6%
+  Side B | BeatenPresserRate%           : 1.69%
+  Side B | UnmarkedBoxAttackersPerMin   : 0.03
+  Side B | AvgTeamWidthMeters           : 30.0 m
+
+--- WORLD CHECK: VAL (Possession / Positional Play) vs AUR (High-Press Gegenpressing) | seed=2818831092090984837 | 2-3 ---
+Completed: 1/1 | LiveMinutes: 8.0
+
+[1. Pass Progression vs Safety]
+  Side A | ForwardPassShare%            : 44.2% (107/242)
+  Side A | BackwardPassShare%           : 41.3% (100/242)
+  Side A | ProgressivePassesPerMatch    : 45.0
+  Side B | OverallPassCompletion%       : 93.0% (225/242)
+  Side B | PassInterceptionRate%        : 6.6% (16)
+
+[2. Open-Space Carry vs Tackle Safety]
+  Side A | OpenCorridorForwardCarryRate%: 30.0% (69/230)
+  Side A | CarryForwardMetersPerPoss    : 3.31 m
+  Side B | CarryDispossessionRate%      : 7.1% (18/253)
+  Side B | TackleOnCarryFromFront%      : 55.6% (10/18)
+  Side B | UnpromptedControlDrops       : 2 (2.0/match)
+
+[3. Defensive Line vs Role Discipline]
+  Side A | BackLineXSpreadMeters        : 6.06 m
+  Side A | SingleDefenderLagOver2_5m%   : 11.1%
+  Side A | BandSnapOver3mPerMin         : 39.74 /min (318 snaps)
+  Side B | StrikerCoverDefenderTicks    : 2369
+  Side B | StrikerMeanDefProjX          : -1.98 m
+  Side B | FarSideWingerOppositeFlank   : 2.25% (554/24613 ticks)
+  Side B | LongMarkerTetherOver18m      : 9.38% (7786/83031 ticks)
+  Side B | CbOverlapUnder2mTicks        : 543
+
+[4. Overall Match Health]
+  Side A | ShotsPerMatch                : 10.0
+  Side A | GoalsPerMatch                : 5.00
+  Side A | PossessionBalance (Home%)    : 45.5%
+  Side B | BeatenPresserRate%           : 1.29%
+  Side B | UnmarkedBoxAttackersPerMin   : 0.02
+  Side B | AvgTeamWidthMeters           : 29.7 m

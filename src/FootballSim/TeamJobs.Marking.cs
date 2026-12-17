@@ -153,7 +153,6 @@ public sealed partial class TeamJobCoordinator
 
             FootballerState? best = null;
             float bestScore = float.MinValue;
-            Vector3 anchor = MarkerAnchorFor(threatXZ, ownGoalXZ, attackDirX, profile);
             bool aheadOfBand = band.IsValid && threatXZ.X * attackDirX > (totalNonBackLine == 0 ? band.MaxProjX : band.ProjX);
 
             foreach (FootballerState player in available)
@@ -165,17 +164,13 @@ public sealed partial class TeamJobCoordinator
                 {
                     continue;
                 }
-                if (!CanMarkThreatInZone(player, threatXZ, ballXZ, formation, band, attackDirX, allowBandMaxForBackLineOnly: totalNonBackLine == 0))
+                if (!CanMarkThreatInZone(player, threatXZ, ballXZ, formation, band, attackDirX, allowBandMaxForBackLineOnly: totalNonBackLine == 0, holdOffsideLine: totalBackLine >= 3))
                     continue;
                 if (!CanPullBackLineForMarker(player, threatGoalDist, totalBackLine, totalCbs, backLineHolders, cbHolders, cbMarkersAssigned, recruitedFromHeld: false))
                     continue;
 
                 float distance = Vector2.Distance(new Vector2(player.Position.X, player.Position.Z), threatXZ);
-                float maxTravel = (player.Role is TacticalRole.CenterBack or TacticalRole.FullBack && threatGoalDist > 18f && aheadOfBand)
-                    ? 10.0f
-                    : (player.Role is TacticalRole.DefensiveMidfielder or TacticalRole.CentralMidfielder
-                        ? 24.0f
-                        : (player.Role == TacticalRole.Winger ? 24.0f : MaxAssignmentTravel(TacticalJob.Marker)));
+                float maxTravel = RoleDefensiveContract.MaxMarkerAssignTravel(player.Role, aheadOfBand, threatGoalDist);
                 if (distance > maxTravel) continue;
 
                 float score = RoleFit(TacticalJob.Marker, player.Role) * 1.2f - distance / 30f;
@@ -198,14 +193,12 @@ public sealed partial class TeamJobCoordinator
                     if (candidate.Team != team || !candidate.IsActiveOnPitch || !taken.Contains(candidate.Id) || candidate.Id == trapScreenId) continue;
                     if (!_assignments.TryGetValue(candidate.Id, out TeamJobAssignment prior)) continue;
                     if (prior.Job != TacticalJob.DefensiveLine) continue;
-                    if (!CanMarkThreatInZone(candidate, threatXZ, ballXZ, formation, band, attackDirX, allowBandMaxForBackLineOnly: totalNonBackLine == 0)) continue;
+                    if (!CanMarkThreatInZone(candidate, threatXZ, ballXZ, formation, band, attackDirX, allowBandMaxForBackLineOnly: totalNonBackLine == 0, holdOffsideLine: totalBackLine >= 3)) continue;
                     if (!CanPullBackLineForMarker(candidate, threatGoalDist, totalBackLine, totalCbs, backLineHolders, cbHolders, cbMarkersAssigned, recruitedFromHeld: true))
                         continue;
 
                     float distance = Vector2.Distance(new Vector2(candidate.Position.X, candidate.Position.Z), threatXZ);
-                    float maxTravel = (candidate.Role is TacticalRole.CenterBack or TacticalRole.FullBack && threatGoalDist > 18f && aheadOfBand)
-                        ? 10.0f
-                        : MaxAssignmentTravel(TacticalJob.Marker);
+                    float maxTravel = RoleDefensiveContract.MaxMarkerAssignTravel(candidate.Role, aheadOfBand, threatGoalDist);
                     if (distance > maxTravel) continue;
 
                     float score = RoleFit(TacticalJob.Marker, candidate.Role) * 1.2f - distance / 30f;
@@ -245,6 +238,7 @@ public sealed partial class TeamJobCoordinator
                 }
             }
 
+            Vector3 anchor = MarkerAnchorFor(threatXZ, ownGoalXZ, attackDirX, profile, best, band, ballXZ);
             Assign(best, TacticalJob.Marker, anchor, threat.PlayerId, $"Mark #{threat.PlayerId}", tick);
             taken.Add(best.Id);
             counts[TacticalJob.Marker] = counts.GetValueOrDefault(TacticalJob.Marker) + 1;
@@ -278,8 +272,21 @@ public sealed partial class TeamJobCoordinator
         TeamFormation formation,
         in DefensiveLineBand band,
         float attackDirX,
-        bool allowBandMaxForBackLineOnly = false)
+        bool allowBandMaxForBackLineOnly = false,
+        bool holdOffsideLine = false)
     {
+        if (holdOffsideLine &&
+            candidate.Role is TacticalRole.CenterBack or TacticalRole.FullBack &&
+            band.IsValid &&
+            ballXZ.X * attackDirX > band.ProjX - 2.0f &&
+            threatXZ.X * attackDirX < band.ProjX - 4.0f &&
+            threatXZ.X * attackDirX < candidate.Position.X * attackDirX - 1.5f)
+        {
+            Vector2 ownGoalXZ = new(-attackDirX * _pitch.HalfLength, 0f);
+            if (Vector2.Distance(threatXZ, ownGoalXZ) > DefensiveLineModel.OffsideLineOwnBoxEmergencyMeters)
+                return false;
+        }
+
         if (candidate.Role == TacticalRole.CenterBack)
         {
             float slotZ = formation.TryGetWorldAnchor(candidate.Id, attackDirX, out Vector3 worldAnchor)
@@ -316,9 +323,7 @@ public sealed partial class TeamJobCoordinator
 
         if (candidate.Role == TacticalRole.Winger &&
             formation.TryGetWorldAnchor(candidate.Id, attackDirX, out Vector3 wingerSlot) &&
-            MathF.Abs(wingerSlot.Z) > 5.0f &&
-            wingerSlot.Z * threatXZ.Y < 0f &&
-            MathF.Abs(threatXZ.Y) > 4.0f)
+            RoleDefensiveContract.IsOppositeFlank(wingerSlot.Z, threatXZ.Y, minTargetAbsZ: 4.0f))
         {
             return false;
         }
@@ -330,12 +335,28 @@ public sealed partial class TeamJobCoordinator
         Vector2 threatXZ,
         Vector2 ownGoalXZ,
         float attackDirX,
-        TeamTacticalProfile profile)
+        TeamTacticalProfile profile,
+        FootballerState marker,
+        in DefensiveLineBand band,
+        Vector2 ballXZ)
     {
         Vector2 goalSide = SimMath.SafeNormalize(ownGoalXZ - threatXZ, new Vector2(-attackDirX, 0f));
         float threatGoalDist = Vector2.Distance(threatXZ, ownGoalXZ);
         float standoff = DefensiveLineModel.MarkerStandoffMeters(profile, threatGoalDist);
-        return new Vector3(threatXZ.X + goalSide.X * standoff, 0f, threatXZ.Y + goalSide.Y * standoff);
+        Vector3 anchor = new(threatXZ.X + goalSide.X * standoff, 0f, threatXZ.Y + goalSide.Y * standoff);
+
+        if (marker.Role is TacticalRole.CenterBack or TacticalRole.FullBack &&
+            band.IsValid &&
+            threatGoalDist > DefensiveLineModel.OffsideLineOwnBoxEmergencyMeters &&
+            ballXZ.X * attackDirX > band.ProjX - 2.0f &&
+            marker.Position.X * attackDirX >= band.ProjX - 3.5f)
+        {
+            float minAnchorProj = band.ProjX - DefensiveLineModel.BackLineMarkerMaxBehindBandMeters;
+            if (anchor.X * attackDirX < minAnchorProj)
+                anchor = new Vector3(attackDirX * minAnchorProj, 0f, anchor.Z);
+        }
+
+        return anchor;
     }
 
     private static bool IsMarkerEligible(
@@ -345,6 +366,9 @@ public sealed partial class TeamJobCoordinator
         DefensiveLineBand band,
         float attackDirX)
     {
+        if (!RoleDefensiveContract.For(role).CanTakeMarker)
+            return false;
+
         if (role is TacticalRole.CenterBack or TacticalRole.FullBack or TacticalRole.DefensiveMidfielder)
             return true;
 
@@ -513,10 +537,7 @@ public sealed partial class TeamJobCoordinator
         }
 
         Vector2 threatXZ = threat.PositionXZ;
-        Vector2 goalSide = SimMath.SafeNormalize(ownGoalXZ - threatXZ, new Vector2(-attackDirX, 0f));
-        // A9.1: a handed-over marking job holds the same profile standoff as a fresh one.
-        float standoff = DefensiveLineModel.MarkerStandoffMeters(profile);
-        Vector3 anchor = new(threatXZ.X + goalSide.X * standoff, 0f, threatXZ.Y + goalSide.Y * standoff);
+        Vector3 anchor = MarkerAnchorFor(threatXZ, ownGoalXZ, attackDirX, profile, owner, band, ballXZ);
 
         Assign(owner, TacticalJob.Marker, anchor, threat.PlayerId,
             $"Mark #{threat.PlayerId} (handed over from #{incumbent.Id})", tick);

@@ -177,38 +177,38 @@ public sealed class CandidateGeneratorTests
     }
 
     [Fact]
-    public void BoxedInMidfieldTouchlineCarrier_WithNoViablePasses_OffersEscapeClearance()
+    public void BoxedInDefensiveHalfTouchlineCarrier_WithNoViablePasses_OffersBoundedEscapeClearance()
     {
-        // Carrier pinned on the midfield touchline (0, 31.5) by two close pressers blocking any forward
-        // ground/lofted pass. Escape clearance must be emitted and outscore ShieldBall/Dribble.
+        // Carrier pinned on the defensive-half touchline (-15, 31.5) by two close pressers blocking any forward
+        // ground/lofted pass. Escape clearance must be emitted with bounded utility (0.34..0.44) and turnover loss.
         var boxedObs = new FootballerObservation
         {
             SelfId = 8,
             SelfTeam = TeamId.Home,
             SelfRole = TacticalRole.Winger,
-            SelfPosition = new Vector3(0f, 0f, 31.5f),
+            SelfPosition = new Vector3(-15f, 0f, 31.5f),
             SelfVelocity = Vector3.Zero,
             SelfFacingXZ = new Vector2(1f, 0f),
             Stamina01 = 1f,
             AvailableToKick = true,
             ControlQuality01 = 1f,
-            PerceivedBallPosition = new Vector3(0.4f, 0f, 31.5f),
+            PerceivedBallPosition = new Vector3(-14.6f, 0f, 31.5f),
             PerceivedBallVelocity = Vector3.Zero,
             PossessingTeam = TeamId.Home,
             BallLastTouchedByPlayerId = 8,
             BallControlState = BallControlState.Controlled,
             BallControllingPlayerId = 8,
-            TacticalAnchorPosition = new Vector3(0f, 0f, 31.5f),
+            TacticalAnchorPosition = new Vector3(-15f, 0f, 31.5f),
             AttackingDirectionX = 1f,
             MatchTimeSeconds = 10f,
             CurrentMatchPhase = MatchPhase.FirstHalf,
             IsSetPieceTaker = false,
             VisiblePlayers = new List<PerceivedEntity>
             {
-                new(9, TeamId.Home, TacticalRole.Striker, new Vector3(16f, 0f, 29f), Vector3.Zero, 0.9f),
-                new(20, TeamId.Away, TacticalRole.FullBack, new Vector3(1.5f, 0f, 31.2f), Vector3.Zero, 0.9f),
-                new(21, TeamId.Away, TacticalRole.DefensiveMidfielder, new Vector3(2.8f, 0f, 29.2f), Vector3.Zero, 0.9f),
-                new(22, TeamId.Away, TacticalRole.CenterBack, new Vector3(15.5f, 0f, 29.0f), Vector3.Zero, 0.9f)
+                new(9, TeamId.Home, TacticalRole.Striker, new Vector3(1f, 0f, 29f), Vector3.Zero, 0.9f),
+                new(20, TeamId.Away, TacticalRole.FullBack, new Vector3(-13.5f, 0f, 31.2f), Vector3.Zero, 0.9f),
+                new(21, TeamId.Away, TacticalRole.DefensiveMidfielder, new Vector3(-12.2f, 0f, 29.2f), Vector3.Zero, 0.9f),
+                new(22, TeamId.Away, TacticalRole.CenterBack, new Vector3(0.5f, 0f, 29.0f), Vector3.Zero, 0.9f)
             },
             TeamProfile = TeamTacticalProfile.PossessionControl,
             SelfTendencies = new PlayerTendencies(),
@@ -224,15 +224,9 @@ public sealed class CandidateGeneratorTests
         Assert.True(clearance.TargetXZ.HasValue);
         Assert.True(pitch.HalfWidth - MathF.Abs(clearance.TargetXZ!.Value.Z) >= 3.0f - 1e-3f,
             $"escape clearance must stay >= 3 m inside touchline, aimed at z={clearance.TargetXZ.Value.Z:F2}");
-
-        foreach (UtilityCandidate c in boxedGen.Candidates)
-        {
-            if (c.Key.Kind is CandidateKind.Shield or CandidateKind.Dribble)
-            {
-                Assert.True(clearance.UtilityScore > c.UtilityScore,
-                    $"escape clearance ({clearance.UtilityScore:F3}) must outscore {c.ActionName} ({c.UtilityScore:F3})");
-            }
-        }
+        Assert.InRange(clearance.UtilityScore, 0.34f - 1e-4f, 0.44f + 1e-4f);
+        Assert.True(clearance.Terms.IsPresent && clearance.Terms.Loss > 0f,
+            $"boxed-in escape must carry a turnover loss term, got {clearance.Terms.Describe()}");
 
         // Unpressed midfield carrier must still generate NO clearance.
         FootballerObservation openObs = Observation(ballAtFeet: true);
@@ -242,7 +236,7 @@ public sealed class CandidateGeneratorTests
     }
 
     [Fact]
-    public void BoxedInMidfieldTouchlineCarrier_WithLowUtilityPass_StillOffersEscapeClearance()
+    public void BoxedInDefensiveHalfTouchlineCarrier_WithPlayablePass_SuppressesEscapeClearance()
     {
         var pitch = new PitchDimensions();
         FootballerObservation obs = new()
@@ -250,32 +244,32 @@ public sealed class CandidateGeneratorTests
             SelfId = 8,
             SelfTeam = TeamId.Home,
             SelfRole = TacticalRole.CentralMidfielder,
-            SelfPosition = new Vector3(0f, 0f, 31.5f),
+            SelfPosition = new Vector3(-15f, 0f, 31.5f),
             SelfVelocity = Vector3.Zero,
             SelfFacingXZ = new Vector2(1f, 0f),
             Stamina01 = 1f,
             AvailableToKick = true,
             ControlQuality01 = 1f,
-            PerceivedBallPosition = new Vector3(0.4f, 0f, 31.5f),
+            PerceivedBallPosition = new Vector3(-14.6f, 0f, 31.5f),
             PerceivedBallVelocity = Vector3.Zero,
             PossessingTeam = TeamId.Home,
             BallLastTouchedByPlayerId = 8,
             BallControlState = BallControlState.Controlled,
             BallControllingPlayerId = 8,
-            TacticalAnchorPosition = new Vector3(0f, 0f, 31.5f),
+            TacticalAnchorPosition = new Vector3(-15f, 0f, 31.5f),
             AttackingDirectionX = 1f,
             MatchTimeSeconds = 10f,
             CurrentMatchPhase = MatchPhase.FirstHalf,
             IsSetPieceTaker = false,
             VisiblePlayers = new List<PerceivedEntity>
             {
-                // Open backward recycle mate (clean lane, negative progress -> low utility in 0.05..0.45):
-                // Must NOT suppress ClearBall even though Pass.UtilityScore > 0.
-                new(5, TeamId.Home, TacticalRole.FullBack, new Vector3(-16f, 0f, 18f), Vector3.Zero, 0.9f),
-                new(9, TeamId.Home, TacticalRole.Striker, new Vector3(16f, 0f, 29f), Vector3.Zero, 0.9f),
-                new(20, TeamId.Away, TacticalRole.FullBack, new Vector3(1.5f, 0f, 31.2f), Vector3.Zero, 0.9f),
-                new(21, TeamId.Away, TacticalRole.DefensiveMidfielder, new Vector3(2.8f, 0f, 29.2f), Vector3.Zero, 0.9f),
-                new(22, TeamId.Away, TacticalRole.CenterBack, new Vector3(15.5f, 0f, 29.0f), Vector3.Zero, 0.9f)
+                // Open backward recycle mate (clean lane, utility >= ClearanceViablePassFloor = 0.22):
+                // Must suppress boxed-in escape ClearBall.
+                new(5, TeamId.Home, TacticalRole.FullBack, new Vector3(-31f, 0f, 18f), Vector3.Zero, 0.9f),
+                new(9, TeamId.Home, TacticalRole.Striker, new Vector3(1f, 0f, 29f), Vector3.Zero, 0.9f),
+                new(20, TeamId.Away, TacticalRole.FullBack, new Vector3(-13.5f, 0f, 31.2f), Vector3.Zero, 0.9f),
+                new(21, TeamId.Away, TacticalRole.DefensiveMidfielder, new Vector3(-12.2f, 0f, 29.2f), Vector3.Zero, 0.9f),
+                new(22, TeamId.Away, TacticalRole.CenterBack, new Vector3(0.5f, 0f, 29.0f), Vector3.Zero, 0.9f)
             },
             TeamProfile = TeamTacticalProfile.PossessionControl,
             SelfTendencies = new PlayerTendencies(),
@@ -285,19 +279,9 @@ public sealed class CandidateGeneratorTests
         var generator = new CandidateGenerator(pitch) { TimeOnBall = 0.8f };
         generator.GenerateOnBallCandidates(obs, new Vector3(pitch.HalfLength, 0f, 0f), 40f);
 
-        UtilityCandidate clearance = Assert.Single(generator.Candidates,
-            c => c.Key.Kind == CandidateKind.Clearance);
-        bool hasWeakPass = false;
-        foreach (UtilityCandidate c in generator.Candidates)
-        {
-            if (c.Key.Kind == CandidateKind.Pass && c.UtilityScore > 0f && c.UtilityScore < 0.55f)
-            {
-                hasWeakPass = true;
-            }
-        }
-        Assert.True(hasWeakPass, "fixture must contain a low-utility (< 0.55) pass that previously suppressed ClearBall");
-        Assert.True(clearance.UtilityScore >= 0.45f,
-            $"escape clearance ({clearance.UtilityScore:F3}) must coexist with weak pass options");
+        Assert.Contains(generator.Candidates,
+            c => c.Key.Kind == CandidateKind.Pass && c.UtilityScore >= 0.22f);
+        Assert.DoesNotContain(generator.Candidates, c => c.Key.Kind == CandidateKind.Clearance);
     }
 
     [Fact]
@@ -371,15 +355,15 @@ public sealed class CandidateGeneratorTests
         trailingGen.GenerateOnBallCandidates(trailingChaserObs, new Vector3(pitch.HalfLength, 0f, 0f), 40f);
         Assert.DoesNotContain(trailingGen.Candidates, c => c.Key.Kind == CandidateKind.Clearance);
 
-        // 4. Genuine boxed-in midfield touchline carrier aims inward (>= 4.5 m inside touchline) at <= 0.60 power.
+        // 4. Genuine boxed-in defensive-half touchline carrier aims inward (>= 4.5 m inside touchline) at <= 0.60 power.
         FootballerObservation boxedObs = WingObs(
-            new Vector3(0f, 0f, 31.5f),
+            new Vector3(-15f, 0f, 31.5f),
             new List<PerceivedEntity>
             {
-                new(9, TeamId.Home, TacticalRole.Striker, new Vector3(16f, 0f, 29f), Vector3.Zero, 0.9f),
-                new(20, TeamId.Away, TacticalRole.FullBack, new Vector3(1.5f, 0f, 31.2f), Vector3.Zero, 0.9f),
-                new(21, TeamId.Away, TacticalRole.DefensiveMidfielder, new Vector3(2.8f, 0f, 29.2f), Vector3.Zero, 0.9f),
-                new(22, TeamId.Away, TacticalRole.CenterBack, new Vector3(15.5f, 0f, 29.0f), Vector3.Zero, 0.9f)
+                new(9, TeamId.Home, TacticalRole.Striker, new Vector3(1f, 0f, 29f), Vector3.Zero, 0.9f),
+                new(20, TeamId.Away, TacticalRole.FullBack, new Vector3(-13.5f, 0f, 31.2f), Vector3.Zero, 0.9f),
+                new(21, TeamId.Away, TacticalRole.DefensiveMidfielder, new Vector3(-12.2f, 0f, 29.2f), Vector3.Zero, 0.9f),
+                new(22, TeamId.Away, TacticalRole.CenterBack, new Vector3(0.5f, 0f, 29.0f), Vector3.Zero, 0.9f)
             });
         var boxedGen = new CandidateGenerator(pitch) { TimeOnBall = 0.80f };
         boxedGen.GenerateOnBallCandidates(boxedObs, new Vector3(pitch.HalfLength, 0f, 0f), 40f);
@@ -435,7 +419,7 @@ public sealed class CandidateGeneratorTests
     }
 
     [Fact]
-    public void BoxedInMidfieldTouchlineCarrier_UsesLoftedChannelEscape_NotLongClearanceHoof()
+    public void BoxedInDefensiveHalfTouchlineCarrier_UsesLoftedChannelEscape_NotLongClearanceHoof()
     {
         var pitch = new PitchDimensions();
         var boxedObs = new FootballerObservation
@@ -443,29 +427,29 @@ public sealed class CandidateGeneratorTests
             SelfId = 8,
             SelfTeam = TeamId.Home,
             SelfRole = TacticalRole.Winger,
-            SelfPosition = new Vector3(0f, 0f, 31.5f),
+            SelfPosition = new Vector3(-15f, 0f, 31.5f),
             SelfVelocity = Vector3.Zero,
             SelfFacingXZ = new Vector2(1f, 0f),
             Stamina01 = 1f,
             AvailableToKick = true,
             ControlQuality01 = 1f,
-            PerceivedBallPosition = new Vector3(0.4f, 0f, 31.5f),
+            PerceivedBallPosition = new Vector3(-14.6f, 0f, 31.5f),
             PerceivedBallVelocity = Vector3.Zero,
             PossessingTeam = TeamId.Home,
             BallLastTouchedByPlayerId = 8,
             BallControlState = BallControlState.Controlled,
             BallControllingPlayerId = 8,
-            TacticalAnchorPosition = new Vector3(0f, 0f, 31.5f),
+            TacticalAnchorPosition = new Vector3(-15f, 0f, 31.5f),
             AttackingDirectionX = 1f,
             MatchTimeSeconds = 10f,
             CurrentMatchPhase = MatchPhase.FirstHalf,
             IsSetPieceTaker = false,
             VisiblePlayers = new List<PerceivedEntity>
             {
-                new(9, TeamId.Home, TacticalRole.Striker, new Vector3(16f, 0f, 29f), Vector3.Zero, 0.9f),
-                new(20, TeamId.Away, TacticalRole.FullBack, new Vector3(1.5f, 0f, 31.2f), Vector3.Zero, 0.9f),
-                new(21, TeamId.Away, TacticalRole.DefensiveMidfielder, new Vector3(2.8f, 0f, 29.2f), Vector3.Zero, 0.9f),
-                new(22, TeamId.Away, TacticalRole.CenterBack, new Vector3(15.5f, 0f, 29.0f), Vector3.Zero, 0.9f)
+                new(9, TeamId.Home, TacticalRole.Striker, new Vector3(1f, 0f, 29f), Vector3.Zero, 0.9f),
+                new(20, TeamId.Away, TacticalRole.FullBack, new Vector3(-13.5f, 0f, 31.2f), Vector3.Zero, 0.9f),
+                new(21, TeamId.Away, TacticalRole.DefensiveMidfielder, new Vector3(-12.2f, 0f, 29.2f), Vector3.Zero, 0.9f),
+                new(22, TeamId.Away, TacticalRole.CenterBack, new Vector3(0.5f, 0f, 29.0f), Vector3.Zero, 0.9f)
             },
             TeamProfile = TeamTacticalProfile.PossessionControl,
             SelfTendencies = new PlayerTendencies(),
@@ -516,5 +500,148 @@ public sealed class CandidateGeneratorTests
         UtilityCandidate ownClear = Assert.Single(ownThirdGen.Candidates, c => c.Key.Kind == CandidateKind.Clearance);
         Assert.Equal(KickIntentType.Clearance, ownClear.Command.KickType);
         Assert.Equal(0.85f, ownClear.Command.KickPower01, 2);
+    }
+
+    [Theory]
+    [InlineData(0f)]
+    [InlineData(10f)]
+    public void MidfieldTouchlineCarrier_WithSinglePresserAt2m_DoesNotEmitClearBall(float projX)
+    {
+        var pitch = new PitchDimensions();
+        var obs = new FootballerObservation
+        {
+            SelfId = 8,
+            SelfTeam = TeamId.Home,
+            SelfRole = TacticalRole.Winger,
+            SelfPosition = new Vector3(projX, 0f, 31.5f),
+            SelfVelocity = Vector3.Zero,
+            SelfFacingXZ = new Vector2(1f, 0f),
+            Stamina01 = 1f,
+            AvailableToKick = true,
+            ControlQuality01 = 1f,
+            PerceivedBallPosition = new Vector3(projX + 0.4f, 0f, 31.5f),
+            PerceivedBallVelocity = Vector3.Zero,
+            PossessingTeam = TeamId.Home,
+            BallLastTouchedByPlayerId = 8,
+            BallControlState = BallControlState.Controlled,
+            BallControllingPlayerId = 8,
+            TacticalAnchorPosition = new Vector3(projX, 0f, 31.5f),
+            AttackingDirectionX = 1f,
+            MatchTimeSeconds = 12f,
+            CurrentMatchPhase = MatchPhase.FirstHalf,
+            IsSetPieceTaker = false,
+            VisiblePlayers = new List<PerceivedEntity>
+            {
+                new(20, TeamId.Away, TacticalRole.FullBack, new Vector3(projX + 2.0f, 0f, 31.5f), Vector3.Zero, 0.9f)
+            },
+            TeamProfile = TeamTacticalProfile.PossessionControl,
+            SelfTendencies = new PlayerTendencies(),
+            SelfAttributes = new PlayerAttributes()
+        };
+
+        var gen = new CandidateGenerator(pitch) { TimeOnBall = 0.80f };
+        gen.GenerateOnBallCandidates(obs, new Vector3(pitch.HalfLength, 0f, 0f), 40f);
+
+        Assert.DoesNotContain(gen.Candidates, c => c.Key.Kind == CandidateKind.Clearance);
+    }
+
+    [Fact]
+    public void OwnThirdDefender_WithOpponentAt4_2mAndOpenPass_ChoosesPassNotClearance()
+    {
+        var pitch = new PitchDimensions();
+        var obs = new FootballerObservation
+        {
+            SelfId = 4,
+            SelfTeam = TeamId.Home,
+            SelfRole = TacticalRole.CenterBack,
+            SelfPosition = new Vector3(-30f, 0f, 8f),
+            SelfVelocity = Vector3.Zero,
+            SelfFacingXZ = new Vector2(1f, 0f),
+            Stamina01 = 1f,
+            AvailableToKick = true,
+            ControlQuality01 = 1f,
+            PerceivedBallPosition = new Vector3(-29.6f, 0f, 8f),
+            PerceivedBallVelocity = Vector3.Zero,
+            PossessingTeam = TeamId.Home,
+            BallLastTouchedByPlayerId = 4,
+            BallControlState = BallControlState.Controlled,
+            BallControllingPlayerId = 4,
+            TacticalAnchorPosition = new Vector3(-30f, 0f, 8f),
+            AttackingDirectionX = 1f,
+            MatchTimeSeconds = 12f,
+            CurrentMatchPhase = MatchPhase.FirstHalf,
+            IsSetPieceTaker = false,
+            VisiblePlayers = new List<PerceivedEntity>
+            {
+                new(6, TeamId.Home, TacticalRole.DefensiveMidfielder, new Vector3(-20f, 0f, 16f), Vector3.Zero, 0.9f),
+                new(20, TeamId.Away, TacticalRole.Striker, new Vector3(-25.8f, 0f, 8f), Vector3.Zero, 0.9f)
+            },
+            TeamProfile = TeamTacticalProfile.PossessionControl,
+            SelfTendencies = new PlayerTendencies(),
+            SelfAttributes = new PlayerAttributes()
+        };
+
+        var gen = new CandidateGenerator(pitch) { TimeOnBall = 0.80f };
+        gen.GenerateOnBallCandidates(obs, new Vector3(pitch.HalfLength, 0f, 0f), 40f);
+
+        Assert.DoesNotContain(gen.Candidates, c => c.Key.Kind == CandidateKind.Clearance);
+        UtilityCandidate best = gen.Candidates[0];
+        for (int i = 1; i < gen.Candidates.Count; i++)
+        {
+            if (gen.Candidates[i].UtilityScore > best.UtilityScore)
+                best = gen.Candidates[i];
+        }
+        Assert.Equal(CandidateKind.Pass, best.Key.Kind);
+    }
+
+    [Fact]
+    public void DeepOwnBoxDefender_UnderDoublePressAt1_8mWithNoViablePass_StillClearsOutOfDanger()
+    {
+        var pitch = new PitchDimensions();
+        var obs = new FootballerObservation
+        {
+            SelfId = 4,
+            SelfTeam = TeamId.Home,
+            SelfRole = TacticalRole.CenterBack,
+            SelfPosition = new Vector3(-42f, 0f, 4f),
+            SelfVelocity = Vector3.Zero,
+            SelfFacingXZ = new Vector2(1f, 0f),
+            Stamina01 = 1f,
+            AvailableToKick = true,
+            ControlQuality01 = 1f,
+            PerceivedBallPosition = new Vector3(-41.6f, 0f, 4f),
+            PerceivedBallVelocity = Vector3.Zero,
+            PossessingTeam = TeamId.Home,
+            BallLastTouchedByPlayerId = 4,
+            BallControlState = BallControlState.Controlled,
+            BallControllingPlayerId = 4,
+            TacticalAnchorPosition = new Vector3(-42f, 0f, 4f),
+            AttackingDirectionX = 1f,
+            MatchTimeSeconds = 12f,
+            CurrentMatchPhase = MatchPhase.FirstHalf,
+            IsSetPieceTaker = false,
+            VisiblePlayers = new List<PerceivedEntity>
+            {
+                new(20, TeamId.Away, TacticalRole.Striker, new Vector3(-40.2f, 0f, 4.0f), Vector3.Zero, 0.9f),
+                new(21, TeamId.Away, TacticalRole.Winger, new Vector3(-41.0f, 0f, 5.5f), Vector3.Zero, 0.9f)
+            },
+            TeamProfile = TeamTacticalProfile.PossessionControl,
+            SelfTendencies = new PlayerTendencies(),
+            SelfAttributes = new PlayerAttributes()
+        };
+
+        var gen = new CandidateGenerator(pitch) { TimeOnBall = 0.80f };
+        gen.GenerateOnBallCandidates(obs, new Vector3(pitch.HalfLength, 0f, 0f), 40f);
+
+        UtilityCandidate clearance = Assert.Single(gen.Candidates, c => c.Key.Kind == CandidateKind.Clearance);
+        Assert.Equal(KickIntentType.Clearance, clearance.Command.KickType);
+        Assert.Equal(0.85f, clearance.Command.KickPower01, 2);
+        UtilityCandidate best = gen.Candidates[0];
+        for (int i = 1; i < gen.Candidates.Count; i++)
+        {
+            if (gen.Candidates[i].UtilityScore > best.UtilityScore)
+                best = gen.Candidates[i];
+        }
+        Assert.Equal(CandidateKind.Clearance, best.Key.Kind);
     }
 }

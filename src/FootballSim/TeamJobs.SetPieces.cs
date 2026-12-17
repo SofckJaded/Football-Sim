@@ -889,11 +889,12 @@ public sealed partial class TeamJobCoordinator
             }
 
             float sideDir = p.Team == TeamId.Home ? -homeAttackDirX : homeAttackDirX;
+            float playerAttackDirX = -sideDir;
             int slotShirt = p.ShirtNumber >= 1 && p.ShirtNumber <= teamSize ? p.ShirtNumber : localSlot;
             var (_, normX, normZ) = TeamTacticalCoordinator.GetFormationRoleAndSlot(slotShirt, teamSize);
 
             float halfX = sideDir * ((1.0f - (normX + 1.0f) * 0.42f) * (_pitch.HalfLength * 0.85f));
-            float z = normZ * (_pitch.HalfWidth * 0.72f);
+            float z = playerAttackDirX * normZ * (_pitch.HalfWidth * 0.72f);
 
             if (p.Team != kickoffTeam)
             {

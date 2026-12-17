@@ -56,7 +56,7 @@ public sealed class TeamTacticalCoordinator
     /// line (1/3, 35 m from goal) is close enough that starting at it moved the block for every ball that had
     /// only just crossed halfway. The progression is full on the opponent's goal line.
     /// </summary>
-    private const float FinalThirdNormX = 0.4f;
+    private const float FinalThirdNormX = 0.26f;
 
     /// <summary>
     /// AIB-3: the shortest planar gap two outfield formation anchors may hold, in metres. The shape is a set of
@@ -611,20 +611,22 @@ public sealed class TeamTacticalCoordinator
             ballLateralShift = Math.Clamp(ballLateralShift, -maxShift, maxShift);
         }
 
-        float worldZ = baseNormZ * _pitch.HalfWidth * widthScale + ballLateralShift;
-        if (!attacking && MathF.Abs(slot.NormZ) > 0.05f)
+        float worldBaseNormZ = baseNormZ * attackDirX;
+        float worldZ = worldBaseNormZ * _pitch.HalfWidth * widthScale + ballLateralShift;
+        if (!attacking && MathF.Abs(worldBaseNormZ) > 0.05f)
         {
             if (slot.Role == TacticalRole.FullBack)
             {
-                worldZ = slot.NormZ > 0f
+                worldZ = worldBaseNormZ > 0f
                     ? MathF.Max(worldZ, 4.0f)
                     : MathF.Min(worldZ, -4.0f);
             }
             else if (slot.Role == TacticalRole.Winger)
             {
-                worldZ = slot.NormZ > 0f
-                    ? MathF.Max(worldZ, 2.0f)
-                    : MathF.Min(worldZ, -2.0f);
+                float wingerMinAbsZ = ballNormX <= -(1f / 3f) ? 4.0f : 5.5f;
+                worldZ = worldBaseNormZ > 0f
+                    ? MathF.Max(worldZ, wingerMinAbsZ)
+                    : MathF.Min(worldZ, -wingerMinAbsZ);
             }
         }
 
@@ -643,8 +645,8 @@ public sealed class TeamTacticalCoordinator
     /// </summary>
     private static float FinalThirdProgressionFor(TacticalRole role) => role switch
     {
-        TacticalRole.Striker => 5.0f,
-        TacticalRole.Winger => 8.0f,
+        TacticalRole.Striker => 7.5f,
+        TacticalRole.Winger => 10.0f,
         TacticalRole.CentralMidfielder => 13.0f,
         TacticalRole.FullBack => 8.0f,
         TacticalRole.DefensiveMidfielder => 8.5f,
@@ -656,29 +658,15 @@ public sealed class TeamTacticalCoordinator
     /// AI77: defending longitudinal station offset by role so front and midfield lines stay compactly
     /// connected to the back four even in mid-block without lifting the back four upfield.
     /// </summary>
-    private static float DefendingRoleOffsetFor(TacticalRole role) => role switch
-    {
-        TacticalRole.Striker => -19.5f,
-        TacticalRole.Winger => -12.0f,
-        TacticalRole.CentralMidfielder => -8.0f,
-        TacticalRole.DefensiveMidfielder => -5.5f,
-        _ => -4.0f
-    };
+    private static float DefendingRoleOffsetFor(TacticalRole role) =>
+        RoleDefensiveContract.DefendingRoleOffsetFor(role);
 
     /// <summary>
     /// Phase 2 (D1): symmetric own-third collapse when defending, pulling midfielders and wingers
     /// back around Zone 14 / the penalty box edge instead of leaving them stranded near halfway.
     /// </summary>
-    private static float OwnThirdCollapseFor(TacticalRole role) => role switch
-    {
-        TacticalRole.Winger => -16.5f,
-        TacticalRole.CentralMidfielder => -14.5f,
-        TacticalRole.DefensiveMidfielder => -10.5f,
-        TacticalRole.FullBack => -7.5f,
-        TacticalRole.CenterBack => -5.5f,
-        TacticalRole.Striker => -15.5f,
-        _ => -6.0f
-    };
+    private static float OwnThirdCollapseFor(TacticalRole role) =>
+        RoleDefensiveContract.OwnThirdCollapseFor(role);
 
     /// <summary>
     /// The keeper's own line. He steps up with the side he plays behind, but never during a

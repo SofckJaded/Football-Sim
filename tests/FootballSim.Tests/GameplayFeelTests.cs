@@ -578,7 +578,13 @@ public class GameplayFeelTests
         Assert.True(dynamicClearance > 0.30f,
             $"the projection must not swallow the whole lane either: {dynamicClearance:F2}");
 
-        Assert.DoesNotContain(ai.LastCandidates, IsGroundPass);
+        // ai88: the closed straight lane to feet is abandoned; any surviving ground through-ball must route
+        // well off the closed z = 0 corridor into open diagonal space.
+        Assert.DoesNotContain(ai.LastCandidates, c => c.Command.KickType == KickIntentType.GroundPass);
+        Assert.All(
+            ai.LastCandidates.Where(c => c.Command.KickType == KickIntentType.ThroughPass),
+            c => Assert.True(c.TargetXZ.HasValue && MathF.Abs(c.TargetXZ.Value.Z) >= 4.0f,
+                $"through-ball must route clear of the closed z=0 lane, got z={c.TargetXZ?.Z:F2}"));
     }
 
     /// <summary>

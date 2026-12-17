@@ -21,9 +21,9 @@ public sealed partial class CandidateGenerator
     ///
     /// <b>When.</b> The receiver must be a non-keeper in the middle or attacking third (attack-relative
     /// projection from the team's own third boundary, <c>mateProjX &gt;= -HalfLength / 3</c>), with no
-    /// <i>live</i> run advertisement <b>or</b> not already sprinting — a live advertisement on a sprinting
-    /// runner is served by the promised <c>ToRun</c> ball, while a receiver who has stopped is exactly who
-    /// this pass is for.
+    /// surviving ground <c>ToRun</c> serving a live forward <see cref="RunKind.InBehind"/> advertisement —
+    /// when that promised <c>ToRun</c> already succeeded it serves the runner, while a stopped receiver or
+    /// one whose advertised run was rejected is served by this probe.
     ///
     /// <b>Where.</b> Two probes only (14 m then 8 m ahead along the attack axis, keeping his lane), each
     /// clamped 3 m inside every pitch line and onside to <c>offsideLineProjX - OffsideTactics.MarginMeters</c>.
@@ -83,12 +83,14 @@ public sealed partial class CandidateGenerator
         out PassOption option,
         out bool hasLobCandidate,
         out Vector2 lobTargetXZ,
-        out PassArrivalPromise lobPromise)
+        out PassArrivalPromise lobPromise,
+        out bool anyProbeLaneBlocked)
     {
         option = default;
         hasLobCandidate = false;
         lobTargetXZ = default;
         lobPromise = default;
+        anyProbeLaneBlocked = false;
 
         // Feasibility mirrors IsPassTargetEligible; kept explicit so a later caller cannot feed the probe an
         // opponent or a keeper.
@@ -116,9 +118,9 @@ public sealed partial class CandidateGenerator
             advertisement.MeetTick > obs.Tick &&
             advertisement.Kind == RunKind.InBehind &&
             (advertisement.MeetXZ.X - mateXZ.X) * obs.AttackingDirectionX >= SpaceProbeMinForwardMeters;
-        // A committed, already-sprinting forward depth runner whose ground ToRun survived is served by
-        // that promised ToRun ball; if the ground ToRun was rejected, still probe space (ai81).
-        if (hasForwardDepthAdvert && groundRunSucceeded && mateSpeed >= MinUncommittedRunSpeed) return false;
+        // A forward depth runner whose advertised ground ToRun survived is served by that promised
+        // ToRun ball; if the ground ToRun was rejected, still probe space (ai81).
+        if (hasForwardDepthAdvert && groundRunSucceeded) return false;
 
         // ai67: when the initiator is actively running into a frozen OneTwo ReturnXZ, suppress the
         // ToSpace probe so it cannot steal the pass past ReturnXZ.
@@ -134,33 +136,53 @@ public sealed partial class CandidateGenerator
         float ballProjX = ballXZ.X * obs.AttackingDirectionX;
         float forwardSpeed = mateVelocityXZ.X * obs.AttackingDirectionX;
 
-        // ai81 (Batch 4.2): bounded, allocation-free multi-geometry space probe set (up to 5 probes):
-        //   1) Straight far (+14 m)
-        //   2) Straight near (+8 m)
-        //   3) Diagonal channel (+10 m, ±4.5 m toward the freer side) when receiver is near/ahead of ball
-        //   4) Pocket slip-pass (+5.5 m) in the attacking third, near the defensive line, or in forward motion
-        //   5) Runner-momentum (+11 m along velocity) or high-line counter (+18 m behind a high line)
-        Span<Vector2> probes = stackalloc Vector2[5];
+        // ai81/ai88: bounded, allocation-free multi-geometry space probe set (up to 8 deduplicated probes):
+        //   1) Straight far (+14 m) and near (+8 m)
+        //   2) Both diagonal sides (+10 m, ±4.5 m) so lane-openness decides rather than pre-pruning one side
+        //   3) Inward half-space channel (+12 m, 8.5 m inward) for wide receivers (|z| >= 14 m)
+        //   4) Screened-lane splitting probe (+8 m, ±7.5 m) for central/half-space receivers whose direct lane is screened
+        //   5) Pocket slip-pass (+5.5 m), runner-momentum (+11 m), or high-line counter (+18 m)
+        Span<Vector2> probes = stackalloc Vector2[8];
         int probeCount = 0;
 
         float clampedMateZ = Math.Clamp(mateXZ.Y, -laneMarginZ, laneMarginZ);
-        probes[probeCount++] = new Vector2(mateXZ.X + obs.AttackingDirectionX * SpaceProbeFarMeters, clampedMateZ);
-        probes[probeCount++] = new Vector2(mateXZ.X + obs.AttackingDirectionX * SpaceProbeNearMeters, clampedMateZ);
+        TryAddSpaceProbe(probes, ref probeCount, new Vector2(mateXZ.X + obs.AttackingDirectionX * SpaceProbeFarMeters, clampedMateZ));
+        TryAddSpaceProbe(probes, ref probeCount, new Vector2(mateXZ.X + obs.AttackingDirectionX * SpaceProbeNearMeters, clampedMateZ));
 
-        if (mateProjX >= ballProjX - 2.0f &&
-            (mateProjX >= 18f || offsideLineProjX - mateProjX <= 18f || mateSpeed >= 2.0f))
+        if (mateProjX >= ballProjX - 4.0f &&
+            (mateProjX >= -10f || offsideLineProjX - mateProjX <= 22f || mateSpeed >= 1.5f))
         {
             float diagX = mateXZ.X + obs.AttackingDirectionX * SpaceProbeDiagonalForwardMeters;
             Vector2 diagPos = new(diagX, Math.Clamp(mateXZ.Y + SpaceProbeDiagonalLateralMeters, -laneMarginZ, laneMarginZ));
             Vector2 diagNeg = new(diagX, Math.Clamp(mateXZ.Y - SpaceProbeDiagonalLateralMeters, -laneMarginZ, laneMarginZ));
-            float freePos = EvaluateSpaceFreedom(diagPos, obs.VisiblePlayers, obs.SelfTeam);
-            float freeNeg = EvaluateSpaceFreedom(diagNeg, obs.VisiblePlayers, obs.SelfTeam);
-            probes[probeCount++] = freePos >= freeNeg ? diagPos : diagNeg;
+            TryAddSpaceProbe(probes, ref probeCount, diagPos);
+            TryAddSpaceProbe(probes, ref probeCount, diagNeg);
+        }
+
+        if (MathF.Abs(mateXZ.Y) >= SpaceProbeWideMinLateralMeters && mateProjX >= -5f)
+        {
+            Vector2 inwardProbe = new(
+                mateXZ.X + obs.AttackingDirectionX * SpaceProbeInwardForwardMeters,
+                Math.Clamp(mateXZ.Y - MathF.Sign(mateXZ.Y) * SpaceProbeInwardLateralMeters, -laneMarginZ, laneMarginZ));
+            TryAddSpaceProbe(probes, ref probeCount, inwardProbe);
+        }
+
+        if (MathF.Abs(mateXZ.Y) < 18f &&
+            EvaluateLaneClearance(ballXZ, mateXZ, obs.VisiblePlayers, obs.SelfTeam, chargeUncertainty: true) < 0.70f)
+        {
+            float splitX = mateXZ.X + obs.AttackingDirectionX * SpaceProbeNearMeters;
+            Vector2 splitPos = new(splitX, Math.Clamp(mateXZ.Y + 7.5f, -laneMarginZ, laneMarginZ));
+            Vector2 splitNeg = new(splitX, Math.Clamp(mateXZ.Y - 7.5f, -laneMarginZ, laneMarginZ));
+            float scorePos = EvaluateLaneClearance(ballXZ, splitPos, obs.VisiblePlayers, obs.SelfTeam, chargeUncertainty: true)
+                             + 0.5f * EvaluateSpaceFreedom(splitPos, obs.VisiblePlayers, obs.SelfTeam);
+            float scoreNeg = EvaluateLaneClearance(ballXZ, splitNeg, obs.VisiblePlayers, obs.SelfTeam, chargeUncertainty: true)
+                             + 0.5f * EvaluateSpaceFreedom(splitNeg, obs.VisiblePlayers, obs.SelfTeam);
+            TryAddSpaceProbe(probes, ref probeCount, scorePos >= scoreNeg ? splitPos : splitNeg);
         }
 
         if (mateProjX <= 30f && (mateProjX >= 18f || offsideLineProjX - mateProjX <= 12f))
         {
-            probes[probeCount++] = new Vector2(mateXZ.X + obs.AttackingDirectionX * SpaceProbePocketMeters, clampedMateZ);
+            TryAddSpaceProbe(probes, ref probeCount, new Vector2(mateXZ.X + obs.AttackingDirectionX * SpaceProbePocketMeters, clampedMateZ));
         }
 
         if (mateSpeed >= 3.0f && forwardSpeed / mateSpeed >= 0.50f)
@@ -168,13 +190,12 @@ public sealed partial class CandidateGenerator
             Vector2 velDir = mateVelocityXZ / mateSpeed;
             Vector2 momProbe = mateXZ + velDir * 11.0f;
             momProbe.Y = Math.Clamp(momProbe.Y, -laneMarginZ, laneMarginZ);
-            if (Vector2.Distance(momProbe, probes[0]) >= 2.0f && Vector2.Distance(momProbe, probes[1]) >= 2.0f)
-                probes[probeCount++] = momProbe;
+            TryAddSpaceProbe(probes, ref probeCount, momProbe);
         }
         else if (offsideLineProjX < 25f && mateProjX >= 0f && mateProjX >= offsideLineProjX - 10f &&
                  mateProjX >= ballProjX - 2.0f)
         {
-            probes[probeCount++] = new Vector2(mateXZ.X + obs.AttackingDirectionX * 18.0f, clampedMateZ);
+            TryAddSpaceProbe(probes, ref probeCount, new Vector2(mateXZ.X + obs.AttackingDirectionX * 18.0f, clampedMateZ));
         }
 
         bool hasBest = false;
@@ -351,7 +372,7 @@ public sealed partial class CandidateGenerator
                         if (probePlan.FlightTimeSeconds < receiverReach.Seconds - 0.15f &&
                             chosenRolledPastMeters > 2.0f)
                         {
-                            Reject(mate.PlayerId, RejectionLaneBlocked);
+                            anyProbeLaneBlocked = true;
                             continue;
                         }
                     }
@@ -364,6 +385,17 @@ public sealed partial class CandidateGenerator
                     }
                 }
             }
+
+            // ai88: filter lane-blocked ground probes inside the loop so a blocked +14 m straight probe never
+            // beats an open diagonal or inward half-space channel probe (lobTargetXZ is already seeded above).
+            if (_passSuccess.IsLaneBlocked(probePlan, obs))
+            {
+                anyProbeLaneBlocked = true;
+                continue;
+            }
+
+            float laneClearance = EvaluateLaneClearance(
+                ballXZ, spaceXZ, obs.VisiblePlayers, obs.SelfTeam, chargeUncertainty: true);
 
             var promise = new PassArrivalPromise(
                 spaceXZ,
@@ -387,16 +419,19 @@ public sealed partial class CandidateGenerator
                 // AUD-P2: a ball into space is scored on where it is aimed, not on the receiver's feet.
                 ProgressFromTarget: true);
 
-            // ai79 2.3: compare near vs far probes; penalize large roll-past (> 1.5 m) when a defender is
-            // within 12 m of spaceXZ and thin race margin (< 0.55 s) so a clean 8 m ball in stride beats a
-            // 14 m overhit rolling toward a CB, while open-grass far probes keep their depth edge.
+            // ai79 2.3 / ai88: rank playable ground probes by depth, corridor openness, and landing space
+            // while penalizing large roll-past near defenders and thin race margins.
             float rollPenalty = chosenRolledPastMeters > 1.5f && nearestOpponentMeters < 12f
                 ? 0.20f * (chosenRolledPastMeters - 1.5f)
                 : 0f;
             float marginPenalty = raceMarginSeconds < 0.55f
                 ? 0.22f * (0.55f - raceMarginSeconds) / MathF.Max(0.05f, 0.55f - SpaceRaceMarginSeconds)
                 : 0f;
-            float quality = forwardGain * 0.05f - rollPenalty - marginPenalty;
+            float quality = forwardGain * 0.05f
+                            + laneClearance * 0.35f
+                            + freedom01 * 0.15f
+                            - rollPenalty
+                            - marginPenalty;
 
             if (!hasBest || quality > bestQuality)
             {
@@ -412,7 +447,22 @@ public sealed partial class CandidateGenerator
             return true;
         }
 
+        if (anyProbeLaneBlocked)
+            Reject(mate.PlayerId, RejectionLaneBlocked);
+
         return false;
+    }
+
+    private static void TryAddSpaceProbe(Span<Vector2> probes, ref int probeCount, Vector2 candidate)
+    {
+        if (probeCount >= probes.Length) return;
+        const float minSepSq = 2.0f * 2.0f;
+        for (int i = 0; i < probeCount; i++)
+        {
+            if (Vector2.DistanceSquared(probes[i], candidate) < minSepSq)
+                return;
+        }
+        probes[probeCount++] = candidate;
     }
 
     private bool CheckSpaceBallCatchable(

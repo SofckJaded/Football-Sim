@@ -89,6 +89,7 @@ public sealed partial class CandidateGenerator : IAiStateResettable
     private float _shotCooldown;
     private float _timeOnBall;
     private float _currentOffsideLineProjX;
+    private bool _carrierUnderHeavyPressure;
 
     public CandidateGenerator(
         PitchDimensions pitch,
@@ -178,6 +179,14 @@ public sealed partial class CandidateGenerator : IAiStateResettable
     /// </summary>
     public bool CarrierSurrounded { get; private set; }
 
+    /// <summary>
+    /// ai88: true when the carrier is surrounded, or under imminent contact with a second visible opponent
+    /// within 4.0 m who is already within 3.6 m or closing within 0.85 s. Rebalances <c>ShieldBall</c>
+    /// hold-up and breaks shield commitment against open release passes without changing single-defender
+    /// <c>ManOn</c> behavior.
+    /// </summary>
+    public bool CarrierUnderDoublePress { get; private set; }
+
     /// <summary>Seconds the current player has been on the ball; set by the controller each decision.</summary>
     public float TimeOnBall { set => _timeOnBall = value; }
 
@@ -203,6 +212,8 @@ public sealed partial class CandidateGenerator : IAiStateResettable
         _lastSwitchOpportunity = default;
         CarrierUnderImminentContact = false;
         CarrierSurrounded = false;
+        CarrierUnderDoublePress = false;
+        _carrierUnderHeavyPressure = false;
     }
 
     /// <summary>
@@ -235,6 +246,9 @@ public sealed partial class CandidateGenerator : IAiStateResettable
         _hasLastCarryDirection = false;
         _lastCarryDirection = Vector2.Zero;
         CarrierUnderImminentContact = false;
+        CarrierSurrounded = false;
+        CarrierUnderDoublePress = false;
+        _carrierUnderHeavyPressure = false;
         // A run chosen before a restart attacks a passage of play that has ended (A1.5/A5.2).
         _runs.Reset();
     }
@@ -346,9 +360,12 @@ public sealed partial class CandidateGenerator : IAiStateResettable
         bool underHeavyPressure = nearestOppDist < EmergencyPassStaticMeters ||
                                   (opponentArrivalSeconds >= 0f &&
                                    opponentArrivalSeconds < EmergencyPassArrivalSeconds);
+        _carrierUnderHeavyPressure = underHeavyPressure;
         CarrierUnderImminentContact = nearestOppDist <= 2.25f ||
                                       (opponentArrivalSeconds >= 0f && opponentArrivalSeconds <= 0.45f);
         CarrierSurrounded = CountOpponentsWithin(obs, selfXZ, 2.6f) >= 2;
+        CarrierUnderDoublePress = CarrierSurrounded ||
+                                  (CarrierUnderImminentContact && IsCarrierUnderDoublePress(obs, selfXZ));
 
         AddShotCandidate(obs, distToGoal, oppGoalCenter);
         AddPassCandidates(obs, ballXZ, selfXZ, offsideLineProjX, underHeavyPressure);
@@ -393,88 +410,17 @@ public sealed partial class CandidateGenerator : IAiStateResettable
     private void AddShotCandidate(in FootballerObservation obs, float distToGoal, Vector3 oppGoalCenter)
     {
         if (distToGoal >= ActionValueScale.ShotRangeMeters) return;
-        // A9.6d: the body is still recovering from the last strike — the rebound of a parry (which comes
-        // straight back at the shooter) is not a second shot.
-        if (_shotCooldown > 0f) return;
+        // A9.6d / ai89 Phase 2: allow immediate close-range rebound strikes inside 12 m once half of the
+        // recovery window has elapsed, while still preventing zero-tick double-strikes on the same contact.
+        float effectiveShotCooldown = distToGoal <= 12.0f
+            ? _shotCooldown - ShotRecoverySeconds * 0.5f
+            : _shotCooldown;
+        if (effectiveShotCooldown > 0f) return;
 
         PlayerTendencies tendencies = obs.SelfTendencies;
         Vector2 selfXZ = new(obs.SelfPosition.X, obs.SelfPosition.Z);
 
-        // A9.6d: how much goal the shooter can actually see. A shot from the byline subtends a sliver; the
-        // same distance centrally sees the whole mouth. The execution layer prices the physical launch but
-        // cannot know this geometry, so the value must.
-        float goalMouthAngle = GoalMouthAngleDegrees(selfXZ, oppGoalCenter);
-
-        // AIB-07a: find the one perceived goalkeeper the finish is measured against. One index loop, nearest
-        // to the goal centre, lowest player id on an exact tie so the choice cannot depend on the perception
-        // list's order. This is perception data only: the believed position's Z, the sighting's uncertainty
-        // and the scouted sprint band. Nothing reads the live attributes or treats velocity as a dive.
-        bool keeperVisible = false;
-        int keeperId = int.MaxValue;
-        float keeperZ = 0f;
-        float keeperReach = 0f;
-        float nearestKeeperGoalDistance = float.PositiveInfinity;
-        Vector2 goalCentreXZ = new(oppGoalCenter.X, oppGoalCenter.Z);
-        for (int index = 0; index < obs.VisiblePlayers.Count; index++)
-        {
-            PerceivedEntity entity = obs.VisiblePlayers[index];
-            if (entity.Team == obs.SelfTeam) continue;
-            if (entity.Role != TacticalRole.Goalkeeper) continue;
-
-            Vector2 keeperXZ = new(entity.EstimatedPosition.X, entity.EstimatedPosition.Z);
-            float goalDistance = Vector2.Distance(keeperXZ, goalCentreXZ);
-            if (keeperVisible && (goalDistance > nearestKeeperGoalDistance ||
-                                  (goalDistance == nearestKeeperGoalDistance && entity.PlayerId > keeperId)))
-            {
-                continue;
-            }
-
-            keeperVisible = true;
-            keeperId = entity.PlayerId;
-            nearestKeeperGoalDistance = goalDistance;
-            keeperZ = keeperXZ.Y;
-
-            // Flight of a placed shot to the goal line, the keeper's scouted sprint band converted to lateral
-            // dive distance over that flight (capped), plus the bounded doubt in where the sighting puts him.
-            float flightSeconds = distToGoal / ActionValueScale.KeeperShotTravelMetersPerSecond;
-            float lateralReach = MathF.Min(
-                entity.Capability.MaxSprintSpeed * ActionValueScale.KeeperLateralDiveShare * flightSeconds,
-                ActionValueScale.KeeperLateralDiveMaxMeters);
-            float uncertainty = MathF.Max(0f, entity.PositionUncertaintyMeters);
-            keeperReach = lateralReach + MathF.Min(uncertainty, ActionValueScale.KeeperUncertaintyCapMeters);
-        }
-
-        // AIB-05: evaluate all three finishes and keep the clearest. The lane is measured on outfield
-        // players only: the keeper is the AIB-07a coverage term below, and the conversion curve's own save
-        // risk is not priced here, so counting him as an outfield lane blocker too would be a duplicate.
-        float cornerZ = _pitch.HalfGoalWidth - ShotCornerInsetMeters;
-        // AIB-07a: the tie-break order prefers the far post on (near-)ties — the corner on the opposite side
-        // of the goal from the shooter. With index 0 first and a strict `>`, an exact tie (no keeper in the
-        // picture, or two equally covered corners) keeps the far post; a central carrier (selfZ == 0) keeps
-        // -cornerZ, the old deterministic default. That is also why a short-flight shot picks the far corner
-        // without a distance constant: over a few metres of flight the keeper cannot cover either corner, so
-        // the tie resolves to the far one.
-        float farPostZ = selfXZ.Y >= 0f ? -cornerZ : cornerZ;
-        float bestShotValue = float.NegativeInfinity;
-        Vector3 shotTarget = new(oppGoalCenter.X, 1.0f, 0f);
-        for (int index = 0; index < 3; index++)
-        {
-            float targetZ = index switch { 0 => farPostZ, 1 => 0f, _ => -farPostZ };
-            Vector3 target = new(oppGoalCenter.X, 1.0f, targetZ);
-            float laneClearance = EvaluateLaneClearance(
-                selfXZ, new Vector2(target.X, target.Z), obs.VisiblePlayers, obs.SelfTeam,
-                excludeGoalkeeper: true);
-            float value = ActionValueScale.ShotValue(distToGoal, laneClearance, goalMouthAngle);
-            // AIB-07a: one keeper term, paid once and inside the gain — the expected-value reduction for the
-            // share of this target the keeper's reach covers.
-            if (keeperVisible)
-                value -= ActionValueScale.KeeperCoveragePenalty * KeeperCoverage01(targetZ, keeperZ, keeperReach);
-            if (value > bestShotValue)
-            {
-                bestShotValue = value;
-                shotTarget = target;
-            }
-        }
+        EvaluateBestShotTarget(obs, selfXZ, distToGoal, oppGoalCenter, out Vector3 shotTarget, out float bestShotValue);
 
         // L9: SafeNormalize, not a raw Normalize — a shooter standing exactly on the aim point would otherwise
         // put a NaN direction into the command (measure-zero, but every other aim in this file is guarded).
@@ -484,6 +430,10 @@ public sealed partial class CandidateGenerator : IAiStateResettable
 
         // Shooting appetite: a striker (0.85) pulls the trigger where a defender (0.20) lays it off.
         float shotPreference = (tendencies.ShootingAppetite01 - PlayerTendencyBaselines.ShootingAppetite) * 0.40f;
+        // ai89 Phase 2: inside 11.5 m of goal, never penalise low-appetite roles for finishing high-percentage
+        // chances or open-net rebounds.
+        if (distToGoal <= 11.5f && shotPreference < 0f)
+            shotPreference = 0f;
         // Risk tolerance: the more risk-tolerant player takes on the low-percentage shot from range.
         if (distToGoal > 17.0f)
             shotPreference += (tendencies.RiskTolerance01 - PlayerTendencyBaselines.RiskTolerance) * 0.30f;
@@ -506,6 +456,95 @@ public sealed partial class CandidateGenerator : IAiStateResettable
             // so the trace stays utility = gain + preference exactly.
             Terms = new ValueTerms(1f, bestShotValue, 0f, shotPreference)
         });
+    }
+
+    /// <summary>
+    /// Evaluates the three goal targets (far post, centre, near post) from <paramref name="shooterXZ"/> with
+    /// outfield-only lane clearance and perception-only goalkeeper depth/lateral coverage (AIB-07a, ai89 Phase 2).
+    /// Shared by <see cref="AddShotCandidate"/> and first-time rebound shots in <see cref="AddReceptionCandidates"/>.
+    /// </summary>
+    private void EvaluateBestShotTarget(
+        in FootballerObservation obs,
+        Vector2 shooterXZ,
+        float distToGoal,
+        Vector3 oppGoalCenter,
+        out Vector3 shotTarget,
+        out float bestShotValue)
+    {
+        float goalMouthAngle = GoalMouthAngleDegrees(shooterXZ, oppGoalCenter);
+
+        // AIB-07a / ai89 Phase 2: find the one perceived goalkeeper nearest to the goal centre (lowest player id
+        // on tie). Only treat the keeper as covering the goal if he is goal-side of the shooter and within 9 m
+        // of the goal centre; if a perceived keeper is clearly stranded out of position, grant open-goal value.
+        bool anyKeeperSeen = false;
+        bool keeperCoveringGoal = false;
+        int keeperId = int.MaxValue;
+        float keeperZ = 0f;
+        float keeperReach = 0f;
+        float nearestKeeperGoalDistance = float.PositiveInfinity;
+        Vector2 goalCentreXZ = new(oppGoalCenter.X, oppGoalCenter.Z);
+        float shooterGoalDepth = (oppGoalCenter.X - shooterXZ.X) * obs.AttackingDirectionX;
+
+        for (int index = 0; index < obs.VisiblePlayers.Count; index++)
+        {
+            PerceivedEntity entity = obs.VisiblePlayers[index];
+            if (entity.Team == obs.SelfTeam) continue;
+            if (entity.Role != TacticalRole.Goalkeeper) continue;
+
+            Vector2 keeperXZ = new(entity.EstimatedPosition.X, entity.EstimatedPosition.Z);
+            float goalDistance = Vector2.Distance(keeperXZ, goalCentreXZ);
+            if (anyKeeperSeen && (goalDistance > nearestKeeperGoalDistance ||
+                                  (goalDistance == nearestKeeperGoalDistance && entity.PlayerId > keeperId)))
+            {
+                continue;
+            }
+
+            anyKeeperSeen = true;
+            keeperId = entity.PlayerId;
+            nearestKeeperGoalDistance = goalDistance;
+            keeperZ = keeperXZ.Y;
+
+            float keeperGoalDepth = (oppGoalCenter.X - keeperXZ.X) * obs.AttackingDirectionX;
+            bool isGoalSide = keeperGoalDepth <= shooterGoalDepth + 1.0f;
+            keeperCoveringGoal = isGoalSide && goalDistance <= 9.0f;
+
+            float flightSeconds = distToGoal / ActionValueScale.KeeperShotTravelMetersPerSecond;
+            float lateralReach = MathF.Min(
+                entity.Capability.MaxSprintSpeed * ActionValueScale.KeeperLateralDiveShare * flightSeconds,
+                ActionValueScale.KeeperLateralDiveMaxMeters);
+            float uncertainty = MathF.Max(0f, entity.PositionUncertaintyMeters);
+            keeperReach = lateralReach + MathF.Min(uncertainty, ActionValueScale.KeeperUncertaintyCapMeters);
+        }
+
+        bool keeperStrandedWide = anyKeeperSeen && MathF.Abs(keeperZ) > _pitch.HalfGoalWidth + 4.5f;
+
+        float cornerZ = _pitch.HalfGoalWidth - ShotCornerInsetMeters;
+        float farPostZ = shooterXZ.Y >= 0f ? -cornerZ : cornerZ;
+        bestShotValue = float.NegativeInfinity;
+        shotTarget = new Vector3(oppGoalCenter.X, 1.0f, 0f);
+        for (int index = 0; index < 3; index++)
+        {
+            float targetZ = index switch { 0 => farPostZ, 1 => 0f, _ => -farPostZ };
+            Vector3 target = new(oppGoalCenter.X, 1.0f, targetZ);
+            float laneClearance = EvaluateLaneClearance(
+                shooterXZ, new Vector2(target.X, target.Z), obs.VisiblePlayers, obs.SelfTeam,
+                excludeGoalkeeper: true);
+
+            float coverage = keeperCoveringGoal ? KeeperCoverage01(targetZ, keeperZ, keeperReach) : 0f;
+            bool openGoal = anyKeeperSeen && (!keeperCoveringGoal || (keeperStrandedWide && coverage <= 0f));
+
+            float value = openGoal
+                ? ActionValueScale.OpenGoalShotValue(distToGoal, laneClearance, goalMouthAngle)
+                : ActionValueScale.ShotValue(distToGoal, laneClearance, goalMouthAngle);
+            if (!openGoal && keeperCoveringGoal)
+                value -= ActionValueScale.KeeperCoveragePenalty * coverage;
+
+            if (value > bestShotValue)
+            {
+                bestShotValue = value;
+                shotTarget = target;
+            }
+        }
     }
 
     /// <summary>

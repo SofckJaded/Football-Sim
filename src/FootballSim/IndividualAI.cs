@@ -355,13 +355,13 @@ public sealed class TacticalUtilityAiController : IFootballerController, IAiStat
         CandidateKey cognitiveBestKey = CandidateKey.None;
         float cognitiveBestScore = float.NegativeInfinity;
 
-        // ai79 1.5 / ai80 / Batch 3.2: never strip commitment mid-1v1 Dribble (TakeOnDefender) or while
+        // ai79 1.5 / ai80 / Batch 3.2 / ai88: never strip commitment mid-1v1 Dribble (TakeOnDefender) or while
         // shielding a single trailing defender; still break Carry immediately on imminent contact and
-        // break Shield immediately when surrounded (>= 2 close opponents).
+        // break Shield immediately when under a double press (>= 2 pressers closing in).
         bool breakCarryHold = onBall &&
                               _generator.CarrierUnderImminentContact &&
                               (_committedKey.Kind == CandidateKind.Carry ||
-                               (_committedKey.Kind == CandidateKind.Shield && _generator.CarrierSurrounded));
+                               (_committedKey.Kind == CandidateKind.Shield && _generator.CarrierUnderDoublePress));
 
         foreach (var cand in _generator.Candidates)
         {
@@ -437,8 +437,15 @@ public sealed class TacticalUtilityAiController : IFootballerController, IAiStat
         // scores, so no current action is tracked or defended below; before the audit the ablation removed
         // the window and bonus but kept holding the chosen action against marginal challengers.
         bool commitmentEnabled = _ai.EnableCommitment;
-        bool bypassSwitchHold = breakCarryHold &&
-                                best.Key.Kind is CandidateKind.Pass or CandidateKind.Shot or CandidateKind.Clearance;
+        bool closeShotBypass = hasCurrent &&
+                               best.Key.Kind == CandidateKind.Shot &&
+                               current.Key.Kind is CandidateKind.Carry or CandidateKind.Shield or CandidateKind.Pass &&
+                               Vector2.Distance(
+                                   new Vector2(obs.SelfPosition.X, obs.SelfPosition.Z),
+                                   new Vector2(_pitch.HalfLength * obs.AttackingDirectionX, 0f)) <= 16.5f;
+        bool bypassSwitchHold = (breakCarryHold &&
+                                 best.Key.Kind is CandidateKind.Pass or CandidateKind.Shot or CandidateKind.Clearance) ||
+                                closeShotBypass;
         if (commitmentEnabled && !bypassSwitchHold && hasCurrent && hasBest && !best.Key.Equals(current.Key) &&
             !ShouldSwitch(best.UtilityScore, current.UtilityScore, _ai.SwitchAbsoluteMargin, _ai.SwitchRelativeMargin))
         {

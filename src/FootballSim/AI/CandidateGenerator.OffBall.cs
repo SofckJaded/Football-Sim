@@ -30,6 +30,15 @@ public sealed partial class CandidateGenerator
         {
             float distToBallNow = Vector2.Distance(selfXZ, ballXZ);
 
+            // ai89 Phase 2: loose-ball rebound inside the box within immediate strike reach — offer a
+            // first-time shot (e.g. after a goalkeeper parry) alongside the normal chase/receive option.
+            if (obs.BallControlState == BallControlState.Loose &&
+                (obs.PossessingTeam is null || obs.PossessingTeam == obs.SelfTeam) &&
+                Vector2.Distance(selfXZ, new Vector2(oppGoalCenter.X, oppGoalCenter.Z)) <= 14.0f)
+            {
+                TryAddFirstTimeReboundShot(obs, selfXZ, distToBallNow, oppGoalCenter, default);
+            }
+
             if (obs.PossessingTeam != obs.SelfTeam)
             {
                 // A6.1/A6.2: the press is angled and its depth follows the cover behind it. A6.2's angle
@@ -422,12 +431,29 @@ public sealed partial class CandidateGenerator
         Vector2 ballDirXZ = ballSpeedXZ > 1e-3f ? ballVelXZ / ballSpeedXZ : dirToBall;
 
         bool added = false;
+        bool addedFirstTimeShot = false;
+        Vector3 oppGoalCenter = new(_pitch.HalfLength * obs.AttackingDirectionX, 0f, 0f);
+        Vector2 oppGoalXZ = new(oppGoalCenter.X, oppGoalCenter.Z);
         for (int i = 0; i < _receptionPlanner.OptionCount; i++)
         {
             ReceptionOption option = _receptionPlanner.GetOption(i);
             if (!option.Feasible) continue;
 
             ReceptionPlan plan = _receptionPlanner.PlanForOption(i);
+            if (!addedFirstTimeShot &&
+                plan.NextAction == ReceptionNextAction.Shot &&
+                Vector2.Distance(plan.MeetingPointXZ, oppGoalXZ) <= 14.0f)
+            {
+                var receptionIntent = new ReceptionIntent(plan.TouchKind)
+                {
+                    MeetingPointXZ = plan.MeetingPointXZ
+                };
+                if (TryAddFirstTimeReboundShot(obs, selfXZ, distToBallNow, oppGoalCenter, receptionIntent))
+                {
+                    addedFirstTimeShot = true;
+                    added = true;
+                }
+            }
             Vector2 toMeeting = plan.MeetingPointXZ - selfXZ;
             float distance = toMeeting.Length();
 
@@ -544,6 +570,65 @@ public sealed partial class CandidateGenerator
         }
 
         return added;
+    }
+
+    /// <summary>
+    /// ai89 Phase 2: emits an explicit first-time shot candidate when a loose or incoming ball inside the box
+    /// is within immediate strike distance. Execution and <see cref="IntentExecutor.ClearDiscreteActions"/>
+    /// ensure the one-shot kick intent is never re-issued on cadence skips.
+    /// </summary>
+    private bool TryAddFirstTimeReboundShot(
+        in FootballerObservation obs,
+        Vector2 selfXZ,
+        float distToBallNow,
+        Vector3 oppGoalCenter,
+        ReceptionIntent receptionIntent)
+    {
+        if (obs.BallControlState is not (BallControlState.Loose or BallControlState.InFlightPass)) return false;
+        if (!obs.AvailableToKick) return false;
+        if (distToBallNow > obs.SelfAttributes.ReachRadius * 1.6f) return false;
+        if (!BallContactRules.IsHeightReachable(
+                obs.PerceivedBallPosition.Y, obs.SelfPosition.Y,
+                BallContactRules.MaxContactHeight(keeperHandling: false, jumpingOrHeading: false)))
+            return false;
+        if (_shotCooldown > ShotRecoverySeconds * 0.5f) return false;
+
+        Vector2 oppGoalXZ = new(oppGoalCenter.X, oppGoalCenter.Z);
+        float distToGoalNow = Vector2.Distance(selfXZ, oppGoalXZ);
+        if (distToGoalNow >= ActionValueScale.ShotRangeMeters) return false;
+
+        EvaluateBestShotTarget(obs, selfXZ, distToGoalNow, oppGoalCenter, out Vector3 shotTarget, out float bestShotValue);
+        float shotPreference = (obs.SelfTendencies.ShootingAppetite01 - PlayerTendencyBaselines.ShootingAppetite) * 0.40f;
+        if (distToGoalNow <= 11.5f && shotPreference < 0f)
+            shotPreference = 0f;
+        float shotUtility = bestShotValue + shotPreference;
+        if (shotUtility < 1.0f) return false;
+
+        Vector2 shotDir2D = SimMath.SafeNormalize(
+            new Vector2(shotTarget.X - obs.SelfPosition.X, shotTarget.Z - obs.SelfPosition.Z),
+            new Vector2(obs.AttackingDirectionX, 0f));
+        Vector2 ballXZ = new(obs.PerceivedBallPosition.X, obs.PerceivedBallPosition.Z);
+        Vector2 moveDir2D = distToBallNow > obs.SelfAttributes.ReachRadius * 0.9f
+            ? SimMath.SafeNormalize(ballXZ - selfXZ, shotDir2D)
+            : shotDir2D;
+
+        var firstTimeShotCmd = new FootballerCommand(
+            moveDir2D, shotDir2D, false, false, false, false, false, Vector3.Zero,
+            KickIntentType.Shot,
+            new Vector3(shotDir2D.X, 0f, shotDir2D.Y),
+            ActionValueScale.ShotPowerForDistance(distToGoalNow),
+            0f)
+        {
+            ReceptionIntent = receptionIntent
+        };
+
+        _lastCandidates.Add(new UtilityCandidate("FirstTimeReboundShot", shotUtility, firstTimeShotCmd)
+        {
+            TargetXZ = shotTarget,
+            Key = new CandidateKey(CandidateKind.Shot, TargetTag: "first_time_rebound"),
+            Terms = new ValueTerms(1f, bestShotValue, 0f, shotPreference)
+        });
+        return true;
     }
 
     /// <summary>
@@ -906,7 +991,14 @@ public sealed partial class CandidateGenerator
         Vector2 ballXZ = new(obs.PerceivedBallPosition.X, obs.PerceivedBallPosition.Z);
         Vector2 toTarget = targetXZ - selfXZ;
         float distance = toTarget.Length();
-        float rampMeters = obs.TacticalJob == TacticalJob.DefensiveLine ? 1.0f : 3.5f;
+        bool defensiveJob = IsDefensiveJob(obs.TacticalJob);
+        bool attackingForwardRun = !defensiveJob &&
+                                   obs.PossessingTeam == obs.SelfTeam &&
+                                   obs.PerceivedBallPosition.X * obs.AttackingDirectionX > 16f &&
+                                   (targetXZ.X - selfXZ.X) * obs.AttackingDirectionX > 2.0f;
+        float rampMeters = obs.TacticalJob == TacticalJob.DefensiveLine
+            ? 1.0f
+            : (attackingForwardRun && obs.TacticalJob == TacticalJob.DepthRun ? 1.5f : 3.5f);
         Vector2 moveDir = distance > 0.4f
             ? (toTarget / distance) * Math.Clamp(distance / rampMeters, 0.35f, 1.0f)
             : Vector2.Zero;
@@ -916,19 +1008,35 @@ public sealed partial class CandidateGenerator
         {
             sprint = distance > 1.15f || IsRetreatSprintForced(obs, distance);
         }
-        else if (IsDefensiveJob(obs.TacticalJob))
+        else if (defensiveJob)
         {
             bool ballThreatInOwnHalf = obs.PerceivedBallPosition.X * obs.AttackingDirectionX < 0f &&
                                        obs.PerceivedBallVelocity.X * obs.AttackingDirectionX < -0.5f;
             sprint = distance > (ballThreatInOwnHalf ? 3.0f : 5.0f) || IsRetreatSprintForced(obs, distance);
         }
+        else if (obs.TacticalJob == TacticalJob.DepthRun)
+        {
+            sprint = distance > (attackingForwardRun ? 2.2f : 4.0f);
+        }
+        else if (obs.TacticalJob == TacticalJob.Overlap)
+        {
+            sprint = distance > 4.0f;
+        }
+        else if (obs.TacticalJob == TacticalJob.SetPieceThrowSupport && adjusted)
+        {
+            sprint = distance > 1.2f;
+        }
+        else if (attackingForwardRun &&
+                 ((obs.TacticalJob is TacticalJob.ThirdPlayerOption or TacticalJob.FarSideWidth &&
+                   obs.SelfRole != TacticalRole.FullBack) ||
+                  (obs.TacticalJob == TacticalJob.Shape &&
+                   obs.SelfRole is TacticalRole.Striker or TacticalRole.CentralMidfielder)))
+        {
+            sprint = distance > 7.5f;
+        }
         else
         {
-            sprint = obs.TacticalJob is TacticalJob.DepthRun or TacticalJob.Overlap
-                ? distance > 4.0f
-                : (obs.TacticalJob == TacticalJob.SetPieceThrowSupport && adjusted)
-                    ? distance > 1.2f
-                    : distance > 10.0f;
+            sprint = distance > 10.0f;
         }
 
         // AIB-09: one scale, two rules. Both families score the job's own usefulness in [0, 0.60] on top

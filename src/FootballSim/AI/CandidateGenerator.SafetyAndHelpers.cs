@@ -24,9 +24,13 @@ public sealed partial class CandidateGenerator
         Vector2 nearestOppXZ,
         float nearestOppDist)
     {
+        bool ownBoxEmergency = myAttackProjX <= ClearanceEmergencyBoxProjX &&
+                               (nearestOppDist <= 2.2f || CarrierUnderDoublePress);
+        float ownThirdPassFloor = MathF.Max(ClearanceViablePassFloor, FindCandidateUtility(CandidateKind.Shield));
         bool ownThirdClearance = myAttackProjX <= ClearanceOwnThirdProjX &&
-                                 nearestOppDist <= ClearancePressureMeters &&
-                                 _timeOnBall >= ClearanceMinTimeOnBall;
+                                 _timeOnBall >= ClearanceMinTimeOnBall &&
+                                 (ownBoxEmergency ||
+                                  (nearestOppDist <= ClearancePressureMeters && !HasAnyViablePassCandidate(ownThirdPassFloor)));
         bool boxedInEscape = false;
         if (!ownThirdClearance)
         {
@@ -36,7 +40,8 @@ public sealed partial class CandidateGenerator
             bool nearTouchline = _pitch.HalfWidth - MathF.Abs(selfXZ.Y) <= 4.0f;
             int closeOpponents = CountOpponentsWithin(obs, selfXZ, 3.5f);
             bool nearestAheadOrLevel = (nearestOppXZ.X - selfXZ.X) * obs.AttackingDirectionX >= -0.5f;
-            bool trappedTouchline = nearTouchline && (nearestAheadOrLevel || closeOpponents >= 2);
+            bool trappedTouchline = nearTouchline &&
+                                    (closeOpponents >= 2 || (nearestOppDist <= 1.75f && nearestAheadOrLevel));
             bool trappedOwnHalfCentral = myAttackProjX <= 0f && closeOpponents >= 2;
             if (!trappedTouchline && !trappedOwnHalfCentral) return;
             if (HasAnyViablePassCandidate()) return;
@@ -55,10 +60,24 @@ public sealed partial class CandidateGenerator
         float kickPower = boxedInEscape ? 0.45f : 0.85f;
         Vector2 direction = SimMath.SafeNormalize(aimTarget - selfXZ, new Vector2(obs.AttackingDirectionX, 0f));
 
-        float utility = boxedInEscape
-            ? 0.52f + 0.08f * (1f - Math.Clamp(nearestOppDist / 2.5f, 0f, 1f))
-            : ActionValueScale.ClearanceBaseValue +
-              ActionValueScale.ClearanceUrgencyBonus * (1f - nearestOppDist / ClearancePressureMeters);
+        ValueTerms terms;
+        float utility;
+        if (boxedInEscape)
+        {
+            float urgency = 1f - Math.Clamp(nearestOppDist / 2.5f, 0f, 1f);
+            const float escapeProb = 0.75f;
+            const float escapeLoss = 0.28f;
+            float targetUtility = 0.34f + 0.10f * urgency;
+            float escapeGain = (targetUtility + (1f - escapeProb) * escapeLoss) / escapeProb;
+            terms = new ValueTerms(escapeProb, escapeGain, escapeLoss, 0f);
+            utility = terms.Value;
+        }
+        else
+        {
+            float urgency = 1f - Math.Clamp(nearestOppDist / ClearancePressureMeters, 0f, 1f);
+            utility = ActionValueScale.ClearanceBaseValue + ActionValueScale.ClearanceUrgencyBonus * urgency;
+            terms = new ValueTerms(1f, utility, 0f, 0f);
+        }
 
         var command = new FootballerCommand(
             direction, direction, false, false, false, false, false, Vector3.Zero,
@@ -68,19 +87,31 @@ public sealed partial class CandidateGenerator
         {
             TargetXZ = new Vector3(aimTarget.X, 0f, aimTarget.Y),
             Key = new CandidateKey(CandidateKind.Clearance, TargetTag: "touchline"),
-            Terms = new ValueTerms(1f, utility, 0f, 0f)
+            Terms = terms
         });
     }
 
-    private bool HasAnyViablePassCandidate()
+    private bool HasAnyViablePassCandidate(float minUtility = ClearanceViablePassFloor)
     {
         for (int i = 0; i < _lastCandidates.Count; i++)
         {
             UtilityCandidate candidate = _lastCandidates[i];
-            if (candidate.Key.Kind == CandidateKind.Pass && candidate.UtilityScore >= 0.55f)
+            if (candidate.Key.Kind == CandidateKind.Pass && candidate.UtilityScore >= minUtility)
                 return true;
         }
         return false;
+    }
+
+    private float FindCandidateUtility(CandidateKind kind)
+    {
+        float best = float.NegativeInfinity;
+        for (int i = 0; i < _lastCandidates.Count; i++)
+        {
+            UtilityCandidate candidate = _lastCandidates[i];
+            if (candidate.Key.Kind == kind && candidate.UtilityScore > best)
+                best = candidate.UtilityScore;
+        }
+        return best;
     }
 
     private static int CountOpponentsWithin(in FootballerObservation obs, Vector2 pointXZ, float radiusMeters)
@@ -95,6 +126,50 @@ public sealed partial class CandidateGenerator
             if (Vector2.DistanceSquared(posXZ, pointXZ) <= radiusSq) count++;
         }
         return count;
+    }
+
+    private static bool IsCarrierUnderDoublePress(in FootballerObservation obs, Vector2 selfXZ)
+    {
+        if (obs.VisiblePlayers is null) return false;
+
+        const float outerSq = 4.0f * 4.0f;
+        const float innerSq = 3.6f * 3.6f;
+
+        float nearestSq = float.MaxValue;
+        float secondSq = float.MaxValue;
+        int nearestIdx = -1;
+        int secondIdx = -1;
+
+        for (int i = 0; i < obs.VisiblePlayers.Count; i++)
+        {
+            PerceivedEntity entity = obs.VisiblePlayers[i];
+            if (entity.Team == obs.SelfTeam) continue;
+
+            Vector2 posXZ = new(entity.EstimatedPosition.X, entity.EstimatedPosition.Z);
+            float distSq = Vector2.DistanceSquared(posXZ, selfXZ);
+            if (distSq > outerSq) continue;
+
+            if (distSq < nearestSq)
+            {
+                secondSq = nearestSq;
+                secondIdx = nearestIdx;
+                nearestSq = distSq;
+                nearestIdx = i;
+            }
+            else if (distSq < secondSq)
+            {
+                secondSq = distSq;
+                secondIdx = i;
+            }
+        }
+
+        if (secondIdx < 0) return false;
+        if (secondSq <= innerSq) return true;
+
+        PerceivedEntity secondOpp = obs.VisiblePlayers[secondIdx];
+        ReachEstimate reach = TimeToReachModel.ToPoint(
+            ReachKinematics.FromEntity(secondOpp), selfXZ, 0.85f);
+        return reach.Reachable && reach.Seconds < 0.85f;
     }
 
     /// <summary>
@@ -163,6 +238,27 @@ public sealed partial class CandidateGenerator
     /// AIB-06a: true when the carrier's candidate set for this decision already contains a pass whose aim
     /// point gains at least <see cref="RecycleForwardOptionMinProjMeters"/> of territory.
     /// </summary>
+    /// <summary>True when the carrier is inside the opponent's penalty area.</summary>
+    private bool IsInOpponentPenaltyArea(in FootballerObservation obs)
+    {
+        float selfProjX = obs.SelfPosition.X * obs.AttackingDirectionX;
+        return selfProjX >= _pitch.HalfLength - _pitch.PenaltyAreaLength &&
+               MathF.Abs(obs.SelfPosition.Z) <= _pitch.PenaltyAreaWidth * 0.5f;
+    }
+
+    /// <summary>True when the current candidate set already contains a shot scoring at least <paramref name="minUtility"/>.</summary>
+    private bool HasViableShotCandidate(float minUtility)
+    {
+        for (int index = 0; index < _lastCandidates.Count; index++)
+        {
+            UtilityCandidate candidate = _lastCandidates[index];
+            if (candidate.Key.Kind == CandidateKind.Shot && candidate.UtilityScore >= minUtility)
+                return true;
+        }
+
+        return false;
+    }
+
     private bool HasForwardPassOption(in FootballerObservation obs, float myAttackProjX)
     {
         float minimumProj = myAttackProjX + RecycleForwardOptionMinProjMeters;
@@ -171,6 +267,8 @@ public sealed partial class CandidateGenerator
             UtilityCandidate candidate = _lastCandidates[index];
             if (candidate.Key.Kind != CandidateKind.Pass) continue;
             if (candidate.TargetXZ is not Vector3 target) continue;
+            if (candidate.Terms.IsPresent && candidate.Terms.Probability01 < 0.65f) continue;
+            if (candidate.UtilityScore < 0.45f) continue;
             if (target.X * obs.AttackingDirectionX >= minimumProj) return true;
         }
 
@@ -178,7 +276,49 @@ public sealed partial class CandidateGenerator
     }
 
     /// <summary>
-    /// Plans and scores one recycle pass, on the same success estimate and the same scale as a forward
+    /// ai89: true when the carrier is not under heavy pressure or imminent contact and at least one forward carry lane
+    /// (0 or ±0.45 rad around the attack axis) stays inside the pitch with a clear corridor and open space.
+    /// </summary>
+    private bool HasOpenForwardCarryCorridor(in FootballerObservation obs, Vector2 selfXZ)
+    {
+        if (CarrierUnderImminentContact || _carrierUnderHeavyPressure) return false;
+        Vector2 forwardDir = new(obs.AttackingDirectionX, 0f);
+        ReadOnlySpan<float> probeAngles = [0f, -0.45f, 0.45f];
+        for (int i = 0; i < probeAngles.Length; i++)
+        {
+            Vector2 dir = i == 0 ? forwardDir : RotateXZ(forwardDir, probeAngles[i]);
+            Vector2 probe = selfXZ + dir * CarryProbeMeters;
+            Vector2 ballProbe = probe + dir * 0.55f;
+            if (!IsInsidePitch(probe, 1.2f) || !IsInsidePitch(ballProbe, 0.2f)) continue;
+            if (EvaluateCarryCorridorClearance(obs, selfXZ, dir) < 0.65f) continue;
+            if (EvaluateSpaceFreedom(probe, obs.VisiblePlayers, obs.SelfTeam) >= 0.55f)
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// ai89: true when at least one forward carry direction (attack-axis dot &gt; 0.35) stays inside
+    /// the pitch with a clear near corridor (&gt;= 0.65), used to penalize sharply backward carry pivots.
+    /// </summary>
+    private bool HasClearForwardCarryCorridor(in FootballerObservation obs, Vector2 selfXZ)
+    {
+        Vector2 forwardDir = new(obs.AttackingDirectionX, 0f);
+        ReadOnlySpan<float> probeAngles = [0f, -0.45f, 0.45f, -0.85f, 0.85f];
+        for (int i = 0; i < probeAngles.Length; i++)
+        {
+            Vector2 dir = i == 0 ? forwardDir : RotateXZ(forwardDir, probeAngles[i]);
+            if (dir.X * obs.AttackingDirectionX <= 0.35f) continue;
+            Vector2 probe = selfXZ + dir * CarryProbeMeters;
+            Vector2 ballProbe = probe + dir * 0.55f;
+            if (!IsInsidePitch(probe, 1.2f) || !IsInsidePitch(ballProbe, 0.2f)) continue;
+            if (EvaluateCarryCorridorClearance(obs, selfXZ, dir) >= 0.65f)
+                return true;
+        }
+
+        return false;
+    }
     /// pass (A4.4). There is no special "safe ball" bonus any more: the reception value already prices the
     /// progression that recycling gives up, so a recycle wins exactly when the forward options are worse.
     ///
@@ -223,8 +363,13 @@ public sealed partial class CandidateGenerator
         // forwardMeters convention is the ordinary pass set's: receiver aim point relative to the carrier.
         float forwardMeters = (plan.TargetXZ.X - obs.SelfPosition.X) * obs.AttackingDirectionX;
         float preference = PassPreference(obs, forwardMeters, terms.LaneClearance01);
-        if (forwardOptionExists && forwardMeters < 0f)
-            preference -= ActionValueScale.BackwardTerritoryCost;
+        if (forwardMeters < 0f)
+        {
+            if (IsInOpponentPenaltyArea(obs) && HasViableShotCandidate(1.0f))
+                preference -= ActionValueScale.BackwardTerritoryCost * 2.0f;
+            else if (forwardOptionExists)
+                preference -= ActionValueScale.BackwardTerritoryCost;
+        }
 
         ValueTerms valueTerms = new(terms.CompletionProbability01, reception.Value, loss, preference);
         float score = valueTerms.Value;
@@ -597,6 +742,15 @@ public sealed partial class CandidateGenerator
             Vector2 inward = SimMath.SafeNormalize(
                 new Vector2(obs.AttackingDirectionX, inwardSign), new Vector2(obs.AttackingDirectionX, 0f));
             score += CarryFinalThirdInwardWeight * width01 * Math.Clamp(Vector2.Dot(dir, inward), 0f, 1f);
+        }
+
+        // ai89: penalize sharply backward carry directions whenever at least one forward corridor has
+        // clear space, preventing carriers from pivoting backward when open grass exists ahead.
+        float backwardDot = -(dir.X * obs.AttackingDirectionX);
+        if (backwardDot > 0.25f && HasClearForwardCarryCorridor(obs, selfXZ))
+        {
+            float backwardSeverity01 = Math.Clamp((backwardDot - 0.25f) / 0.75f, 0f, 1f);
+            score -= 0.18f + 0.14f * backwardSeverity01;
         }
 
         return score;

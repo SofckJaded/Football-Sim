@@ -261,6 +261,12 @@ public sealed class SimulationPhaseGatesTests
 
         var strikerCtrl = sim.GetController(5) as TacticalUtilityAiController;
         Assert.NotNull(strikerCtrl);
+
+        // If tick 600 lands inside a goal celebration or stoppage (where ResetForPhase clears
+        // LastCandidates), advance until live play resumes and a decision tick runs.
+        for (int extra = 0; extra < 600 && (sim.Rules.IsPlaySuspended || strikerCtrl!.LastCandidates.Count == 0); extra++)
+            sim.StepTick();
+
         Assert.NotEmpty(strikerCtrl!.LastCandidates);
         Assert.False(string.IsNullOrWhiteSpace(strikerCtrl.GetDebugSummary()));
         Assert.True(sim.Analytics.HomePassesAttempted + sim.Analytics.AwayPassesAttempted > 0);

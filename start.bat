@@ -33,6 +33,7 @@ if /i "%~1"=="11v11"  goto match11
 if /i "%~1"=="5v5"    goto match5
 if /i "%~1"=="lab"    goto lab
 if /i "%~1"=="probe"  goto probe
+if /i "%~1"=="scorecard" goto scorecard
 if /i "%~1"=="help"   goto help
 if /i "%~1"=="?"      goto help
 if /i "%~1"=="-h"     goto help
@@ -179,6 +180,14 @@ echo   Probe written to artifacts\audit-probe-latest.json
 goto done
 
 rem ---------------------------------------------------------------------------
+:scorecard
+echo.
+echo   Coupled AI scorecard (Release) ...
+echo.
+dotnet run --project src\FootballSim.Headless -c Release -- --ai-scorecard %2 %3
+goto done
+
+rem ---------------------------------------------------------------------------
 :help
 echo.
 echo   Football Simulation launcher
@@ -197,6 +206,7 @@ echo     start.bat match            headless 11v11 match (Release)
 echo     start.bat 5v5              headless 5v5 match (Release)
 echo     start.bat lab              ball physics lab (Release, writes a CSV)
 echo     start.bat probe            audit probe (Release, writes JSON)
+echo     start.bat scorecard [N] [H] coupled AI scorecard (Release, default 8 seeds x 240s half)
 echo.
 echo   Godot is found from %%GODOT_EXE%%, then this known path:
 echo     %GODOT_DEFAULT%

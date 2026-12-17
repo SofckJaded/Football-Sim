@@ -726,12 +726,16 @@ public static class PressPolicy
             }
         }
 
+        float selfSlotZ = obs.NominalSlotWorldZ ?? obs.TacticalAnchorPosition.Z;
         bool screenEligibleRole = obs.SelfRole is TacticalRole.DefensiveMidfielder or TacticalRole.CentralMidfielder ||
-            (obs.SelfRole is TacticalRole.Winger or TacticalRole.FullBack && carrierDistance <= 16f);
+            (obs.SelfRole is TacticalRole.Winger or TacticalRole.FullBack &&
+             carrierDistance <= 16f &&
+             !RoleDefensiveContract.IsOppositeFlank(selfSlotZ, situation.CarrierXZ.Y));
         if (obs.TacticalJob == TacticalJob.Shape &&
             screenEligibleRole &&
             carrierDistance <= 24f &&
             TryFindScreen(obs, situation, pitch, out Vector2 screenXZ, out int screenId, out float shadow01) &&
+            (obs.SelfRole != TacticalRole.Winger || !RoleDefensiveContract.IsOppositeFlank(selfSlotZ, screenXZ.Y)) &&
             (Vector2.Distance(selfXZ, screenXZ) <= 14.0f || carrierDistance <= 14.0f))
         {
             float travel = Clamp01(Vector2.Distance(selfXZ, screenXZ) / ScreenTravelReferenceMeters);
@@ -1572,6 +1576,16 @@ public static class PressPolicy
                     if (!IsFullBackSupportInZone(carrierXZ, fbSlotZ, lineBand, carrierProj))
                         continue;
                 }
+                else if (candidate.Role == TacticalRole.Winger)
+                {
+                    float wingerSlotZ = formation is not null && formation.TryGetWorldAnchor(candidate.Id, attackDirX, out Vector3 worldSlot)
+                        ? worldSlot.Z
+                        : (candidate.TacticalAnchor == Vector3.Zero
+                            ? candidate.Position.Z
+                            : candidate.TacticalAnchor.Z);
+                    if (RoleDefensiveContract.IsOppositeFlank(wingerSlotZ, carrierXZ.Y))
+                        continue;
+                }
 
                 Vector2 pXZ = new(candidate.Position.X, candidate.Position.Z);
                 if (Vector2.Distance(pXZ, carrierXZ) <= SupportEngageMeters)
@@ -1628,6 +1642,11 @@ public static class PressPolicy
                 else if (player.Role == TacticalRole.FullBack)
                 {
                     if (!IsFullBackSupportInZone(carrierXZ, slotZ, lineBand, carrierProj))
+                        continue;
+                }
+                else if (player.Role == TacticalRole.Winger)
+                {
+                    if (RoleDefensiveContract.IsOppositeFlank(slotZ, carrierXZ.Y))
                         continue;
                 }
             }

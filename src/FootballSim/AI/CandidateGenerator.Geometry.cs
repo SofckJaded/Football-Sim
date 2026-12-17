@@ -125,7 +125,7 @@ public sealed partial class CandidateGenerator
     /// (their call, not this batch's) or a structural guard that holds anchors apart independently of the
     /// ball's phase.</para>
     /// </summary>
-    private static Vector2 ClampDefensiveJobDepth(in FootballerObservation obs, Vector2 targetXZ)
+    private Vector2 ClampDefensiveJobDepth(in FootballerObservation obs, Vector2 targetXZ)
     {
         DefensiveLineBand band = obs.TeamLineBand;
         if (!band.IsValid) return targetXZ;
@@ -157,9 +157,27 @@ public sealed partial class CandidateGenerator
         }
 
         float targetProj = targetXZ.X * obs.AttackingDirectionX;
-        if (targetProj <= maxAllowedProj) return targetXZ;
+        if (targetProj > maxAllowedProj)
+        {
+            targetXZ.X = obs.AttackingDirectionX * maxAllowedProj;
+            targetProj = maxAllowedProj;
+        }
 
-        targetXZ.X = obs.AttackingDirectionX * maxAllowedProj;
+        if (isBackLine && obs.TacticalJob is TacticalJob.Marker or TacticalJob.CoverDefender)
+        {
+            float ballProj = obs.PerceivedBallPosition.X * obs.AttackingDirectionX;
+            bool outsideOwnBoxEmergency = ballProj > -_pitch.HalfLength + DefensiveLineModel.OffsideLineOwnBoxEmergencyMeters &&
+                                          ballProj >= band.ProjX - 2.0f;
+            if (outsideOwnBoxEmergency)
+            {
+                float minAllowedProj = band.ProjX - (obs.TacticalJob == TacticalJob.Marker
+                    ? DefensiveLineModel.BackLineMarkerMaxBehindBandMeters
+                    : DefensiveLineModel.BackLineCoverMaxBehindBandMeters);
+                if (targetProj < minAllowedProj)
+                    targetXZ.X = obs.AttackingDirectionX * minAllowedProj;
+            }
+        }
+
         return targetXZ;
     }
 

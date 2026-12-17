@@ -92,7 +92,9 @@ public sealed class A9IndividualAblationTests
                     RawUtility(controller.LastCandidates, controller.LastRunnerUp.Value.Key),
             "the committed pass must be the raw winner in this fixture (AIB-12a made the clean pass beat " +
             "the routine carry)");
-        Assert.Equal(CandidateKind.Carry, controller.LastRunnerUp.Value.Key.Kind);
+        // ai88: both ToSpace and ToFeet now outscore Carry in this fixture, so LastRunnerUp is the other pass
+        // while Carry remains a real offered alternative in LastCandidates.
+        Assert.Contains(controller.LastCandidates, c => c.Key.Kind == CandidateKind.Carry);
 
         float window = controller.RuntimeConfig.ReactionCommitmentSeconds;
         Assert.True(window > 0f);
@@ -166,7 +168,7 @@ public sealed class A9IndividualAblationTests
     public void TheCommitmentBonus_ChangesTheChosenAction_AndTheOffBuildTakesTheBetterAction()
     {
         FootballerObservation first = PressureObservationWithoutMate();
-        FootballerObservation competing = PressureObservation(mateDistance: 8f);
+        FootballerObservation competing = PressureObservation(mateDistance: 5.0f);
 
         var on = new TacticalUtilityAiController(Pitch);
         var off = new TacticalUtilityAiController(Pitch, ai: CommitmentOff);
@@ -421,10 +423,10 @@ public sealed class A9IndividualAblationTests
     [Fact]
     public void TheCommitmentSwitch_ChangesDecisionsInARealFixture()
     {
-        // AUD-04 (audit 2026-11-22) & ai85 re-baseline: WideOverload keeps both builds in active multi-choice
-        // decision cycles over 1200 ticks so commitment cleanly reduces action changes.
-        MatchScenario onFixture = ScenarioLibrary.WideOverload();
-        MatchScenario offFixture = ScenarioLibrary.WideOverload();
+        // AUD-04 (audit 2026-11-22), ai85, & ai90 re-baseline: BuildUpThreeVersusTwo keeps both builds in
+        // active multi-choice decision cycles over 1200 ticks so commitment cleanly reduces action changes.
+        MatchScenario onFixture = ScenarioLibrary.BuildUpThreeVersusTwo();
+        MatchScenario offFixture = ScenarioLibrary.BuildUpThreeVersusTwo();
         ScenarioRunResult on = ScenarioRunner.Run(onFixture, 1200, traceDecisions: true);
         ScenarioRunResult off = ScenarioRunner.Run(
             WithAi(offFixture, CommitmentOff), 1200, traceDecisions: true);

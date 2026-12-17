@@ -527,10 +527,34 @@ public sealed partial class CandidateGenerator
         // AIB-06a: the bounce bonus is scoped to the short return the call is about. A 15+ m backward ball
         // is not a bounce out of pressure, it is the long backward launch report §6.4 found collecting the
         // bonus most reliably because it also has the highest completion probability.
-        if (obs.Calls.Kind == TeamCallKind.ManOn && !IsLongBackwardLaunch(obs, progressMeters, targetXZ))
-            preference += ActionValueScale.CallBouncePassBonus;
+        if (obs.Calls.Kind == TeamCallKind.ManOn)
+        {
+            if (CarrierUnderDoublePress && option.ProgressFromTarget && progressMeters > 0f)
+                preference += ActionValueScale.CallEscapePassBonus;
+            else if (!IsLongBackwardLaunch(obs, progressMeters, targetXZ) &&
+                     !(progressMeters < 0f && IsInOpponentPenaltyArea(obs) && HasViableShotCandidate(0f)))
+                preference += ActionValueScale.CallBouncePassBonus;
+        }
         if (obs.Calls.Kind == TeamCallKind.Switch && obs.Calls.NamedPlayerId == receiverId)
             preference += ActionValueScale.CallSwitchPassBonus;
+
+        // ai89: apply BackwardTerritoryCost to ordinary backward ToFeet passes when a viable forward
+        // pass or open forward carry exists (or inside the opponent penalty area with a viable shot).
+        // Genuinely trapped carriers with no forward option pay zero penalty.
+        if (!option.ProgressFromTarget && progressMeters < -2.0f)
+        {
+            if (IsInOpponentPenaltyArea(obs) && HasViableShotCandidate(1.0f))
+            {
+                preference -= ActionValueScale.BackwardTerritoryCost * 2.0f;
+            }
+            else
+            {
+                Vector2 selfXZ = new(obs.SelfPosition.X, obs.SelfPosition.Z);
+                float myAttackProjX = obs.SelfPosition.X * obs.AttackingDirectionX;
+                if (HasForwardPassOption(obs, myAttackProjX) || HasOpenForwardCarryCorridor(obs, selfXZ))
+                    preference -= ActionValueScale.BackwardTerritoryCost;
+            }
+        }
 
         // A8.3: a switch / overload-to-isolate opportunity the carrier recognizes in his own picture earns one
         // bounded preference. It is a <i>choice among passes that already exist</i>: no candidate, sight, reach,
@@ -766,9 +790,9 @@ public sealed partial class CandidateGenerator
     /// position otherwise.
     /// </summary>
     /// <summary>
-    /// ai81 (Batch 4.4): bounded penetration preference for space/run deliveries that place the ball
-    /// behind the believed defensive line or past a wide-channel defender (outside central
-    /// <see cref="LineBreakHalfSpaceMeters"/>). Strictly zero when no defender is beaten.
+    /// ai81/ai88: bounded penetration preference for space/run deliveries that place the ball behind the
+    /// believed defensive line, past a wide-channel defender, or into open half-space/central grass past an
+    /// outfield defender in its channel. Strictly zero when no defender is beaten.
     /// </summary>
     public static float SpacePenetrationPreference(
         in FootballerObservation obs,
@@ -779,7 +803,7 @@ public sealed partial class CandidateGenerator
         float completionProbability01)
     {
         if (obs.VisiblePlayers is null) return 0f;
-        if (!float.IsFinite(laneClearance01) || laneClearance01 < 0.65f) return 0f;
+        if (!float.IsFinite(laneClearance01) || laneClearance01 < 0.55f) return 0f;
         if (!float.IsFinite(completionProbability01) || completionProbability01 < 0.48f) return 0f;
 
         float ballProj = ballXZ.X * obs.AttackingDirectionX;
@@ -789,7 +813,8 @@ public sealed partial class CandidateGenerator
 
         bool behindLine = float.IsFinite(offsideLineProjX) && targetProj > offsideLineProjX - 2.0f;
         bool wideChannel = MathF.Abs(targetXZ.Y) > LineBreakHalfSpaceMeters;
-        if (!behindLine && !wideChannel) return 0f;
+        bool openGrass = EvaluateSpaceFreedom(targetXZ, obs.VisiblePlayers, obs.SelfTeam) >= 0.52f;
+        if (!behindLine && !wideChannel && !openGrass) return 0f;
 
         float deepestBeatenProj = float.NegativeInfinity;
         for (int i = 0; i < obs.VisiblePlayers.Count; i++)
@@ -800,7 +825,7 @@ public sealed partial class CandidateGenerator
             float oppProj = opp.EstimatedPosition.X * obs.AttackingDirectionX;
             if (oppProj <= ballProj || oppProj >= targetProj) continue;
 
-            if (wideChannel && MathF.Abs(opp.EstimatedPosition.Z - targetXZ.Y) > LineBreakChannelMeters)
+            if (!behindLine && MathF.Abs(opp.EstimatedPosition.Z - targetXZ.Y) > LineBreakChannelMeters)
                 continue;
 
             if (oppProj > deepestBeatenProj) deepestBeatenProj = oppProj;
@@ -810,7 +835,8 @@ public sealed partial class CandidateGenerator
 
         float penetrationShare = Math.Clamp(
             (targetProj - deepestBeatenProj) / LineBreakFullPenetrationMeters, 0f, 1f);
-        return SpacePenetrationPreferenceMax * penetrationShare;
+        float geometryWeight = behindLine ? 1.0f : (wideChannel ? 0.85f : 0.78f);
+        return SpacePenetrationPreferenceMax * geometryWeight * penetrationShare;
     }
 
     /// <summary>
@@ -971,7 +997,8 @@ public sealed partial class CandidateGenerator
         Vector2 ballXZ,
         float offsideLineProjX,
         Vector2 targetXZ,
-        in PassArrivalPromise promise)
+        in PassArrivalPromise promise,
+        float minCompletion01 = 0.42f)
     {
         float distance = Vector2.Distance(ballXZ, targetXZ);
         if (distance < 14f || distance > 36f) return false;
@@ -981,7 +1008,7 @@ public sealed partial class CandidateGenerator
         LoftedPassTerms terms = _passSuccess.EstimateRaised(
             obs, mate, targetXZ, RaisedPassProfile.Lofted, lane, promise);
         if (!terms.Feasible || terms.LaneBlocked) return false;
-        if (terms.CompletionProbability01 < 0.42f) return false;
+        if (terms.CompletionProbability01 < minCompletion01) return false;
 
         // Landing and first-bounce skip must stay inside the pitch so the receiver can control the ball
         // before it bounces over the touchline or goal line (ai81 live audit fix).

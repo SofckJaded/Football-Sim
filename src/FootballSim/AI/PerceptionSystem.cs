@@ -262,7 +262,8 @@ public sealed class PerceptionSystem
         StoppageSubPhase stoppageSubPhase = StoppageSubPhase.None,
         float stoppageSubPhaseTimer = 0f,
         Vector3 restartSpot = default,
-        bool canSkipStoppage = false)
+        bool canSkipStoppage = false,
+        float? nominalSlotWorldZ = null)
     {
         // Standalone controllers (probes, unit tests) have no match-level ownership model; derive a
         // conservative snapshot from the ball so behaviour stays sensible without inventing control.
@@ -457,6 +458,7 @@ public sealed class PerceptionSystem
             IsTemporaryResponsibility = job?.IsTemporary ?? false,
             ResponsibilitySourcePlayerId = job?.SourcePlayerId,
             TacticalAnchorPosition = self.TacticalAnchor,
+            NominalSlotWorldZ = nominalSlotWorldZ,
             AttackingDirectionX = attackingDirX,
             MatchTimeSeconds = matchTimeSeconds,
             CurrentMatchPhase = matchPhase,

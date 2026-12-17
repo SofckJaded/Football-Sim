@@ -127,7 +127,7 @@ public sealed class TeamShapeMetricsTests
             Assert.True(home.TryGetWorldAnchor(pair.Key, 1f, out var firstHalf));
             Assert.True(home.TryGetWorldAnchor(pair.Key, -1f, out var secondHalf));
             Assert.Equal(firstHalf.X, -secondHalf.X, precision: 2);
-            Assert.Equal(firstHalf.Z, secondHalf.Z, precision: 2);
+            Assert.Equal(firstHalf.Z, -secondHalf.Z, precision: 2);
         }
 
         foreach (TeamId team in new[] { TeamId.Home, TeamId.Away })

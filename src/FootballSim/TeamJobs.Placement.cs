@@ -285,7 +285,7 @@ public sealed partial class TeamJobCoordinator
         TacticalJob.Shape => 64,
         TacticalJob.DefensiveLine => 4,
         TacticalJob.Marker => 4,
-        TacticalJob.DepthRun => _assigningInPossession && _assigningReferenceProjX >= BoxRunReferenceProjX
+        TacticalJob.DepthRun => _assigningBoxRunPossible
             ? 2
             : 1,
         _ => 1
@@ -324,7 +324,7 @@ public sealed partial class TeamJobCoordinator
     {
         TacticalJob.Overlap => 24f,
         TacticalJob.FarSideWidth => 26f,
-        TacticalJob.DepthRun => 26f,
+        TacticalJob.DepthRun => 34f,
         TacticalJob.ThirdPlayerOption => 22f,
         TacticalJob.NearOutlet => 20f,
         TacticalJob.DefensiveCover => 28f,
@@ -490,16 +490,16 @@ public sealed partial class TeamJobCoordinator
         bool inOwnHalf = ballProj <= 0f;
         bool inOwnThird = ballProj <= -(_pitch.HalfLength / 3f);
         bool hasNominalSlot = formation.TryGet(player.Id, out NominalSlot slot);
-        float slotNormZ = hasNominalSlot ? slot.NormZ : anchorZ;
+        float worldSlotNormZ = hasNominalSlot ? slot.NormZ * attackDirX : anchorZ;
         if (inOwnHalf &&
             player.Role == TacticalRole.FullBack &&
             MathF.Abs(ballXZ.Y) >= 8f &&
-            slotNormZ * ballXZ.Y < 0f)
+            worldSlotNormZ * ballXZ.Y < 0f)
         {
             float maxZ = inOwnThird ? 11.5f : 15.0f;
-            if (hasNominalSlot && MathF.Abs(slot.NormZ) > 0.05f)
+            if (hasNominalSlot && MathF.Abs(worldSlotNormZ) > 0.05f)
             {
-                return slot.NormZ > 0f
+                return worldSlotNormZ > 0f
                     ? Math.Clamp(anchorZ, 4.0f, maxZ)
                     : Math.Clamp(anchorZ, -maxZ, -4.0f);
             }
@@ -510,7 +510,7 @@ public sealed partial class TeamJobCoordinator
             player.Role == TacticalRole.CenterBack &&
             MathF.Abs(ballXZ.Y) >= 14.0f)
         {
-            bool isBallSideCb = slotNormZ * ballXZ.Y >= 0f;
+            bool isBallSideCb = worldSlotNormZ * ballXZ.Y >= 0f;
             if (isBallSideCb)
                 return Math.Clamp(anchorZ, -10.0f, 10.0f);
 
@@ -520,6 +520,111 @@ public sealed partial class TeamJobCoordinator
         }
 
         return anchorZ;
+    }
+
+    /// <summary>
+    /// Enforces a minimum lateral separation and nominal left-to-right <c>worldSlotNormZ</c> ordering
+    /// across active defending <see cref="TacticalRole.CenterBack"/>s so two CBs never stack vertically
+    /// or invert sides when both shade toward a central striker.
+    /// </summary>
+    private void EnforceCenterBackLineSeparation(
+        IReadOnlyList<FootballerState> players,
+        TeamId team,
+        TeamFormation formation,
+        float attackDirX)
+    {
+        Span<int> cbIndices = stackalloc int[4];
+        Span<float> cbSlotZ = stackalloc float[4];
+        int cbCount = 0;
+
+        for (int i = 0; i < players.Count && cbCount < cbIndices.Length; i++)
+        {
+            FootballerState p = players[i];
+            if (p.Team != team || !p.IsActiveOnPitch || p.Role != TacticalRole.CenterBack) continue;
+            if (!_assignments.TryGetValue(p.Id, out TeamJobAssignment assigned)) continue;
+            if (assigned.Job is not (TacticalJob.DefensiveLine or TacticalJob.Marker or TacticalJob.ProtectGap or TacticalJob.CoverDefender)) continue;
+
+            float slotZ = formation.TryGetWorldAnchor(p.Id, attackDirX, out Vector3 worldSlot)
+                ? worldSlot.Z
+                : AnchorOf(p).Z;
+            cbIndices[cbCount] = i;
+            cbSlotZ[cbCount] = slotZ;
+            cbCount++;
+        }
+
+        if (cbCount < 2) return;
+
+        // Deterministic insertion sort by nominal worldSlotZ ascending (left -> right).
+        for (int i = 1; i < cbCount; i++)
+        {
+            int idx = cbIndices[i];
+            float keyZ = cbSlotZ[i];
+            int j = i - 1;
+            while (j >= 0 && (cbSlotZ[j] > keyZ || (MathF.Abs(cbSlotZ[j] - keyZ) < 1e-4f && players[cbIndices[j]].Id > players[idx].Id)))
+            {
+                cbIndices[j + 1] = cbIndices[j];
+                cbSlotZ[j + 1] = cbSlotZ[j];
+                j--;
+            }
+            cbIndices[j + 1] = idx;
+            cbSlotZ[j + 1] = keyZ;
+        }
+
+        float minPitchZ = -_pitch.HalfWidth + 2.5f;
+        float maxPitchZ = _pitch.HalfWidth - 2.5f;
+
+        for (int i = 0; i < cbCount - 1; i++)
+        {
+            FootballerState leftCb = players[cbIndices[i]];
+            FootballerState rightCb = players[cbIndices[i + 1]];
+            TeamJobAssignment leftAssign = _assignments[leftCb.Id];
+            TeamJobAssignment rightAssign = _assignments[rightCb.Id];
+
+            bool leftLine = leftAssign.Job == TacticalJob.DefensiveLine;
+            bool rightLine = rightAssign.Job == TacticalJob.DefensiveLine;
+            bool leftAdjustable = leftAssign.Job is TacticalJob.DefensiveLine or TacticalJob.ProtectGap or TacticalJob.CoverDefender;
+            bool rightAdjustable = rightAssign.Job is TacticalJob.DefensiveLine or TacticalJob.ProtectGap or TacticalJob.CoverDefender;
+            if (!leftAdjustable && !rightAdjustable) continue;
+
+            // Use 5.05 m when both sit on the same DefensiveLine X (satisfying the 5 m target floor),
+            // and 4.5 m when one CB is actively man-marking or covering so we prevent physical stacking
+            // without pushing the line CB away from an imminent marking handover.
+            float minSep = (leftLine && rightLine) ? 5.05f : 4.5f;
+            float leftZ = leftAssign.Anchor.Z;
+            float rightZ = rightAssign.Anchor.Z;
+            if (rightZ - leftZ >= minSep || leftZ - rightZ > 10.0f) continue;
+
+            if (leftLine && rightLine)
+            {
+                float mid = 0.5f * (leftZ + rightZ);
+                float newLeftZ = Math.Clamp(mid - minSep * 0.5f, minPitchZ, maxPitchZ - minSep);
+                float newRightZ = Math.Clamp(newLeftZ + minSep, minPitchZ + minSep, maxPitchZ);
+                RefreshKeptAnchor(leftCb.Id, leftAssign, new Vector3(leftAssign.Anchor.X, 0f, newLeftZ));
+                RefreshKeptAnchor(rightCb.Id, rightAssign, new Vector3(rightAssign.Anchor.X, 0f, newRightZ));
+            }
+            else if (leftAdjustable && !rightLine)
+            {
+                // Only separate when the partner CB (rightCb) has not crossed into leftCb's nominal zone
+                // (if rightCb is already closer to leftCb's slot, a marking handover is imminent).
+                if (MathF.Abs(rightZ - cbSlotZ[i + 1]) <= MathF.Abs(rightZ - cbSlotZ[i]) + 1.5f)
+                {
+                    float minAllowedLeftZ = MathF.Max(minPitchZ, MathF.Min(leftZ, cbSlotZ[i]) - 3.5f);
+                    float clampedLeftZ = Math.Clamp(rightZ - minSep, minAllowedLeftZ, maxPitchZ);
+                    if (MathF.Abs(clampedLeftZ - leftZ) > 0.05f)
+                        RefreshKeptAnchor(leftCb.Id, leftAssign, new Vector3(leftAssign.Anchor.X, 0f, clampedLeftZ));
+                }
+            }
+            else if (rightAdjustable)
+            {
+                if (MathF.Abs(leftZ - cbSlotZ[i]) <= MathF.Abs(leftZ - cbSlotZ[i + 1]) + 1.5f)
+                {
+                    float maxAllowedRightZ = MathF.Min(maxPitchZ, MathF.Max(rightZ, cbSlotZ[i + 1]) + 3.5f);
+                    float clampedRightZ = Math.Clamp(leftZ + minSep, minPitchZ, maxAllowedRightZ);
+                    if (MathF.Abs(clampedRightZ - rightZ) > 0.05f)
+                        RefreshKeptAnchor(rightCb.Id, rightAssign, new Vector3(rightAssign.Anchor.X, 0f, clampedRightZ));
+                }
+            }
+        }
     }
 
     private (int AdvancedFbId, float VacatedFlankSign) FindAdvancedFullBackFlank(

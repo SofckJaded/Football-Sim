@@ -566,6 +566,8 @@ public sealed class ReceptionPlanner
             ReceptionTouchKind.OpenBody, meetXZ + actionPerp * (OpenBodyOffsetMeters * openSide), actionFacing,
             sprint: false, shield: false, space01: 0f, pace01: 0f);
 
+        Vector2 awayFromPressure = SafeNormalize(meetXZ - pressureFromXZ, attackXZ);
+
         // 3. Stride touch: keep running and touch the ball into the space ahead of the run.
         //    The lead is NOT part of the AUD-P4 body-offset invariant: it is a forward touch on the ball's
         //    own path, not a step to one side of it, so it carries the contact point ahead of the meeting
@@ -575,10 +577,35 @@ public sealed class ReceptionPlanner
         //    ~0.15 m approach deadband the body still ends up < 0.95 m from the ball — inside the 1.24 m
         //    receiving reach (BallContactRules.ReachRadius). That is why the lead keeps its value: it makes
         //    the touch forward rather than a stop-and-trap.
+        //    ai90: if the receiver paused or checked toward the pass while the forward attack lane is open,
+        //    evaluate StrideTouch along the open forward lane and grant pressure relief (100% when the pass
+        //    arrives from behind/laterally along the stride, 70% on a head-on ball) when the presser is
+        //    strictly behind that forward stride direction.
         Vector2 runXZ = SafeNormalize(new Vector2(obs.SelfVelocity.X, obs.SelfVelocity.Z), actionFacing);
-        Vector2 stridePoint = meetXZ + runXZ * StrideLeadMeters;
-        float strideClearance = NearestOpponentDistance(obs, stridePoint + runXZ * StrideLeadMeters, out _);
+        Vector2 strideDir = runXZ;
+        Vector2 stridePoint = meetXZ + strideDir * StrideLeadMeters;
+        float strideClearance = NearestOpponentDistance(obs, stridePoint + strideDir * StrideLeadMeters, out _);
         float strideSpace01 = Clearance01(strideClearance, SpaceReferenceMeters);
+
+        Vector2 forwardEscapeDir = SafeNormalize(awayFromPressure + attackXZ * EscapeUpfieldBias, attackXZ);
+        TryUpgradeForwardStride(obs, meetXZ, attackXZ, attackXZ, ref strideDir, ref stridePoint, ref strideClearance, ref strideSpace01);
+        if (hasPresser && Vector2.Dot(forwardEscapeDir, attackXZ) > 0.25f)
+            TryUpgradeForwardStride(obs, meetXZ, attackXZ, forwardEscapeDir, ref strideDir, ref stridePoint, ref strideClearance, ref strideSpace01);
+
+        float strideReliefScale = 0f;
+        if (hasPresser && strideSpace01 >= 0.65f)
+        {
+            Vector2 toPresser = SafeNormalize(presserAtArrivalXZ - meetXZ, Vector2.Zero);
+            if (toPresser.LengthSquared() > 1e-4f && Vector2.Dot(toPresser, strideDir) < -0.25f)
+            {
+                Vector2 ballDir = SafeNormalize(new Vector2(ballVelocityAtMeet.X, ballVelocityAtMeet.Z), strideDir);
+                // Taking a pass in forward stride relieves a trailing presser fully when the pass arrives
+                // from behind or laterally (dot with attackXZ >= -0.25); a head-on pass coming back down
+                // the pitch into a close trailing presser still earns partial relief (0.70).
+                strideReliefScale = Vector2.Dot(ballDir, attackXZ) >= -0.25f ? 1.00f : 0.70f;
+            }
+        }
+
         float stridePace01 = Clamp01((incomingSpeed - StrideSafeIncomingSpeed) / StrideIncomingSpeedSpan);
         if (strideClearance < StrideClearanceMeters)
         {
@@ -587,14 +614,13 @@ public sealed class ReceptionPlanner
         else
         {
             AddOption(obs, reach, meetSeconds, pressure, uncertainty, pressureKnown,
-                ReceptionTouchKind.StrideTouch, stridePoint, runXZ, sprint: true, shield: false,
-                space01: strideSpace01, pace01: stridePace01);
+                ReceptionTouchKind.StrideTouch, stridePoint, strideDir, sprint: true, shield: false,
+                space01: strideSpace01, pace01: stridePace01, strideReliefScale: strideReliefScale);
         }
 
         // 4. Shield: meet it with the body on the presser's side and shield the first touch. When only a
         //    call exists the body still goes between the ball and the goal side — that is what the shout
         //    can justify; it is scored down by the call's own direction uncertainty.
-        Vector2 awayFromPressure = SafeNormalize(meetXZ - pressureFromXZ, attackXZ);
         Vector2 shieldFacing = hasPresser ? awayFromPressure : SafeNormalize(awayFromPressure, attackXZ);
         AddOption(obs, reach, meetSeconds, pressure, uncertainty, pressureKnown,
             ReceptionTouchKind.Shield, meetXZ, shieldFacing, sprint: false, shield: true, space01: 0f, pace01: 0f);
@@ -652,6 +678,36 @@ public sealed class ReceptionPlanner
     // One evaluated pair.
     // ---------------------------------------------------------------------------------------------
 
+    private void TryUpgradeForwardStride(
+        in FootballerObservation obs,
+        Vector2 meetXZ,
+        Vector2 attackXZ,
+        Vector2 candidateDir,
+        ref Vector2 strideDir,
+        ref Vector2 stridePoint,
+        ref float strideClearance,
+        ref float strideSpace01)
+    {
+        Vector2 candPoint = meetXZ + candidateDir * StrideLeadMeters;
+        Vector2 candProbe = candPoint + candidateDir * StrideLeadMeters;
+        if (MathF.Abs(candProbe.X) > _pitch.HalfLength - 1.0f || MathF.Abs(candProbe.Y) > _pitch.HalfWidth - 1.0f)
+            return;
+
+        float candClearance = NearestOpponentDistance(obs, candProbe, out _);
+        float candSpace01 = Clearance01(candClearance, SpaceReferenceMeters);
+        if (candClearance < StrideClearanceMeters || candSpace01 < 0.65f)
+            return;
+
+        bool currentNotForward = Vector2.Dot(strideDir, attackXZ) < 0.35f;
+        if (candClearance > strideClearance || (currentNotForward && candClearance >= strideClearance - 0.5f))
+        {
+            strideDir = candidateDir;
+            stridePoint = candPoint;
+            strideClearance = candClearance;
+            strideSpace01 = candSpace01;
+        }
+    }
+
     private void AddOption(
         in FootballerObservation obs,
         in ReachKinematics reach,
@@ -665,7 +721,8 @@ public sealed class ReceptionPlanner
         bool sprint,
         bool shield,
         float space01,
-        float pace01)
+        float pace01,
+        float strideReliefScale = 0f)
     {
         meetingPointXZ = ClampToPitch(meetingPointXZ);
         // AUD-P4: a body-offset touch may not carry the contact point further from the ball's predicted
@@ -712,16 +769,20 @@ public sealed class ReceptionPlanner
         ReceptionValueTerms terms = _receptionValue.Evaluate(obs, obs.SelfId, meetingPointXZ, pressure);
         float normalizedValue = _receptionValue.MaxValue > 1e-4f ? terms.Value / _receptionValue.MaxValue : 0f;
 
-        bool reliefKind = kind is ReceptionTouchKind.Shield or ReceptionTouchKind.EscapePressure;
+        bool reliefKind = kind is ReceptionTouchKind.Shield or ReceptionTouchKind.EscapePressure ||
+                          (kind == ReceptionTouchKind.StrideTouch && strideReliefScale > 0f);
         bool spaceKind = kind is ReceptionTouchKind.StrideTouch or ReceptionTouchKind.EscapePressure;
         // ai64 (Task 3.2): EscapePressure only earns its space & relief terms when real pressure exists,
         // so unpressed receptions (pressure <= 0.15) keep Kill/OpenBody instead of forcing Sprint + offset.
         float spaceBonus = kind == ReceptionTouchKind.EscapePressure
             ? SpaceWeight * space01 * Clamp01((pressure - 0.15f) / 0.15f)
             : (spaceKind ? SpaceWeight * space01 : 0f);
-        float escapeReliefScale = kind == ReceptionTouchKind.EscapePressure
-            ? Clamp01((pressure - 0.10f) / 0.15f)
-            : 1f;
+        float reliefScale = kind switch
+        {
+            ReceptionTouchKind.EscapePressure => Clamp01((pressure - 0.10f) / 0.15f),
+            ReceptionTouchKind.StrideTouch => strideReliefScale,
+            _ => 1f
+        };
 
         float oneTwoWallBias = obs.Combination.IsReceiver &&
                                obs.Combination.Kind == CombinationKind.OneTwo &&
@@ -735,7 +796,7 @@ public sealed class ReceptionPlanner
                       + oneTwoWallBias
                       + spaceBonus
                       + (reliefKind && pressureKnown
-                          ? PressureReliefWeight * pressure * escapeReliefScale * (1f - ReliefUncertaintyDiscount * uncertainty)
+                          ? PressureReliefWeight * pressure * reliefScale * (1f - ReliefUncertaintyDiscount * uncertainty)
                           : 0f)
                       - UncertaintyWeight * uncertainty * UncertaintySensitivity(kind)
                       - (kind == ReceptionTouchKind.StrideTouch ? StridePacePenaltyWeight * pace01 : 0f);

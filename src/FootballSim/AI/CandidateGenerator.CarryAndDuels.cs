@@ -53,30 +53,46 @@ public sealed partial class CandidateGenerator
         float nearestOppDist,
         float opponentArrivalSeconds)
     {
-        // A9.6b: outside the final third a winger drives into the half-space, not at the touchline. The old
-        // target was `HalfWidth - 6`, which made every wide attack a run at the line and left the flank as
-        // the only place a carry could go.
-        Vector2 idealDriveTarget = obs.SelfRole == TacticalRole.Winger && !inFinalThird
-            ? new Vector2(oppGoalCenter.X * 0.85f, MathF.Sign(obs.SelfPosition.Z) * (_pitch.HalfWidth * 0.50f))
-            : goalXZ;
-
-        Vector2 forwardDir = SimMath.SafeNormalize(idealDriveTarget - selfXZ, new Vector2(obs.AttackingDirectionX, 0f));
+        // A9.6b / ai90: outside the final third a winger evaluates both the half-space drive and the straight
+        // touchline channel, picking whichever has the better direction score rather than forcing every wide
+        // carry inward into central midfield traffic.
+        Vector2 fallbackForward = new(obs.AttackingDirectionX, 0f);
+        Vector2 forwardDir;
+        float bestScore;
+        float bestSpace;
+        if (obs.SelfRole == TacticalRole.Winger && !inFinalThird)
+        {
+            float sideSign = MathF.Sign(selfXZ.Y);
+            Vector2 halfSpaceTarget = new(oppGoalCenter.X * 0.85f, sideSign * (_pitch.HalfWidth * 0.50f));
+            Vector2 channelTarget = new(oppGoalCenter.X * 0.85f, sideSign * (_pitch.HalfWidth - 4.5f));
+            Vector2 halfSpaceDir = SimMath.SafeNormalize(halfSpaceTarget - selfXZ, fallbackForward);
+            Vector2 channelDir = SimMath.SafeNormalize(channelTarget - selfXZ, fallbackForward);
+            float halfSpaceScore = ScoreCarryDirection(obs, selfXZ, halfSpaceDir, out float halfSpaceRoom);
+            float channelScore = ScoreCarryDirection(obs, selfXZ, channelDir, out float channelRoom);
+            if (channelScore > halfSpaceScore)
+            {
+                forwardDir = channelDir;
+                bestScore = channelScore;
+                bestSpace = channelRoom;
+            }
+            else
+            {
+                forwardDir = halfSpaceDir;
+                bestScore = halfSpaceScore;
+                bestSpace = halfSpaceRoom;
+            }
+        }
+        else
+        {
+            forwardDir = SimMath.SafeNormalize(goalXZ - selfXZ, fallbackForward);
+            bestScore = ScoreCarryDirection(obs, selfXZ, forwardDir, out bestSpace);
+        }
 
         // A2.4: the one local pressure window per decision is built in GenerateOnBallCandidates (AIB-01 moved
         // it ahead of the pass trigger so the emergency release can read it); every carry direction and the
         // shield action reuse that build.
 
-        // A9.6a/AIB-01/ai79 1.3: how soon an opponent can arrive at the carrier's own feet.
-        float closeness = (opponentArrivalSeconds >= 0f &&
-                           opponentArrivalSeconds < ActionValueScale.ContactRiskArrivalSeconds)
-            ? Math.Clamp(
-                (ActionValueScale.ContactRiskArrivalSeconds - opponentArrivalSeconds) /
-                (ActionValueScale.ContactRiskArrivalSeconds - ActionValueScale.ContactRiskFullArrivalSeconds),
-                0f, 1f)
-            : 0f;
-
         Vector2 bestDir = forwardDir;
-        float bestScore = ScoreCarryDirection(obs, selfXZ, forwardDir, out float bestSpace);
 
         // Candidate carries around the forward direction. The old set only looked at open space, so near
         // a touchline the *emptiest* direction was out of the pitch and the AI dutifully carried the ball
@@ -144,40 +160,30 @@ public sealed partial class CandidateGenerator
             Math.Clamp(selfXZ.Y + bestDir.Y * 4.5f, -_pitch.HalfWidth + CarryLineMargin, _pitch.HalfWidth - CarryLineMargin));
         bestDir = SimMath.SafeNormalize(carryTarget - selfXZ, bestDir);
 
-        // ai79 1.3: front-cone static contact floor — a stationary blocker standing within 2.1 m in the
-        // carrier's forward ±56° cone cannot evade contact risk via zero velocity, and also counts as
-        // imminent contact for Carry commitment breaking.
-        for (int index = 0; index < obs.VisiblePlayers.Count; index++)
-        {
-            PerceivedEntity opponent = obs.VisiblePlayers[index];
-            if (opponent.Team == obs.SelfTeam) continue;
-
-            Vector2 toOpp = new(opponent.EstimatedPosition.X - selfXZ.X, opponent.EstimatedPosition.Z - selfXZ.Y);
-            float dist = toOpp.Length();
-            if (dist >= 2.4f) continue;
-
-            Vector2 toOppDir = dist > 1e-4f ? toOpp / dist : bestDir;
-            if (Vector2.Dot(toOppDir, bestDir) > 0.45f)
-            {
-                CarrierUnderImminentContact = true;
-                float staticCloseness = Math.Clamp((2.4f - dist) / 1.1f, 0f, 1f);
-                if (staticCloseness > closeness) closeness = staticCloseness;
-            }
-        }
+        float bestCorridorClearance = EvaluateCarryCorridorClearance(obs, selfXZ, bestDir);
+        // ai90: directional exit-corridor contest — front/lateral blockers pay full contact risk against the
+        // exit point plus the static front-cone floor, while a strictly trailing chaser behind an open forward
+        // lane is discounted so a winger with 20 m of open grass drives forward instead of recycling back.
+        float closeness = EvaluateCarryExitContest(
+            obs, selfXZ, bestDir, bestCorridorClearance, bestSpace,
+            out bool hasImminentExitBlocker, out bool onlyTrailingPressure);
+        if (hasImminentExitBlocker)
+            CarrierUnderImminentContact = true;
+        else if (onlyTrailingPressure)
+            CarrierUnderImminentContact = false;
 
         int closeOppCount28 = CountOpponentsWithin(obs, selfXZ, 2.8f);
         float carryRiskScale = closeOppCount28 >= 2
             ? ActionValueScale.CarryContactRiskCost
             : ActionValueScale.CarrySingleDefenderContactRiskCost;
         float contactRisk = carryRiskScale * closeness;
-        float bestCorridorClearance = EvaluateCarryCorridorClearance(obs, selfXZ, bestDir);
         float blockedPathPenalty = bestCorridorClearance < 0.5f
             ? ActionValueScale.CarryBlockedPathPenalty * (1f - bestCorridorClearance * 2f)
             : 0f;
 
-        // ai80 / Batch 3: a sharp (>= 60 deg) pivot under close pressure (< 3.0 m) costs time, but agile
-        // high-Dribbling carriers pivoting with CloseControl against a single presser pay a smaller tax.
-        if (nearestOppDist < 3.0f)
+        // ai80 / Batch 3 / ai90: a sharp (>= 60 deg) pivot under close pressure (< 3.0 m) costs time unless
+        // the carrier is turning away from purely trailing pressure into a clear forward corridor.
+        if (nearestOppDist < 3.0f && !onlyTrailingPressure)
         {
             Vector2 selfVelXZ = new(obs.SelfVelocity.X, obs.SelfVelocity.Z);
             Vector2 motionRef = selfVelXZ.LengthSquared() > 0.25f
@@ -226,7 +232,8 @@ public sealed partial class CandidateGenerator
             0f, 1f);
         if (shotRangeRamp01 > 0f &&
             bestSpace >= ActionValueScale.CarryAdvanceMinSpace01 &&
-            (opponentArrivalSeconds < 0f ||
+            ((onlyTrailingPressure && !hasImminentExitBlocker) ||
+             opponentArrivalSeconds < 0f ||
              opponentArrivalSeconds >= ActionValueScale.ContactRiskArrivalSeconds))
         {
             float targetArrival = _pressure.Read(carryTarget, out _).OpponentArrivalSeconds;
@@ -271,7 +278,8 @@ public sealed partial class CandidateGenerator
         // (ActionValueScale carries the corrected arithmetic — the audit's own 1.37 decomposition drops to
         // ≈1.22, not to the 0.95–1.05 the audit quoted, and the remaining ordering is meant to be decided by
         // AIB-07b's advance term and by the re-priced pass set, not by a nominal total).
-        bool opponentClosing = IsOpponentClosingOnCarrier(obs, selfXZ, opponentArrivalSeconds);
+        bool opponentClosing = IsOpponentClosingOnCarrier(
+            obs, selfXZ, bestDir, bestCorridorClearance, bestSpace, opponentArrivalSeconds);
         float carryBonus = _timeOnBall < ActionValueScale.CarryEarlySeconds && !opponentClosing && !obs.Combination.IsReceiver
             ? ActionValueScale.CarryEarlyBonus
             : 0f;
@@ -300,7 +308,18 @@ public sealed partial class CandidateGenerator
         // A man-on shout makes the turn into the pressure worth less (the carrier cannot see what the caller
         // saw, but he can act on "somebody is on you"); a turn shout makes turning worth a little more.
         if (obs.Calls.Kind == TeamCallKind.ManOn)
-            carryPreference -= ActionValueScale.CallCarryPenalty;
+        {
+            // ai89 / ai90: when the chosen carry drives genuinely forward into a clear, open corridor without
+            // an imminent exit blocker, reduce the ManOn carry penalty by 60% so a trailing chaser does not
+            // force an unnecessary backward pass when open grass lies straight ahead.
+            bool openForwardCarry = !hasImminentExitBlocker &&
+                                    bestDir.X * obs.AttackingDirectionX >= 0.55f &&
+                                    bestCorridorClearance >= 0.75f &&
+                                    bestSpace >= 0.65f;
+            carryPreference -= openForwardCarry
+                ? ActionValueScale.CallCarryPenalty * 0.40f
+                : ActionValueScale.CallCarryPenalty;
+        }
         else if (obs.Calls.Kind == TeamCallKind.Turn)
             carryPreference += ActionValueScale.CallTurnCarryBonus;
 
@@ -311,8 +330,9 @@ public sealed partial class CandidateGenerator
         // side: the grass must still be open (0.55), no body may be inside tackle reach plus a step (2.40),
         // and the 6 m × 2.2 m corridor the carrier would run through must be clear of anyone who is still
         // there when he arrives.
+        float sprintContactFloor = onlyTrailingPressure ? 1.40f : SprintGateContactFloorMeters;
         bool sprint = bestSpace > SprintGateSpaceThreshold01 &&
-                      nearestOppDist > SprintGateContactFloorMeters &&
+                      nearestOppDist > sprintContactFloor &&
                       !IsCarryPathBlocked(obs, selfXZ, bestDir);
         bool useCloseControl = !sprint &&
                                nearestOppDist >= 1.5f &&
@@ -328,15 +348,124 @@ public sealed partial class CandidateGenerator
     }
 
     /// <summary>
-    /// AIB-01: true when an opponent that can arrive at the carrier inside
+    /// ai90: directional exit-corridor contact risk for carrying along <paramref name="bestDir"/>.
+    /// Ahead/lateral opponents (<c>align &gt;= -0.10</c>) pay full contact risk against the carrier's exit
+    /// point (plus the front-cone static floor). Strictly trailing chasers (<c>align &lt; -0.10</c>) behind
+    /// a clear forward corridor who cannot outpace the carrier into the exit are scaled by 0.20x.
+    /// Allocation-free, belief-only.
+    /// </summary>
+    private static float EvaluateCarryExitContest(
+        in FootballerObservation obs,
+        Vector2 selfXZ,
+        Vector2 bestDir,
+        float bestCorridorClearance,
+        float bestSpace,
+        out bool hasImminentExitBlocker,
+        out bool onlyTrailingPressure)
+    {
+        hasImminentExitBlocker = false;
+        bool clearCorridor = bestCorridorClearance >= 0.75f &&
+                             bestSpace >= 0.65f &&
+                             bestDir.X * obs.AttackingDirectionX >= 0.35f;
+        bool hasAnyThreat = false;
+        bool hasNonTrailingThreat = false;
+        float maxCloseness = 0f;
+        Vector2 selfVelXZ = new(obs.SelfVelocity.X, obs.SelfVelocity.Z);
+        float effectiveCarrierSpeed = MathF.Max(
+            Vector2.Dot(selfVelXZ, bestDir),
+            obs.SelfAttributes.MaxSprintSpeed * 0.72f);
+
+        for (int index = 0; index < obs.VisiblePlayers.Count; index++)
+        {
+            PerceivedEntity opponent = obs.VisiblePlayers[index];
+            if (opponent.Team == obs.SelfTeam) continue;
+
+            Vector2 oppXZ = new(opponent.EstimatedPosition.X, opponent.EstimatedPosition.Z);
+            Vector2 toOpp = oppXZ - selfXZ;
+            float distSq = toOpp.LengthSquared();
+            if (distSq > 7.0f * 7.0f) continue;
+
+            float dist = MathF.Sqrt(distSq);
+            Vector2 toOppDir = dist > 1e-4f ? toOpp / dist : bestDir;
+            float align = Vector2.Dot(toOppDir, bestDir);
+
+            ReachKinematics oppReach = ReachKinematics.FromEntity(opponent);
+            if (align >= -0.10f)
+            {
+                Vector2 exitProbeXZ = selfXZ + bestDir * MathF.Min(2.4f, dist + 0.8f);
+                float arrivalExit = LocalPressureField.EstimateArrivalSeconds(oppReach, exitProbeXZ);
+                float arrivalSelf = LocalPressureField.EstimateArrivalSeconds(oppReach, selfXZ);
+                float arrival = arrivalExit >= 0f && (arrivalSelf < 0f || arrivalExit < arrivalSelf)
+                    ? arrivalExit
+                    : arrivalSelf;
+                float oppCloseness = ArrivalToCloseness(arrival);
+
+                if (dist < 2.4f && align > 0.45f)
+                {
+                    hasImminentExitBlocker = true;
+                    float staticCloseness = Math.Clamp((2.4f - dist) / 1.1f, 0f, 1f);
+                    if (staticCloseness > oppCloseness) oppCloseness = staticCloseness;
+                }
+
+                if (oppCloseness > maxCloseness) maxCloseness = oppCloseness;
+                if (dist <= 3.5f || (arrival >= 0f && arrival < ActionValueScale.ContactRiskArrivalSeconds))
+                {
+                    hasAnyThreat = true;
+                    hasNonTrailingThreat = true;
+                }
+            }
+            else
+            {
+                float arrivalSelf = LocalPressureField.EstimateArrivalSeconds(oppReach, selfXZ);
+                float oppCloseness = ArrivalToCloseness(arrivalSelf);
+                bool canDiscountChaser = false;
+                if (clearCorridor)
+                {
+                    Vector2 oppVelXZ = new(opponent.EstimatedVelocity.X, opponent.EstimatedVelocity.Z);
+                    float chaseAdvantage = Vector2.Dot(oppVelXZ, bestDir) - effectiveCarrierSpeed;
+                    if (dist >= 1.45f && chaseAdvantage <= 0.5f)
+                    {
+                        oppCloseness *= 0.20f;
+                        canDiscountChaser = true;
+                    }
+                }
+
+                if (oppCloseness > maxCloseness) maxCloseness = oppCloseness;
+                if (dist <= 3.5f || (arrivalSelf >= 0f && arrivalSelf < ActionValueScale.ContactRiskArrivalSeconds))
+                {
+                    hasAnyThreat = true;
+                    if (!canDiscountChaser)
+                        hasNonTrailingThreat = true;
+                }
+            }
+        }
+
+        onlyTrailingPressure = clearCorridor && hasAnyThreat && !hasNonTrailingThreat;
+        return maxCloseness;
+    }
+
+    private static float ArrivalToCloseness(float arrivalSeconds)
+    {
+        if (arrivalSeconds < 0f || arrivalSeconds >= ActionValueScale.ContactRiskArrivalSeconds)
+            return 0f;
+        return Math.Clamp(
+            (ActionValueScale.ContactRiskArrivalSeconds - arrivalSeconds) /
+            (ActionValueScale.ContactRiskArrivalSeconds - ActionValueScale.ContactRiskFullArrivalSeconds),
+            0f, 1f);
+    }
+
+    /// <summary>
+    /// AIB-01 / ai90: true when an opponent that can arrive at the carrier inside
     /// <see cref="ActionValueScale.CarryEarlySuppressArrivalSeconds"/> is also running at him at least
-    /// <see cref="ClosingSpeedThresholdMetersPerSecond"/> fast. The test is on the perceived velocity — the
-    /// same belief the decision is allowed to use — so a stationary or retreating defender never withdraws the
-    /// early-carry tempo bonus; he is already priced by the arrival-based contact risk.
+    /// <see cref="ClosingSpeedThresholdMetersPerSecond"/> fast. Strictly trailing chasers behind a clear
+    /// open forward corridor do not strip the early-carry tempo bonus.
     /// </summary>
     private static bool IsOpponentClosingOnCarrier(
         in FootballerObservation obs,
         Vector2 selfXZ,
+        Vector2 bestDir,
+        float bestCorridorClearance,
+        float bestSpace,
         float opponentArrivalSeconds)
     {
         // Nothing inside the contact window means no withdrawal at all; the field's own estimate is the
@@ -347,6 +476,13 @@ public sealed partial class CandidateGenerator
             return false;
         }
 
+        bool clearCorridor = bestCorridorClearance >= 0.75f &&
+                             bestSpace >= 0.65f &&
+                             bestDir.X * obs.AttackingDirectionX >= 0.35f;
+        Vector2 selfVelXZ = new(obs.SelfVelocity.X, obs.SelfVelocity.Z);
+        float effectiveCarrierSpeed = MathF.Max(
+            Vector2.Dot(selfVelXZ, bestDir),
+            obs.SelfAttributes.MaxSprintSpeed * 0.72f);
         float fastestClose = 0f;
         for (int index = 0; index < obs.VisiblePlayers.Count; index++)
         {
@@ -354,12 +490,23 @@ public sealed partial class CandidateGenerator
             if (opponent.Team == obs.SelfTeam) continue;
 
             Vector2 opponentXZ = new(opponent.EstimatedPosition.X, opponent.EstimatedPosition.Z);
+            Vector2 velocityXZ = new(opponent.EstimatedVelocity.X, opponent.EstimatedVelocity.Z);
+            if (clearCorridor)
+            {
+                Vector2 toOpp = opponentXZ - selfXZ;
+                float dist = toOpp.Length();
+                if (dist >= 1.45f && Vector2.Dot(toOpp / dist, bestDir) < -0.15f &&
+                    Vector2.Dot(velocityXZ, bestDir) - effectiveCarrierSpeed <= 0.5f)
+                {
+                    continue;
+                }
+            }
+
             float arrival = LocalPressureField.EstimateArrivalSeconds(
                 ReachKinematics.FromEntity(opponent), selfXZ);
             if (arrival < 0f || arrival >= ActionValueScale.CarryEarlySuppressArrivalSeconds) continue;
 
             Vector2 toCarrier = SimMath.SafeNormalize(selfXZ - opponentXZ, Vector2.Zero);
-            Vector2 velocityXZ = new(opponent.EstimatedVelocity.X, opponent.EstimatedVelocity.Z);
             float closingSpeed = Vector2.Dot(velocityXZ, toCarrier);
             if (closingSpeed > fastestClose) fastestClose = closingSpeed;
         }
@@ -714,20 +861,27 @@ public sealed partial class CandidateGenerator
         float crowding = 1f - nearestOppDist / ShieldRadiusMeters;
         float patience = 1f - Math.Clamp(_timeOnBall / ShieldMaxTimeOnBall, 0f, 1f);
 
-        // Batch 3.2: back-to-goal / hold-up lift when a single defender is behind the carrier's body.
+        // Batch 3.2 / ai88: back-to-goal / hold-up lift when a single defender is behind the carrier's body.
         Vector2 dirToOpp = SimMath.SafeNormalize(nearestOppXZ - selfXZ, -obs.SelfFacingXZ);
         float approachDot = Vector2.Dot(SimMath.SafeNormalize(obs.SelfFacingXZ, new Vector2(obs.AttackingDirectionX, 0f)), dirToOpp);
-        bool singleRearDefender = approachDot < -0.25f && !CarrierSurrounded;
+        bool singleRearDefender = approachDot < -0.25f && !CarrierUnderDoublePress;
         float rearHoldUpBonus = singleRearDefender
             ? ActionValueScale.ShieldRearHoldUpBonus + ActionValueScale.ShieldRearCrowdingBonus * crowding
             : 0f;
 
+        float patienceWeight = CarrierUnderDoublePress
+            ? ActionValueScale.ShieldPatienceBonus * 0.5f
+            : ActionValueScale.ShieldPatienceBonus;
+
         float utility = ActionValueScale.ShieldBaseValue
                         + ActionValueScale.ShieldCrowdingBonus * crowding
-                        + ActionValueScale.ShieldPatienceBonus * patience
+                        + patienceWeight * patience
                         + rearHoldUpBonus;
-        // A7.2: "man on" is exactly the event shielding exists for — the caller's shout raises it.
-        float callPreference = obs.Calls.Kind == TeamCallKind.ManOn ? ActionValueScale.CallShieldBonus : 0f;
+        // A7.2 / ai88: "man on" raises shielding against a single defender, but under a double press the
+        // carrier should release into an open pass rather than lock into hold-up until dispossessed.
+        float callPreference = obs.Calls.Kind == TeamCallKind.ManOn
+            ? (CarrierUnderDoublePress ? 0.40f * ActionValueScale.CallShieldBonus : ActionValueScale.CallShieldBonus)
+            : 0f;
 
         var command = new FootballerCommand(
             hold, away, false, true, false, false, false, Vector3.Zero,

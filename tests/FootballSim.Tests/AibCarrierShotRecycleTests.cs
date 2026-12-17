@@ -61,9 +61,10 @@ public sealed class AibCarrierShotRecycleTests
         UtilityCandidate deepRecycle = PassTo(generator, DeepMateId, "Recycle");
 
         // Pre-fix both preferences were exactly 0.00. Now the near recycle pays
-        // ProgressBonus x (-12 / 20) = -0.21 plus BackwardTerritoryCost = -0.12 because a forward pass
-        // exists in the set: -0.33. (Lane clearance is 1.0 — no opponents — so the risk terms are zero.)
-        Assert.Equal(-0.33f, nearRecycle.Terms.Preference, precision: 2);
+        // ProgressBonus x (-12 / 20) plus -BackwardTerritoryCost because a forward pass
+        // exists in the set. (Lane clearance is 1.0 — no opponents — so the risk terms are zero.)
+        float expectedNearPref = ActionValueScale.ProgressBonus * (-12f / 20f) - ActionValueScale.BackwardTerritoryCost;
+        Assert.Equal(expectedNearPref, nearRecycle.Terms.Preference, precision: 2);
 
         // The deeper ball loses ground further, so it must carry the larger penalty. Pre-fix the two were
         // identical (both 0.00), which is exactly the "deeper is free" inversion.

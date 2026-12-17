@@ -381,16 +381,27 @@ public sealed partial class CandidateGenerator
     public const float ShieldMaxTimeOnBall = 1.6f;
 
     /// <summary>Nearest opponent inside which clearing the ball is worth considering.</summary>
-    internal const float ClearancePressureMeters = 5.0f;
+    internal const float ClearancePressureMeters = 3.2f;
 
     /// <summary>Own-half projection (metres, attack-relative) from which a clearance is considered.</summary>
     internal const float ClearanceOwnThirdProjX = -25.0f;
 
     /// <summary>
-    /// Highest attack-relative projection (metres) at which a boxed-in touchline escape lob is permitted
-    /// (ai66): keeps midfield escapes active while strictly forbidding attacking-half goal-kick hoofs.
+    /// Own penalty-box emergency projection (metres, attack-relative) inside which imminent tackle
+    /// pressure permits an immediate clearance even when a pass candidate exists.
     /// </summary>
-    internal const float ClearanceBoxedInMaxProjX = 12.0f;
+    internal const float ClearanceEmergencyBoxProjX = -34.5f;
+
+    /// <summary>
+    /// Highest attack-relative projection (metres) at which a boxed-in touchline escape lob is permitted:
+    /// restricts escape clearances to the defensive half and forbids aimless midfield/attacking-half punts.
+    /// </summary>
+    internal const float ClearanceBoxedInMaxProjX = -10.0f;
+
+    /// <summary>
+    /// Minimum pass candidate utility that counts as a playable outlet and suppresses aimless clearances.
+    /// </summary>
+    internal const float ClearanceViablePassFloor = 0.22f;
 
     /// <summary>Earliest time on the ball before a clearance is allowed, in seconds.</summary>
     internal const float ClearanceMinTimeOnBall = 0.35f;
@@ -776,8 +787,17 @@ public sealed partial class CandidateGenerator
     /// <summary>ai81: lateral offset of the diagonal channel space probe, in metres.</summary>
     public const float SpaceProbeDiagonalLateralMeters = 4.5f;
 
-    /// <summary>ai81: bounded penetration preference for behind-the-line or wide-channel space passes.</summary>
-    public const float SpacePenetrationPreferenceMax = 0.10f;
+    /// <summary>ai88: forward distance of the inward half-space channel probe from a wide receiver, in metres.</summary>
+    public const float SpaceProbeInwardForwardMeters = 12f;
+
+    /// <summary>ai88: inward lateral shift of the half-space channel probe from a wide receiver, in metres.</summary>
+    public const float SpaceProbeInwardLateralMeters = 8.5f;
+
+    /// <summary>ai88: minimum absolute lateral coordinate for a receiver to trigger the inward half-space probe, in metres.</summary>
+    public const float SpaceProbeWideMinLateralMeters = 14f;
+
+    /// <summary>ai81/ai88: bounded penetration preference for behind-the-line, wide-channel, or open half-space passes.</summary>
+    public const float SpacePenetrationPreferenceMax = 0.18f;
 
     /// <summary>
     /// AUD-P3: the nearer of the two space probes, in metres ahead of the receiver along the attack axis.
@@ -902,13 +922,13 @@ public sealed partial class CandidateGenerator
     /// arbitrary 1.0 that would make an unraced ball look certain, and it is the only place the race
     /// enters the pass model (the promise replaces the receiver-arrival estimate).
     /// </summary>
-    public const float SpacePromiseConfidenceBase = 0.50f;
+    public const float SpacePromiseConfidenceBase = 0.62f;
 
-    /// <summary>AUD-P3: how much of a full second's race margin the promise confidence carries.</summary>
-    public const float SpacePromiseConfidenceMarginWeight = 0.50f;
+    /// <summary>AUD-P3/ai88: how much of a full race margin scale the promise confidence carries.</summary>
+    public const float SpacePromiseConfidenceMarginWeight = 0.38f;
 
-    /// <summary>AUD-P3: race margin, in seconds, at which the confidence term saturates (a clear win).</summary>
-    public const float SpacePromiseConfidenceMarginScaleSeconds = 1f;
+    /// <summary>AUD-P3/ai88: race margin, in seconds, at which the confidence term saturates (a clear win).</summary>
+    public const float SpacePromiseConfidenceMarginScaleSeconds = 0.85f;
 
     /// <summary>
     /// AUD-P3: floor of the derived space-promise confidence. Unreachable with the 0.35 s race margin

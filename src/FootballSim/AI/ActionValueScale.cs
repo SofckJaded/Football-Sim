@@ -364,19 +364,37 @@ public static class ActionValueScale
     /// close-range chance by both the mouth-angle discount and this baseline. The curve still bottoms out at
     /// <see cref="ShotConversionFar"/>, so a covered twenty-metre shot remains cheap.
     /// </remarks>
+    /// <summary>Conversion baseline at point-blank range (inside six-yard box), as a probability.</summary>
+    public const float ShotConversionPointBlank = 0.64f;
+
     public const float ShotConversionNear = 0.46f;
 
     /// <summary>Conversion at the edge of the shooting range, as a probability.</summary>
     public const float ShotConversionFar = 0.10f;
 
-    /// <summary>Distance at which the conversion curve starts, in metres.</summary>
+    /// <summary>Distance at which the point-blank conversion plateau ends, in metres.</summary>
     public const float ShotNearMeters = 6f;
+
+    /// <summary>Distance at which the close-range ramp blends into the mid/long-range curve, in metres.</summary>
+    public const float ShotCloseRangeMeters = 11f;
 
     /// <summary>Distance at which the conversion curve bottoms out, in metres.</summary>
     public const float ShotFarMeters = 26f;
 
-    /// <summary>How much of the conversion the lane clearance carries versus the distance.</summary>
+    /// <summary>Reduced lane weight at point-blank range so a trailing/offset defender cannot tank a tap-in.</summary>
+    public const float ShotLaneWeightPointBlank = 0.35f;
+
+    /// <summary>Distance at which <see cref="ShotLaneWeight"/> reaches full strength, in metres.</summary>
+    public const float ShotLaneWeightFullMeters = 12f;
+
+    /// <summary>How much of the conversion the lane clearance carries versus the distance at full range.</summary>
     public const float ShotLaneWeight = 0.72f;
+
+    /// <summary>Bounded conversion lift when the perceived goalkeeper is clearly out of position (open goal).</summary>
+    public const float OpenGoalConversionBonus = 0.18f;
+
+    /// <summary>Upper cap on conversion probability even for an open-goal tap-in.</summary>
+    public const float OpenGoalConversionCap = 0.92f;
 
     /// <summary>Distance inside which a shot is considered at all, in metres.</summary>
     public const float ShotRangeMeters = 23.5f;
@@ -439,16 +457,44 @@ public static class ActionValueScale
         float goalMouthAngleDegrees = 180f)
     {
         if (!float.IsFinite(distanceMeters)) return 0f;
-        float range = Clamp01(1f - (distanceMeters - ShotNearMeters) / (ShotFarMeters - ShotNearMeters));
-        float lane = 1f - ShotLaneWeight + ShotLaneWeight * Clamp01(laneClearance01);
+        float outerRange = Clamp01(1f - (distanceMeters - ShotNearMeters) / (ShotFarMeters - ShotNearMeters));
+        float baseConversion = ShotConversionFar + (ShotConversionNear - ShotConversionFar) * outerRange;
+        if (distanceMeters < ShotCloseRangeMeters)
+        {
+            float closeRangeAtEdge = Clamp01(1f - (ShotCloseRangeMeters - ShotNearMeters) / (ShotFarMeters - ShotNearMeters));
+            float outerAtCloseEdge = ShotConversionFar + (ShotConversionNear - ShotConversionFar) * closeRangeAtEdge;
+            float closeT = Clamp01((distanceMeters - ShotNearMeters) / (ShotCloseRangeMeters - ShotNearMeters));
+            baseConversion = ShotConversionPointBlank + (outerAtCloseEdge - ShotConversionPointBlank) * closeT;
+        }
+
+        float laneT = Clamp01((distanceMeters - ShotNearMeters) / (ShotLaneWeightFullMeters - ShotNearMeters));
+        float effectiveLaneWeight = ShotLaneWeightPointBlank + (ShotLaneWeight - ShotLaneWeightPointBlank) * laneT;
+        float lane = 1f - effectiveLaneWeight + effectiveLaneWeight * Clamp01(laneClearance01);
         float mouthAngle = float.IsFinite(goalMouthAngleDegrees) ? goalMouthAngleDegrees : 180f;
         float angle = Math.Clamp(mouthAngle / ShotMouthAngleFullDegrees, ShotMouthAngleFloor, 1f);
-        return Clamp01((ShotConversionFar + (ShotConversionNear - ShotConversionFar) * range) * lane * angle);
+        return Clamp01(baseConversion * lane * angle);
     }
 
     /// <summary>The shot's value on the documented scale: conversion × goal − (1 − conversion) × miss cost.</summary>
     public static float ShotValue(float distanceMeters, float laneClearance01, float goalMouthAngleDegrees = 180f) =>
         ExpectedValue(ShotConversion(distanceMeters, laneClearance01, goalMouthAngleDegrees), GoalValue, ShotMissCost);
+
+    /// <summary>
+    /// Shot value when the perceived goalkeeper is out of position (open goal): adds a bounded angle-scaled
+    /// conversion lift capped at <see cref="OpenGoalConversionCap"/>.
+    /// </summary>
+    public static float OpenGoalShotValue(
+        float distanceMeters,
+        float laneClearance01,
+        float goalMouthAngleDegrees = 180f)
+    {
+        if (!float.IsFinite(distanceMeters)) return ExpectedValue(0f, GoalValue, ShotMissCost);
+        float mouthAngle = float.IsFinite(goalMouthAngleDegrees) ? goalMouthAngleDegrees : 180f;
+        float angle = Math.Clamp(mouthAngle / ShotMouthAngleFullDegrees, ShotMouthAngleFloor, 1f);
+        float baseConv = ShotConversion(distanceMeters, laneClearance01, goalMouthAngleDegrees);
+        float openConv = MathF.Min(OpenGoalConversionCap, baseConv + OpenGoalConversionBonus * angle);
+        return ExpectedValue(openConv, GoalValue, ShotMissCost);
+    }
 
     // ---------------------------------------------------------------------------------------------
     // AIB-07a (audit 2026-11-23, finding 1) — the keeper-aware finish.
@@ -525,7 +571,7 @@ public static class ActionValueScale
     /// into the final third are both "one clean possession" — so a forward preference keeps the comparison
     /// leaning up the pitch. It is a stated preference, not a second value term.
     /// </summary>
-    public const float ProgressBonus = 0.35f;
+    public const float ProgressBonus = 0.38f;
 
     /// <summary>
     /// Bounded territory-loss preference charged to a backward recycle pass when the same decision already
@@ -537,7 +583,7 @@ public static class ActionValueScale
     /// once, only when a forward option actually exists in the candidate set, and only on a ball whose aim
     /// point is behind the carrier — a safe outlet under pressure with nothing ahead pays nothing.
     /// </remarks>
-    public const float BackwardTerritoryCost = 0.12f;
+    public const float BackwardTerritoryCost = 0.18f;
 
     // ---------------------------------------------------------------------------------------------
     // A7.2 — team-call preferences.
@@ -558,6 +604,12 @@ public static class ActionValueScale
 
     /// <summary>Preference added to a pass after a man-on call: the bounce / first-time return.</summary>
     public const float CallBouncePassBonus = 0.12f;
+
+    /// <summary>
+    /// ai88: preference added to a forward progressive/space escape pass under a man-on call when the carrier
+    /// is under a multi-defender double press (replaces <see cref="CallBouncePassBonus"/> without stacking).
+    /// </summary>
+    public const float CallEscapePassBonus = 0.14f;
 
     /// <summary>
     /// Longest backward ball, in metres, that can still collect <see cref="CallBouncePassBonus"/> (AIB-06a).

@@ -62,6 +62,9 @@ public static partial class Program
             case "--pass-tackle-audit":
                 return PassTackleAudit.Run(args) ? 0 : 1;
 
+            case "--ai-scorecard":
+                return AiScorecard.Run(args) ? 0 : 1;
+
             case "--turnovers":
                 return RunTurnoverEvidence(args) ? 0 : 1;
 
@@ -131,6 +134,7 @@ public static partial class Program
                 Console.WriteLine("  dotnet run --project src/FootballSim.Headless -- --deliveries [seeds] [halfSeconds]");
                 Console.WriteLine("  dotnet run --project src/FootballSim.Headless -- --lines [seeds] [halfSeconds]");
                 Console.WriteLine("  dotnet run --project src/FootballSim.Headless -- --defense [seeds] [halfSeconds]");
+                Console.WriteLine("  dotnet run --project src/FootballSim.Headless -- --ai-scorecard [seeds=8] [halfSeconds=240]");
                 Console.WriteLine("  dotnet run --project src/FootballSim.Headless -- --turnovers [seeds] [halfSeconds]");
                 Console.WriteLine("  dotnet run --project src/FootballSim.Headless -- --keepers [seeds] [halfSeconds]");
                 Console.WriteLine("  dotnet run --project src/FootballSim.Headless -- --scans [seeds] [halfSeconds] [on|off]");

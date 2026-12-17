@@ -75,7 +75,8 @@ public sealed class TeamJobCoordinatorTests
         Assert.True(firstMarkers.Count == 2,
             $"expected two markers, got {firstMarkers.Count}; jobs {jobs} cap " +
             $"{DefensiveLineModel.MarkerCount(TeamTacticalProfile.PossessionControl)}");
-        FootballerState responder = firstMarkers[0];
+        FootballerState responder = firstMarkers.Find(p => coordinator.Get(p.Id)?.TargetPlayerId == awayA.Id)
+            ?? firstMarkers[0];
         int vacatedThreatId = coordinator.Get(responder.Id)!.Value.TargetPlayerId!.Value;
         Assert.Equal(TacticalJob.DefensiveLine, coordinator.Get(homeCbD.Id)?.Job);
 

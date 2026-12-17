@@ -275,12 +275,14 @@ public sealed partial class CandidateGenerator
                     out PassOption space,
                     out bool hasLobSpace,
                     out Vector2 lobSpaceTargetXZ,
-                    out PassArrivalPromise lobSpacePromise))
+                    out PassArrivalPromise lobSpacePromise,
+                    out bool spaceProbeLaneBlocked))
             {
                 addedSpaceGround = TryAddGroundPass(
                     obs, mate, space, ballXZ, selfXZ, forwardMeters, groundCompletionFloor,
                     out spaceGroundBlocked, out spaceGroundLane, out _);
             }
+            spaceGroundBlocked |= spaceProbeLaneBlocked;
 
             // ai81 (Batch 3): offer KickIntentType.LobbedThroughPass ("LobToSpace") when a ground
             // through-ball into space or an advertised run is blocked, fails roll-out/range, or faces a
@@ -296,11 +298,23 @@ public sealed partial class CandidateGenerator
                 if (lobFromSpace)
                 {
                     float lobProj = lobSpaceTargetXZ.X * obs.AttackingDirectionX;
+                    float lobForwardGain = (lobSpaceTargetXZ.X - ballXZ.X) * obs.AttackingDirectionX;
                     bool behindLine = lobProj > offsideLineProjX - 2.0f;
-                    bool lobWorthy = behindLine || (lobProj > offsideLineProjX - 5.0f && isForwardRunner);
-                    if (lobWorthy && (!penetrativeOnly || behindLine))
+                    // ai89: allow LobToSpace into open wide/half-space channels behind a pressing full-back
+                    // even when the opposing CB line sits deep, as long as the probe gains >= 10 m with a
+                    // decisive race win (>= 0.86 confidence) and the ground lane is blocked.
+                    bool wideOrHalfSpaceBreak = lobForwardGain >= 10.0f &&
+                                                MathF.Abs(lobSpaceTargetXZ.Y) >= SpaceProbeWideMinLateralMeters &&
+                                                lobSpacePromise.Confidence01 >= 0.86f &&
+                                                (spaceGroundBlocked || feetBlocked);
+                    bool penetrativeWideBreak = wideOrHalfSpaceBreak && lobForwardGain >= 12.0f;
+                    bool lobWorthy = behindLine ||
+                                     (lobProj > offsideLineProjX - 5.0f && isForwardRunner) ||
+                                     wideOrHalfSpaceBreak;
+                    if (lobWorthy && (!penetrativeOnly || behindLine || penetrativeWideBreak))
                     {
-                        if (TryAddLobbedSpacePass(obs, mate, ballXZ, offsideLineProjX, lobSpaceTargetXZ, lobSpacePromise))
+                        float lobMinCompletion = behindLine ? 0.42f : 0.54f;
+                        if (TryAddLobbedSpacePass(obs, mate, ballXZ, offsideLineProjX, lobSpaceTargetXZ, lobSpacePromise, lobMinCompletion))
                             lobbedSpaceBudget--;
                     }
                 }
@@ -330,7 +344,10 @@ public sealed partial class CandidateGenerator
                                       SwitchRecognition.IsSwitchGeometry(obs, mateXZ, ballXZ, _pitch.HalfLength)) ||
                                      (obs.Calls.Kind == TeamCallKind.Switch &&
                                       obs.Calls.NamedPlayerId == mate.PlayerId));
-        if (!penetrativeOnly &&
+        // ai89: permit first-touch lofted balls during penetrativeOnly specifically for recognized wide
+        // switches, keeping routine or blocked-lane lobs behind the tempo gate so ground passes are priced first.
+        bool isPenetrativeAerial = isSwitchAerialTarget;
+        if ((!penetrativeOnly || isPenetrativeAerial) &&
             (groundBlockedOrPoor || isLongAerialTarget || isSwitchAerialTarget) &&
             loftedBudget > 0 &&
             !isHumanCaller)

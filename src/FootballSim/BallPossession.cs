@@ -319,6 +319,9 @@ public sealed class BallResponderElection
         bool hasNonCbWithinPressRange = false;
         bool hasNonCbWithin5m = false;
         bool hasGoalSideNonCb = false;
+        bool hasNonBackLineWithin10m = false;
+        bool hasNonBackLineWithin14m = false;
+        int candidatesWithin18m = 0;
         int candidatesWithin22m = 0;
         if (applyLineLeash)
         {
@@ -329,7 +332,13 @@ public sealed class BallResponderElection
                 if (!IsCandidate(p, team, humanPlayerId)) continue;
                 Vector2 pXZ = new(p.Position.X, p.Position.Z);
                 float dist = Vector2.Distance(pXZ, contestXZ);
+                if (dist <= 18.0f) candidatesWithin18m++;
                 if (dist <= 22.0f) candidatesWithin22m++;
+                if (p.Role is TacticalRole.Winger or TacticalRole.CentralMidfielder or TacticalRole.DefensiveMidfielder)
+                {
+                    if (dist <= 10.0f) hasNonBackLineWithin10m = true;
+                    if (dist <= 14.0f) hasNonBackLineWithin14m = true;
+                }
                 if (p.Role == TacticalRole.CenterBack) continue;
                 bool notBeaten = contestProj >= -5.0f ||
                                  Vector2.Dot(pXZ - contestXZ, contestToGoal) > -3.0f;
@@ -358,13 +367,17 @@ public sealed class BallResponderElection
             }
 
             float distToContest = Vector2.Distance(playerXZ, contestXZ);
+            bool hasOtherDefenderWithin18m = distToContest <= 18.0f
+                ? candidatesWithin18m > 1
+                : candidatesWithin18m > 0;
             bool hasOtherDefenderWithin22m = distToContest <= 22.0f
                 ? candidatesWithin22m > 1
                 : candidatesWithin22m > 0;
             time += ComputeResponderLeashPenalty(
                 player, playerXZ, contestXZ, contestToGoal, attackDirX, lineBand, formation,
                 applyLineLeash, hasNonCbWithinPressRange, hasNonCbWithin5m, hasGoalSideNonCb,
-                hasOtherDefenderWithin22m, out bool isLeashedBackLine);
+                hasNonBackLineWithin10m, hasNonBackLineWithin14m, hasOtherDefenderWithin18m, hasOtherDefenderWithin22m,
+                out bool isLeashedBackLine);
 
             if (time < bestTime || (MathF.Abs(time - bestTime) < 1e-3f && best.HasValue && player.Id < best.Value))
             {
@@ -396,13 +409,17 @@ public sealed class BallResponderElection
                 }
 
                 float incDist = Vector2.Distance(incXZ, contestXZ);
+                bool incHasOtherDefenderWithin18m = incDist <= 18.0f
+                    ? candidatesWithin18m > 1
+                    : candidatesWithin18m > 0;
                 bool incHasOtherDefenderWithin22m = incDist <= 22.0f
                     ? candidatesWithin22m > 1
                     : candidatesWithin22m > 0;
                 incumbentTime += ComputeResponderLeashPenalty(
                     incumbent, incXZ, contestXZ, contestToGoal, attackDirX, lineBand, formation,
                     applyLineLeash, hasNonCbWithinPressRange, hasNonCbWithin5m, hasGoalSideNonCb,
-                    incHasOtherDefenderWithin22m, out bool incumbentIsLeashedBackLine);
+                    hasNonBackLineWithin10m, hasNonBackLineWithin14m, incHasOtherDefenderWithin18m, incHasOtherDefenderWithin22m,
+                    out bool incumbentIsLeashedBackLine);
 
                 bool waiveForGoalSideHandoff = false;
                 if (defendingCarrier && incumbentBallSide && !bestIsLeashedBackLine && bestPlayer is not null)
@@ -450,6 +467,9 @@ public sealed class BallResponderElection
         bool hasNonCbWithinPressRange,
         bool hasNonCbWithin5m,
         bool hasGoalSideNonCb,
+        bool hasNonBackLineWithin10m,
+        bool hasNonBackLineWithin14m,
+        bool hasOtherDefenderWithin18m,
         bool hasOtherDefenderWithin22m,
         out bool isLeashedBackLine)
     {
@@ -501,7 +521,7 @@ public sealed class BallResponderElection
                 ? worldSlot.Z
                 : (player.TacticalAnchor == Vector3.Zero ? player.Position.Z : player.TacticalAnchor.Z);
 
-            bool oppositeFlank = (MathF.Abs(contestXZ.Y) >= 5.0f && slotZ * contestXZ.Y < 0f) ||
+            bool oppositeFlank = AI.RoleDefensiveContract.IsOppositeFlank(slotZ, contestXZ.Y) ||
                                  MathF.Abs(contestXZ.Y - slotZ) > AI.DefensiveLineModel.FbZoneMaxLateralFromSlotMeters + 3.0f;
             if (oppositeFlank && !insideOwnPenaltyBox && hasOtherDefenderWithin22m)
             {
@@ -510,11 +530,36 @@ public sealed class BallResponderElection
                 return Math.Clamp(2.80f + 0.05f * lateralExcess, 2.80f, 3.60f);
             }
 
+            AI.RoleDefensiveSpec fbSpec = AI.RoleDefensiveContract.For(TacticalRole.FullBack);
             if (MathF.Abs(contestXZ.Y) < 11.0f &&
-                ballProj > lineCeiling + AI.DefensiveLineModel.FbZoneAheadOfBandMeters &&
+                ballProj > lineCeiling + fbSpec.MaxOwnFlankAdvanceCentralMeters &&
                 hasNonCbWithinPressRange)
             {
                 return 0.90f;
+            }
+
+            if (MathF.Abs(contestXZ.Y) >= 11.0f &&
+                ballProj > lineCeiling + fbSpec.MaxOwnFlankAdvanceWideMeters &&
+                hasNonBackLineWithin14m &&
+                (distToCarrier > 8.5f || hasNonBackLineWithin10m))
+            {
+                isLeashedBackLine = true;
+                return 1.40f;
+            }
+        }
+
+        if (player.Role == TacticalRole.Winger)
+        {
+            float slotZ = formation is not null && formation.TryGetWorldAnchor(player.Id, attackDirX, out Vector3 worldSlot)
+                ? worldSlot.Z
+                : (player.TacticalAnchor == Vector3.Zero ? player.Position.Z : player.TacticalAnchor.Z);
+
+            if (AI.RoleDefensiveContract.IsOppositeFlank(slotZ, contestXZ.Y) &&
+                !insideOwnPenaltyBox &&
+                hasOtherDefenderWithin18m)
+            {
+                float lateralExcess = MathF.Max(0f, MathF.Abs(contestXZ.Y - slotZ) - 12.0f);
+                return Math.Clamp(2.20f + 0.04f * lateralExcess, 2.20f, 3.00f);
             }
         }
 

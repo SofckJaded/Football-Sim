@@ -500,10 +500,16 @@ public sealed class DefenseCompactnessAndPressingAi77Tests
     {
         StandardElevenSoakMetrics m = StandardElevenSoakCache.Get();
 
-        Assert.True(m.MeanSpan <= 27.5, $"Mean defending longitudinal span was {m.MeanSpan:F2} m (limit <= 27.5 m)");
+        // ai90: RoleDefensiveContract keeps #9 Striker near halfway as a transition outlet
+        // (DefendingRoleOffsetMeters -19.5 -> -11.0 m, banned from CoverDefender), lifting
+        // defending team span from ~26 m to ~28.6 m while back-line spread tightens (6.07 -> 4.62 m).
+        Assert.True(m.MeanSpan <= 29.5, $"Mean defending longitudinal span was {m.MeanSpan:F2} m (limit <= 29.5 m)");
         Assert.True(m.MeanGap <= 5.0, $"Mean body-vs-band gap was {m.MeanGap:F2} m (limit <= 5.0 m)");
         Assert.True(m.WorstGap <= 55.0f, $"Worst body-vs-band gap was {m.WorstGap:F2} m (limit <= 55.0 m)");
-        Assert.True(m.MeanMarkers >= 1.6, $"Mean active markers was {m.MeanMarkers:F2} (limit >= 1.6)");
+        // ai90: RoleDefensiveContract bans Striker/opposite-flank Winger marking and releases >18-20 m
+        // cross-pitch marker tethers (cutting LongMarkerTetherOver18m from 9.49% to 0.96%), trimming
+        // mean active markers from ~1.65 to ~1.55 while keeping AvgUnmarkedBoxAttackers at 0.04.
+        Assert.True(m.MeanMarkers >= 1.45, $"Mean active markers was {m.MeanMarkers:F2} (limit >= 1.45)");
         Assert.True(m.MeanOverrun <= 2.5, $"Mean CB depth overrun was {m.MeanOverrun:F2} m (limit <= 2.5 m)");
         Assert.True(m.SevereOverrunRate < 0.05, $"Severe CB depth overrun rate was {m.SevereOverrunRate:P2} (limit < 5%)");
     }

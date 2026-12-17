@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using FootballSim.AI;
 using FootballSim.Core;
 using FootballSim.Locomotion;
+using FootballSim.Physics;
 using FootballSim.Scenarios;
 using FootballSim.Tactics;
 using Xunit;
@@ -201,6 +203,228 @@ public sealed class NominalFormationTests
         Assert.Equal(9, formation.Count);
         Assert.False(formation.TryGet(4, out _));
         Assert.False(formation.TryGetWorldAnchor(4, 1f, out _));
+    }
+
+    [Fact]
+    public void AttackDirMinusOne_MirrorsLeftAndRightFlanksInWorldZ()
+    {
+        List<FootballerState> players = ElevenAtKickoff();
+        var formation = new TeamFormation(TeamId.Home, Pitch);
+        formation.AssignFromShirts(players, teamSize: 11);
+
+        Assert.True(formation.TryGetWorldAnchor(3, +1f, out Vector3 lbPos));
+        Assert.True(formation.TryGetWorldAnchor(11, +1f, out Vector3 lwPos));
+        Assert.True(formation.TryGetWorldAnchor(2, +1f, out Vector3 rbPos));
+        Assert.True(formation.TryGetWorldAnchor(7, +1f, out Vector3 rwPos));
+
+        Assert.True(lbPos.Z < 0f && lwPos.Z < 0f);
+        Assert.True(rbPos.Z > 0f && rwPos.Z > 0f);
+
+        Assert.True(formation.TryGetWorldAnchor(3, -1f, out Vector3 lbMirrored));
+        Assert.True(formation.TryGetWorldAnchor(11, -1f, out Vector3 lwMirrored));
+        Assert.True(formation.TryGetWorldAnchor(2, -1f, out Vector3 rbMirrored));
+        Assert.True(formation.TryGetWorldAnchor(7, -1f, out Vector3 rwMirrored));
+
+        Assert.True(lbMirrored.Z > 0f && lwMirrored.Z > 0f, "Left flank must map to +Z when attacking -X.");
+        Assert.True(rbMirrored.Z < 0f && rwMirrored.Z < 0f, "Right flank must map to -Z when attacking -X.");
+        Assert.Equal(-lbPos.Z, lbMirrored.Z, precision: 3);
+        Assert.Equal(-lwPos.Z, lwMirrored.Z, precision: 3);
+        Assert.Equal(-rbPos.Z, rbMirrored.Z, precision: 3);
+        Assert.Equal(-rwPos.Z, rwMirrored.Z, precision: 3);
+    }
+
+    [Theory]
+    [InlineData(+1f)]
+    [InlineData(-1f)]
+    public void AssignFromPositions_RoundTrips_ForBothAttackDirections(float attackDirX)
+    {
+        var players = new List<FootballerState>
+        {
+            Player(2, TeamId.Home, TacticalRole.FullBack, 2, new Vector3(-18f * attackDirX, 0f, 20f * attackDirX)),
+            Player(3, TeamId.Home, TacticalRole.FullBack, 3, new Vector3(-18f * attackDirX, 0f, -20f * attackDirX)),
+            Player(7, TeamId.Home, TacticalRole.Winger, 7, new Vector3(14f * attackDirX, 0f, 24f * attackDirX)),
+            Player(11, TeamId.Home, TacticalRole.Winger, 11, new Vector3(14f * attackDirX, 0f, -24f * attackDirX))
+        };
+
+        var formation = new TeamFormation(TeamId.Home, Pitch);
+        formation.AssignFromPositions(players, attackDirX);
+
+        foreach (FootballerState player in players)
+        {
+            Assert.True(formation.TryGetWorldAnchor(player.Id, attackDirX, out Vector3 anchor));
+            Assert.Equal(player.Position.X, anchor.X, precision: 2);
+            Assert.Equal(player.Position.Z, anchor.Z, precision: 2);
+        }
+
+        // Player #3 stood on the team's left flank (-20 * attackDirX), so NormZ is negative in the attacking frame.
+        Assert.True(formation.TryGet(3, out NominalSlot lbSlot));
+        Assert.True(formation.TryGet(2, out NominalSlot rbSlot));
+        Assert.True(lbSlot.NormZ < 0f);
+        Assert.True(rbSlot.NormZ > 0f);
+    }
+
+    [Fact]
+    public void ComputePlayerAnchor_MirrorsFlanksAndDefensiveClamps_WhenAttackingMinusX()
+    {
+        List<FootballerState> players = ElevenAtKickoff();
+        var tactics = new TeamTacticalCoordinator(Pitch, new TeamTacticalProfile(), new TeamTacticalProfile());
+        tactics.AssignFormations(players, teamSize: 11, fromPositions: false, homeAttackDirX: -1f);
+
+        // Defending with ball wide on -Z (the team's right flank when facing -X):
+        // left-side #3 LB and #11 LW must stay on +Z and respect the +4 m / +2 m defensive clamps.
+        var ball = new BallState { Position = new Vector3(20f, 0.11f, -28f) };
+        tactics.SeedPossession(TeamId.Away, homeAttackDirX: -1f, ballX: ball.Position.X);
+        tactics.UpdateTeamAnchors(players, ball, homeAttackDirX: -1f);
+
+        FootballerState lb = players.First(p => p.ShirtNumber == 3);
+        FootballerState lw = players.First(p => p.ShirtNumber == 11);
+        FootballerState rb = players.First(p => p.ShirtNumber == 2);
+        FootballerState rw = players.First(p => p.ShirtNumber == 7);
+
+        Assert.True(lb.TacticalAnchor.Z >= 4.0f, $"Expected LB anchor Z >= 4.0 when attacking -X, got {lb.TacticalAnchor.Z:F2}");
+        Assert.True(lw.TacticalAnchor.Z >= 2.0f, $"Expected LW anchor Z >= 2.0 when attacking -X, got {lw.TacticalAnchor.Z:F2}");
+        Assert.True(rb.TacticalAnchor.Z < 0f, $"Expected RB anchor Z < 0 when attacking -X, got {rb.TacticalAnchor.Z:F2}");
+        Assert.True(rw.TacticalAnchor.Z < 0f, $"Expected RW anchor Z < 0 when attacking -X, got {rw.TacticalAnchor.Z:F2}");
+    }
+
+    [Fact]
+    public void KickoffSetup_MirrorsFlanks_ForMinusXAttackingTeam()
+    {
+        var players = new List<FootballerState>();
+        int nextId = 1;
+        foreach (TeamId team in new[] { TeamId.Home, TeamId.Away })
+        {
+            for (int shirt = 1; shirt <= 11; shirt++)
+            {
+                var (role, _, _) = TeamTacticalCoordinator.GetFormationRoleAndSlot(shirt, 11);
+                players.Add(Player(nextId++, team, role, shirt, Vector3.Zero));
+            }
+        }
+
+        var jobs = new TeamJobCoordinator(Pitch);
+        var anchors = new Dictionary<int, Vector3>();
+        FootballerState homeStriker = players.First(p => p.Team == TeamId.Home && p.ShirtNumber == 9);
+        jobs.AssignSetPieceShape(
+            players,
+            RestartKind.Kickoff,
+            TeamId.Home,
+            Vector3.Zero,
+            homeStriker.Id,
+            new Vector3(-0.35f, 0f, 0f),
+            homeAttackDirX: +1f,
+            new TeamTacticalProfile(),
+            new TeamTacticalProfile(),
+            tick: 1,
+            outAnchors: anchors);
+
+        // Home attacks +X: left flank (#3 LB, #11 LW) at -Z, right flank (#2 RB, #7 RW) at +Z.
+        Assert.True(anchors[players.First(p => p.Team == TeamId.Home && p.ShirtNumber == 3).Id].Z < 0f);
+        Assert.True(anchors[players.First(p => p.Team == TeamId.Home && p.ShirtNumber == 11).Id].Z < 0f);
+        Assert.True(anchors[players.First(p => p.Team == TeamId.Home && p.ShirtNumber == 2).Id].Z > 0f);
+        Assert.True(anchors[players.First(p => p.Team == TeamId.Home && p.ShirtNumber == 7).Id].Z > 0f);
+
+        // Away attacks -X: left flank (#3 LB, #11 LW) at +Z, right flank (#2 RB, #7 RW) at -Z.
+        Assert.True(anchors[players.First(p => p.Team == TeamId.Away && p.ShirtNumber == 3).Id].Z > 0f);
+        Assert.True(anchors[players.First(p => p.Team == TeamId.Away && p.ShirtNumber == 11).Id].Z > 0f);
+        Assert.True(anchors[players.First(p => p.Team == TeamId.Away && p.ShirtNumber == 2).Id].Z < 0f);
+        Assert.True(anchors[players.First(p => p.Team == TeamId.Away && p.ShirtNumber == 7).Id].Z < 0f);
+    }
+
+    [Fact]
+    public void TeamJobs_OverlapFarSideWidthAndDefensiveLineZ_MirrorForMinusXAttackingTeam()
+    {
+        // Away attacks -X (homeDirX = +1f): Away's left flank is +Z (#3 LB, #11 LW) and right flank is -Z (#2 RB, #7 RW).
+        var awayPlayers = new List<FootballerState>
+        {
+            Player(101, TeamId.Away, TacticalRole.Goalkeeper, 1, new Vector3(48f, 0f, 0f)),
+            Player(102, TeamId.Away, TacticalRole.FullBack, 2, new Vector3(12f, 0f, -20f)),
+            Player(103, TeamId.Away, TacticalRole.FullBack, 3, new Vector3(6f, 0f, 20f)),
+            Player(104, TeamId.Away, TacticalRole.CenterBack, 4, new Vector3(22f, 0f, -8f)),
+            Player(105, TeamId.Away, TacticalRole.CenterBack, 5, new Vector3(22f, 0f, 8f)),
+            Player(106, TeamId.Away, TacticalRole.DefensiveMidfielder, 6, new Vector3(10f, 0f, 0f)),
+            Player(107, TeamId.Away, TacticalRole.Winger, 7, new Vector3(-6f, 0f, -22f)),
+            Player(108, TeamId.Away, TacticalRole.CentralMidfielder, 8, new Vector3(0f, 0f, -8f)),
+            Player(109, TeamId.Away, TacticalRole.Striker, 9, new Vector3(-18f, 0f, 0f)),
+            Player(110, TeamId.Away, TacticalRole.CentralMidfielder, 10, new Vector3(0f, 0f, 8f)),
+            Player(111, TeamId.Away, TacticalRole.Winger, 11, new Vector3(-8f, 0f, 20f))
+        };
+        var homeKeeper = Player(1, TeamId.Home, TacticalRole.Goalkeeper, 1, new Vector3(-48f, 0f, 0f));
+        var allPlayers = new List<FootballerState>(awayPlayers) { homeKeeper };
+
+        var profile = new TeamTacticalProfile();
+        var tactics = new TeamTacticalCoordinator(Pitch, profile, profile);
+        tactics.AssignFormations(allPlayers, teamSize: 11, fromPositions: false, homeAttackDirX: +1f);
+
+        // 1. Attacking: Away #11 LW carries on Away's left flank (+Z).
+        // FarSideWidth must go to Away's right-flank wide player (#7 RW or #2 RB) on -Z,
+        // and Overlap must go to Away's left-flank full-back (#3 LB) on +Z.
+        var attackBall = new BallState { Position = new Vector3(-8f, 0.11f, 20f) };
+        tactics.SeedPossession(TeamId.Away, homeAttackDirX: +1f, ballX: attackBall.Position.X);
+        tactics.UpdateTeamAnchors(allPlayers, attackBall, homeAttackDirX: +1f);
+
+        var jobs = new TeamJobCoordinator(Pitch);
+        var awayPossession = new BallPossessionSnapshot(BallControlState.Controlled, TeamId.Away, 111, null);
+        jobs.Update(
+            allPlayers,
+            attackBall,
+            awayPossession,
+            TeamId.Away,
+            homeResponderId: null,
+            awayResponderId: 111,
+            homeDirX: +1f,
+            tick: 100,
+            profile,
+            profile,
+            new TeamBelief(TeamId.Home),
+            new TeamBelief(TeamId.Away),
+            tactics.HomeFormation,
+            tactics.AwayFormation,
+            tactics.HomeContext,
+            tactics.AwayContext);
+
+        (int PlayerId, TeamJobAssignment Assignment)? farSide = awayPlayers
+            .Select(p => (p.Id, Job: jobs.Get(p.Id)))
+            .Where(x => x.Job is { Job: TacticalJob.FarSideWidth })
+            .Select(x => ((int, TeamJobAssignment)?)(x.Id, x.Job!.Value))
+            .FirstOrDefault();
+        Assert.NotNull(farSide);
+        Assert.True(farSide.Value.PlayerId is 107 or 102, $"Expected right-flank player (#7 RW or #2 RB) for FarSideWidth on -Z, got player {farSide.Value.PlayerId}");
+        Assert.True(farSide.Value.Assignment.Anchor.Z < 0f, $"Expected FarSideWidth target on -Z, got {farSide.Value.Assignment.Anchor.Z:F2}");
+
+        TeamJobAssignment? overlap = jobs.Get(103); // #3 LB
+        Assert.NotNull(overlap);
+        Assert.Equal(TacticalJob.Overlap, overlap.Value.Job);
+        Assert.True(overlap.Value.Anchor.Z > 0f, $"Expected #3 LB Overlap target on +Z, got {overlap.Value.Anchor.Z:F2}");
+
+        // 2. Defending in own half with ball on -Z (Away's right flank):
+        // Weak-side full-back (#3 LB, world flank +Z) must tuck into [+4, +15], not negative Z.
+        var defendBall = new BallState { Position = new Vector3(22f, 0.11f, -22f) };
+        tactics.SeedPossession(TeamId.Home, homeAttackDirX: +1f, ballX: defendBall.Position.X);
+        tactics.UpdateTeamAnchors(allPlayers, defendBall, homeAttackDirX: +1f);
+
+        var homePossession = new BallPossessionSnapshot(BallControlState.Controlled, TeamId.Home, 1, null);
+        jobs.Update(
+            allPlayers,
+            defendBall,
+            homePossession,
+            TeamId.Home,
+            homeResponderId: 1,
+            awayResponderId: 102,
+            homeDirX: +1f,
+            tick: 200,
+            profile,
+            profile,
+            new TeamBelief(TeamId.Home),
+            new TeamBelief(TeamId.Away),
+            tactics.HomeFormation,
+            tactics.AwayFormation,
+            tactics.HomeContext,
+            tactics.AwayContext);
+
+        TeamJobAssignment? lbDefend = jobs.Get(103);
+        Assert.NotNull(lbDefend);
+        Assert.True(lbDefend.Value.Anchor.Z >= 4.0f && lbDefend.Value.Anchor.Z <= 15.0f,
+            $"Expected weak-side #3 LB defensive target Z in [4, 15], got {lbDefend.Value.Anchor.Z:F2}");
     }
 
     private static float NominalSlotGap(in NominalSlot a, in NominalSlot b)

@@ -522,14 +522,50 @@ public sealed class AudFixCallOrderTests
     /// the shipped 11v11 match from tick 0 kickoff onward (1491/9 possession ticks, 723/0 controlled ticks,
     /// 15/0 attempted, 14/0 completed passes, 5/4 published/continued combinations). The AUD-13c property is
     /// still pinned by the zero-delay tests above.</para>
+    /// <para><b>ai88-rs1 re-capture:</b> lane-aware <c>ToSpace</c> probing (inward half-space &amp; diagonal
+    /// splitting channels), calibrated space-promise confidence and <c>SpacePenetrationPreference</c>, and
+    /// double-press <c>ShieldBall</c> rebalancing under <see cref="TeamCallKind.ManOn"/> legitimately move the
+    /// shipped 11v11 match (1491/9 possession ticks, 805/0 controlled ticks, 13/0 attempted, 13/0 completed
+    /// passes, 4/3 published/continued combinations). The AUD-13c property is still pinned by the zero-delay
+    /// tests above.</para>
+    /// <para><b>Phase 1 (ai89-rs1 prep) re-capture:</b> mirroring <c>NormZ</c> by <c>attackDirX</c> so
+    /// <c>-X</c>-attacking teams play on their true left/right flanks legitimately moves the shipped 11v11
+    /// match (651/849 possession ticks, 402/338 controlled ticks, 5/9 attempted, 4/9 completed passes,
+    /// 5/2 published/continued combinations). The AUD-13c property is still pinned by the zero-delay tests
+    /// above.</para>
+    /// <para><b>Phase 4 (ai89-rs1 prep) re-capture:</b> faster attacking box arrivals (earlier
+    /// <c>FinalThirdNormX</c>, wider/earlier <c>BoxRunReferenceProjX</c>, early hold release into <c>DepthRun</c>,
+    /// tighter attacking sprint thresholds) and defensive offside-line rear-floor discipline legitimately move
+    /// the shipped 11v11 match (549/951 possession ticks, 418/273 controlled ticks, 3/11 attempted, 2/10 completed
+    /// passes, 8/2 published/continued combinations). The AUD-13c property is still pinned by the zero-delay tests
+    /// above.</para>
+    /// <para><b>Phase 5 (ai89-rs1 prep) re-capture:</b> wider <c>LobToSpace</c> and first-touch aerial switch
+    /// eligibility, higher <c>ProgressBonus</c> and <c>BackwardTerritoryCost</c> (extended to backward
+    /// <c>ToFeet</c> passes when a forward option exists), open-ahead <c>ManOn</c> carry scaling, and backward
+    /// carry-pivot discipline legitimately move the shipped 11v11 match (1157/141 possession ticks, 576/19
+    /// controlled ticks, 8/2 attempted, 6/1 completed passes, 4/3 published/continued combinations). The AUD-13c
+    /// property is still pinned by the zero-delay tests above.</para>
+    /// <para><b>ai89-rs1 re-capture:</b> pass-reliability calibration (requiring reliable forward options before
+    /// taxing backward passes, scoping first-touch aerials to switches, tightening non-behind-the-line
+    /// <c>LobToSpace</c> confidence/completion floors, balancing <c>ProgressBonus</c>/<c>BackwardTerritoryCost</c>,
+    /// and calibrating back-line offside-marker release to 4.0 m) plus kickable/height-checked first-time
+    /// rebound shots legitimately move the shipped 11v11 match (857/643 possession ticks, 499/205 controlled
+    /// ticks, 9/7 attempted, 8/4 completed passes, 8/3 published/continued combinations). The AUD-13c property
+    /// is still pinned by the zero-delay tests above.</para>
+    /// <para><b>ai90-rs1 re-capture:</b> unified <see cref="RoleDefensiveContract"/> (striker/winger/FB
+    /// contracts, CB separation, bounded defensive-line smoothing) plus directional carry exit-corridor
+    /// contest and forward-space <see cref="ReceptionTouchKind.StrideTouch"/> legitimately move the shipped
+    /// 11v11 match (918/582 possession ticks, 415/309 controlled ticks, 7/3 attempted, 6/3 completed passes,
+    /// 4/0 published/continued combinations). The AUD-13c property is still pinned by the zero-delay tests
+    /// above.</para>
     /// </summary>
     private const string ExpectedDefaultScenarioFingerprint =
-        "tick=1500|ball=16.06075,12.002783|players=1:-36.86339,2.8443682;2:31.622362,13.702168;" +
-        "3:-4.885533,-11.760709;4:-2.272765,13.830035;5:-4.0162635,-4.219239;6:7.7156277,3.5514314;" +
-        "7:21.890223,27.708502;8:18.922873,14.135896;9:36.649437,7.425876;10:35.413376,5.5504956;" +
-        "11:27.318079,-28.483181;12:48.94297,1.2944221;13:35.01633,19.499357;14:33.762203,-4.4011035;" +
-        "15:37.597454,6.1761246;16:34.10769,2.4540036;17:27.8511,22.068607;18:23.930729,21.16084;" +
-        "19:32.94239,14.091788;20:24.622425,11.483865;21:30.976341,5.02625;22:19.055883,2.381565;|" +
-        "analytics=1491,9,723,0,15,0,14,0,0,0,0,0|calls=189,4054,189,0|" +
-        "combinations=5,4,1,0,1,2,0";
+        "tick=1500|ball=-22.217941,23.004618|players=1:-49.507866,2.2016969;2:-26.012175,21.112514;" +
+        "3:-28.621506,-3.9157848;4:-27.158363,4.407971;5:-28.457691,-1.7149645;6:-22.282124,21.740742;" +
+        "7:-13.991682,20.388378;8:-29.257153,12.713746;9:-5.157842,10.608511;10:-15.068331,11.66912;" +
+        "11:-14.355417,-7.908613;12:37.222263,2.8111198;13:10.652056,-18.956886;14:10.670307,22.353561;" +
+        "15:4.32474,-5.6597433;16:2.1830397,13.760172;17:1.050758,1.9428613;18:-12.150094,-24.218704;" +
+        "19:-11.054247,-7.9204082;20:-26.35813,5.0689692;21:-14.89647,10.350025;22:-22.257734,22.563215;|" +
+        "analytics=918,582,415,309,7,3,6,3,0,0,0,0|calls=161,4188,156,0|" +
+        "combinations=4,0,0,0,0,0,1";
 }

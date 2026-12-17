@@ -107,6 +107,11 @@ public sealed class FootballerObservation
     /// </summary>
     public BallLastPlay BallLastPlay { get; init; } = BallLastPlay.None;
     public required Vector3 TacticalAnchorPosition { get; init; }
+    /// <summary>
+    /// World-space Z coordinate of this player's nominal formation slot (unshifted by ball-side tuck or
+    /// anchor separation), or <c>null</c> in standalone fixtures without a formation table.
+    /// </summary>
+    public float? NominalSlotWorldZ { get; init; }
     public required float AttackingDirectionX { get; init; }
     public required float MatchTimeSeconds { get; init; }
     public required MatchPhase CurrentMatchPhase { get; init; }

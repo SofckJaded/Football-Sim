@@ -193,7 +193,8 @@ public sealed partial class AuditRegressionTests
             };
 
             var candidates = OnBallCandidates(passer, new[] { passer, mate, blocker }, ball, profile);
-            return candidates.Single(c => c.ActionName.StartsWith("Pass(", StringComparison.Ordinal)).UtilityScore;
+            // ai88: select ToFeet (GroundPass) explicitly since lane-aware ToSpace now also offers an open diagonal pass.
+            return candidates.Single(c => c.Command.KickType == KickIntentType.GroundPass).UtilityScore;
         }
 
         float risky = PassUtility(Tendencies(risk: 0.95f));

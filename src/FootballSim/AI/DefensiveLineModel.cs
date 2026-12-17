@@ -265,6 +265,15 @@ public static class DefensiveLineModel
     /// <summary>How far ahead of band.ProjX a held CB/FB marker may stay before releasing his man to midfield.</summary>
     public const float BackLineMarkerReleaseAheadMeters = 5.0f;
 
+    /// <summary>Maximum metres a CB/FB marker may drop behind <see cref="DefensiveLineBand.ProjX"/> outside own-box emergency.</summary>
+    public const float BackLineMarkerMaxBehindBandMeters = 2.0f;
+
+    /// <summary>Maximum metres a CB/FB cover defender may drop behind <see cref="DefensiveLineBand.ProjX"/> outside own-box emergency.</summary>
+    public const float BackLineCoverMaxBehindBandMeters = 2.5f;
+
+    /// <summary>Distance from own goal line inside which tracking runners goal-side takes precedence over holding an offside line.</summary>
+    public const float OffsideLineOwnBoxEmergencyMeters = 18.0f;
+
     /// <summary>
     /// Shared AI76 back-line zone contract: returns whether <paramref name="targetXZ"/> lies inside a
     /// back-line defender's own depth and lateral channel (with own-box emergency override). Non-back-line
@@ -507,6 +516,44 @@ public static class DefensiveLineModel
             TurnoverShiftMeters: turnoverShift,
             CallShiftMeters: callShift,
             BypassDropShiftMeters: bypassDropShift);
+    }
+
+    /// <summary>
+    /// Maximum smooth defensive-line shift speed (metres per second) outside own-box emergencies,
+    /// shared bypass drops, or turnover retreats. Scaled by the coordinator's recompute interval
+    /// (~0.65 m per 6-tick / 0.10 s recompute) so single-tick pressure noise cannot snap the line.
+    /// </summary>
+    public const float MaxSmoothStepSpeedMetersPerSecond = 6.5f;
+
+    /// <summary>
+    /// Bounded per-recompute step cap on <see cref="DefensiveLineBand.ProjX"/> so a single-tick
+    /// pressure-reading fluctuation cannot snap the whole defensive line several metres in one second.
+    /// Waived during own-box emergencies, shared bypass drops, or turnover retreats, and always
+    /// respects the raw band's hard <c>[MinProjX, MaxProjX]</c> safety/ball/run/keeper caps.
+    /// </summary>
+    public static DefensiveLineBand SmoothBand(
+        in DefensiveLineBand raw,
+        in DefensiveLineBand previous,
+        float ballProj,
+        float pitchHalfLength,
+        TurnoverResponse turnoverResponse,
+        float maxStepMeters = 0.65f)
+    {
+        if (!raw.IsValid || !previous.IsValid)
+            return raw;
+
+        bool ownBoxEmergency = ballProj <= -pitchHalfLength + OffsideLineOwnBoxEmergencyMeters;
+        bool bypassOrRetreat = raw.BypassDropShiftMeters < -0.5f || turnoverResponse == TurnoverResponse.Retreat;
+        if (ownBoxEmergency || bypassOrRetreat)
+            return raw;
+
+        float delta = raw.ProjX - previous.ProjX;
+        if (MathF.Abs(delta) <= maxStepMeters)
+            return raw;
+
+        float smoothedProj = previous.ProjX + MathF.Sign(delta) * maxStepMeters;
+        smoothedProj = Math.Clamp(smoothedProj, raw.MinProjX, raw.MaxProjX);
+        return raw with { ProjX = smoothedProj };
     }
 
     /// <summary>

@@ -995,6 +995,9 @@ public sealed class MatchSimulationEngine
 
                 bool isHumanPressing = p.Team == TeamId.Home ? homeHumanPressing : awayHumanPressing;
                 int? effectiveTeamPresser = p.Team == TeamId.Home ? homeEffectivePresser : awayEffectivePresser;
+                float? nominalSlotWorldZ = _tacticalCoordinator.FormationFor(p.Team).TryGetWorldAnchor(p.Id, attackDirX, out Vector3 worldSlotAnchor)
+                    ? worldSlotAnchor.Z
+                    : null;
                 var obs = _perceptionSystem.BuildObservation(
                     p, _players, Ball, _tacticalCoordinator.ConfirmedPossessingTeam,
                     _rulesEngine.Phase, _rulesEngine.MatchClockSeconds,
@@ -1025,7 +1028,8 @@ public sealed class MatchSimulationEngine
                     subPhase,
                     _rulesEngine.SubPhaseTimer,
                     _rulesEngine.RestartSpot,
-                    _rulesEngine.CanSkipCurrentStoppage);
+                    _rulesEngine.CanSkipCurrentStoppage,
+                    nominalSlotWorldZ);
                 _latestObservations[p.Id] = obs;
 
                 // AUD-13c: the player's own shout is published after the whole observation pass, never here.

@@ -77,8 +77,8 @@ internal static class StandardElevenSoakCache
                 float homeDirX = engine.Rules.GetHomeAttackDirectionX();
                 SampleTeam(TeamId.Home, homeDirX);
                 SampleTeam(TeamId.Away, -homeDirX);
-                SampleCorridors(TeamId.Home);
-                SampleCorridors(TeamId.Away);
+                SampleCorridors(TeamId.Home, homeDirX);
+                SampleCorridors(TeamId.Away, -homeDirX);
             }
 
             if (tick % 60 == 0)
@@ -206,7 +206,7 @@ internal static class StandardElevenSoakCache
             }
         }
 
-        void SampleCorridors(TeamId team)
+        void SampleCorridors(TeamId team, float attackDirX)
         {
             TeamFormation formation = engine.Tactics.FormationFor(team);
             foreach (FootballerState p in engine.Players)
@@ -217,7 +217,7 @@ internal static class StandardElevenSoakCache
                 if (MathF.Abs(slot.NormZ) <= 0.1f) continue;
 
                 wideSamples++;
-                if (slot.NormZ * p.Position.Z < 0f && MathF.Abs(p.Position.Z) > 4.0f)
+                if ((slot.NormZ * attackDirX) * p.Position.Z < 0f && MathF.Abs(p.Position.Z) > 4.0f)
                     wrongFlankSamples++;
             }
         }

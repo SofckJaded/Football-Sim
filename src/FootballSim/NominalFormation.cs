@@ -89,7 +89,7 @@ public sealed class TeamFormation
     public Vector3 ToWorld(in NominalSlot slot, float attackDirX) => new(
         attackDirX * slot.NormX * _pitch.HalfLength * NormXToWorldScale,
         0f,
-        slot.NormZ * _pitch.HalfWidth);
+        attackDirX * slot.NormZ * _pitch.HalfWidth);
 
     /// <summary>
     /// The pre-match template for a generated squad: the shirt table, read **once**, at setup. After
@@ -133,7 +133,7 @@ public sealed class TeamFormation
 
             float progress = player.Position.X * attackDirX;
             float normX = Math.Clamp(progress / (_pitch.HalfLength * NormXToWorldScale), -1f, 1f);
-            float normZ = Math.Clamp(player.Position.Z / _pitch.HalfWidth, -1f, 1f);
+            float normZ = Math.Clamp((player.Position.Z * attackDirX) / _pitch.HalfWidth, -1f, 1f);
             Assign(player.Id, new NominalSlot(player.Role, normX, normZ));
         }
     }
@@ -249,7 +249,7 @@ public sealed class TeamFormation
         // Clamp back-line / wide roles inside their legal flank and vertical band.
         float progress = player.Position.X * attackDirX;
         float targetNormX = Math.Clamp(progress / (_pitch.HalfLength * NormXToWorldScale), -1f, 1f);
-        float targetNormZ = Math.Clamp(player.Position.Z / _pitch.HalfWidth, -1f, 1f);
+        float targetNormZ = Math.Clamp((player.Position.Z * attackDirX) / _pitch.HalfWidth, -1f, 1f);
         float nextNormX = slot.NormX + (targetNormX - slot.NormX) * ReassignStep;
         float nextNormZ = slot.NormZ + (targetNormZ - slot.NormZ) * ReassignStep;
         if (slot.Role is TacticalRole.CenterBack or TacticalRole.FullBack)
