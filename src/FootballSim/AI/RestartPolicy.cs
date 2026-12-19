@@ -733,7 +733,7 @@ public static class RestartPolicy
         float angleCos = MathF.Abs(toGoal.X) / dist;
         float angleScore = Math.Clamp((angleCos - 0.55f) / 0.45f, 0f, 1f);
         float powerNorm = Math.Clamp((taker.Attributes.ShotPowerMax - 22f) / 14f, 0f, 1f);
-        float skillScore = 0.60f * taker.Attributes.FootAccuracy01 + 0.40f * powerNorm;
+        float skillScore = 0.60f * taker.Attributes.EffectiveFinishingAccuracy01 + 0.40f * powerNorm;
 
         // Count believed wall players between 7.5 m and 11.5 m along the ray to goal.
         Vector2 ray = toGoal / dist;

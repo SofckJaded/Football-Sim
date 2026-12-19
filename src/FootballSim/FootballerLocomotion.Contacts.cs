@@ -159,7 +159,7 @@ public sealed partial class FootballerExecutionSystem
                 lastTeam != p.Team &&
                 planarDist <= reflexBlockReach &&
                 verticalDelta >= BallContactRules.MinContactHeightDelta &&
-                verticalDelta <= FootballerState.PlayerHeight &&
+                verticalDelta <= p.Attributes.HeightMeters &&
                 facingAlignment >= -0.05f)
             {
                 float defDirX = p.Team == TeamId.Home ? homeAttackDirX : -homeAttackDirX;
@@ -169,6 +169,12 @@ public sealed partial class FootballerExecutionSystem
                 if (Vector2.Dot(ballVelXZ / ballSpeedXZ, toOwnGoal) > 0.30f)
                     isReflexShotBlock = true;
             }
+
+            // A6.6: the keeper's handling privileges are a law, not a role. Outside his own penalty area, or
+            // for a ball he may not handle (a team-mate's deliberate kick, his own release), he is an outfield
+            // player: the same reach, the same contact height, the same body-orientation rule and the same
+            // claim priority.
+            bool keeperMayHandle = p.Role == TacticalRole.Goalkeeper && KeeperMayHandle(p, ball);
 
             if (!isReflexShotBlock)
             {
@@ -207,13 +213,6 @@ public sealed partial class FootballerExecutionSystem
                 }
             }
 
-            // A6.6: the keeper's handling privileges are a law, not a role. Outside his own penalty area, or
-            // for a ball he may not handle (a team-mate's deliberate kick, his own release), he is an outfield
-            // player: the same reach, the same contact height, the same body-orientation rule and the same
-            // claim priority. The old code gave the keeper's 1.12 x reach and 2.42 m handling height wherever
-            // he stood, which is exactly the handling offence the law forbids.
-            bool keeperMayHandle = p.Role == TacticalRole.Goalkeeper && KeeperMayHandle(p, ball);
-
             // Mild reception reach extension when receiving a pass from a teammate or controlling the ball (Section 3.2)
             bool isReceivingOrDribbling = BallContactRules.IsReceivingOrDribbling(
                 ball.LastTouchedByTeam, ball.LastTouchedByPlayerId, p.Team, p.Id);
@@ -232,7 +231,8 @@ public sealed partial class FootballerExecutionSystem
                         p.IsDiving,
                         p.Attributes.GoalkeepingReflex01,
                         ball.Velocity.Length(),
-                        verticalDelta)
+                        verticalDelta,
+                        p.Attributes.HeightMeters)
                     : BallContactRules.ReachRadius(
                         p.Attributes.ReachRadius,
                         keeperMayHandle,
@@ -241,10 +241,11 @@ public sealed partial class FootballerExecutionSystem
                         isReceivingOrDribbling);
 
             float maxVerticalReach = isReflexShotBlock
-                ? FootballerState.PlayerHeight
+                ? p.Attributes.HeightMeters
                 : BallContactRules.MaxContactHeight(
                     keeperMayHandle,
-                    p.IsJumping || p.LastCommand.KickType == KickIntentType.Header);
+                    p.IsJumping || p.LastCommand.KickType == KickIntentType.Header,
+                    p.Attributes.HeightMeters);
 
             if (planarDist > effectiveReach)
             {
@@ -309,12 +310,21 @@ public sealed partial class FootballerExecutionSystem
                                     (p.LastCommand.RequestTackle ? BallContactRules.ShieldTacklePenaltyFactor : 1f);
             }
 
+            bool isAerialContest = !keeperMayHandle &&
+                                   (verticalDelta > BallContactRules.TorsoContactHeight ||
+                                    p.IsJumping ||
+                                    p.LastCommand.KickType == KickIntentType.Header);
+            float aerialHeightAdjustment = isAerialContest
+                ? Math.Clamp((p.Attributes.HeightMeters - FootballerState.PlayerHeight) * 0.75f, -0.18f, 0.20f)
+                : 0f;
+
             float challengeScore = control
                 + (p.LastCommand.RequestTackle ? (0.42f + 0.30f * p.Attributes.Tackling01) : 0f)
                 + (isReflexShotBlock ? 0.55f : 0f)
                 + (keeperMayHandle ? 0.35f : 0f)
                 + (ball.LastTouchedByPlayerId == p.Id ? (0.06f + 0.08f * p.Attributes.Dribbling01) : 0f)
                 + shieldAdjustment
+                + aerialHeightAdjustment
                 + rng.NextRange(-0.02f, 0.02f);
 
             // Provisional: still in the arbitration. It becomes Executed or LostArbitration below.

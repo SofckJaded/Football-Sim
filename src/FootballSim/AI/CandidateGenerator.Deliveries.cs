@@ -84,6 +84,7 @@ public sealed partial class CandidateGenerator
         int bestMateId = 0;
         Vector2 bestRegion = default;
         float bestRank = float.NegativeInfinity;
+        float onsideMax = OffsideTactics.MaxAttackingProjection(_currentOffsideLineProjX);
 
         for (int i = 0; i < obs.VisiblePlayers.Count; i++)
         {
@@ -105,6 +106,13 @@ public sealed partial class CandidateGenerator
             float proj = advert.MeetXZ.X * obs.AttackingDirectionX;
             if (proj < CrossBoxProjX || MathF.Abs(advert.MeetXZ.Y) > 20f) continue;
 
+            float mateProj = mate.EstimatedPosition.X * obs.AttackingDirectionX;
+            if (mateProj > onsideMax)
+            {
+                Reject(mate.PlayerId, RejectionOffside);
+                continue;
+            }
+
             float space = EvaluateSpaceFreedom(advert.MeetXZ, obs.VisiblePlayers, obs.SelfTeam);
             float rank = proj * 0.05f + space;
             if (rank <= bestRank) continue;
@@ -119,7 +127,6 @@ public sealed partial class CandidateGenerator
         // adverts are respected and _communication == null fixtures stay unchanged).
         if (bestMateId == 0)
         {
-            float onsideMax = OffsideTactics.MaxAttackingProjection(_currentOffsideLineProjX);
             for (int i = 0; i < obs.VisiblePlayers.Count; i++)
             {
                 PerceivedEntity mate = obs.VisiblePlayers[i];
@@ -131,7 +138,12 @@ public sealed partial class CandidateGenerator
 
                 Vector2 mateXZ = new(mate.EstimatedPosition.X, mate.EstimatedPosition.Z);
                 float mateProj = mateXZ.X * obs.AttackingDirectionX;
-                if (mateProj < CrossBoxProjX || mateProj > onsideMax || MathF.Abs(mateXZ.Y) > 18f) continue;
+                if (mateProj < CrossBoxProjX || MathF.Abs(mateXZ.Y) > 18f) continue;
+                if (mateProj > onsideMax)
+                {
+                    Reject(mate.PlayerId, RejectionOffside);
+                    continue;
+                }
 
                 Vector2 targetPoint = LeadRaisedTarget(obs, mate, ballXZ, mateXZ);
                 float space = EvaluateSpaceFreedom(targetPoint, obs.VisiblePlayers, obs.SelfTeam);
@@ -235,6 +247,14 @@ public sealed partial class CandidateGenerator
             if (mate.Team != obs.SelfTeam || mate.PlayerId == obs.SelfId) continue;
             if (mate.Role == TacticalRole.Goalkeeper) continue;
 
+            Vector2 mateXZ = new(mate.EstimatedPosition.X, mate.EstimatedPosition.Z);
+            float mateProj = mateXZ.X * obs.AttackingDirectionX;
+            if (mateProj > onsideMax)
+            {
+                Reject(mate.PlayerId, RejectionOffside);
+                continue;
+            }
+
             Vector2 drivenTarget;
             PassArrivalPromise promise;
             bool hasAdvert = _communication.Runs.TryGetAdvertisement(
@@ -255,10 +275,6 @@ public sealed partial class CandidateGenerator
             {
                 // ai81 (Batch 2.3): allow fast driven passes to open switch/flank or forward outlets
                 // (>= 16 m, clean flat corridor) when no advert is active.
-                Vector2 mateXZ = new(mate.EstimatedPosition.X, mate.EstimatedPosition.Z);
-                float mateProj = mateXZ.X * obs.AttackingDirectionX;
-                if (mateProj > onsideMax) continue;
-
                 float distOpen = Vector2.Distance(ballXZ, mateXZ);
                 if (distOpen < 16f || distOpen > MaxPassDistanceMeters) continue;
 
@@ -274,6 +290,7 @@ public sealed partial class CandidateGenerator
                 promise = new PassArrivalPromise(drivenTarget, arrivalEst, 3.5f, 0.90f);
             }
 
+            Vector2 drivenAim = SimMath.SafeNormalize(drivenTarget - ballXZ, new Vector2(obs.AttackingDirectionX, 0f));
             float lane = EvaluateLaneClearance(ballXZ, drivenTarget, obs.VisiblePlayers, obs.SelfTeam);
             if (!hasAdvert && lane < 0.75f) continue;
 
@@ -283,7 +300,6 @@ public sealed partial class CandidateGenerator
             if (terms.CompletionProbability01 < MinViableDeliveryCompletion01) continue;
 
             // ai81: prevent fast driven passes near touchlines from skipping straight out of play.
-            Vector2 drivenAim = SimMath.SafeNormalize(drivenTarget - ballXZ, new Vector2(obs.AttackingDirectionX, 0f));
             float postDrivenDist = RaisedPassModel.Default.DistanceAtTime(
                 RaisedPassProfile.Driven, terms.Power01, terms.FlightTimeSeconds + 0.45f);
             Vector2 postDrivenXZ = ballXZ + drivenAim * postDrivenDist;
@@ -533,7 +549,8 @@ public sealed partial class CandidateGenerator
             }
         }
 
-        float lane = EvaluateLaneClearance(ballXZ, plan.TargetXZ, obs.VisiblePlayers, obs.SelfTeam);
+        float lane = EvaluateLaneClearance(
+            ballXZ, plan.TargetXZ, obs.VisiblePlayers, obs.SelfTeam, chargeUncertainty: true);
         PassSuccessTerms terms = _passSuccess.Estimate(obs, target, plan, lane, promise);
 
         if (terms.LaneBlocked)
@@ -554,11 +571,27 @@ public sealed partial class CandidateGenerator
             obs, bestMateId, plan.TargetXZ, terms.DefenderPressure01);
         float loss = ActionValueScale.LossCost(obs.PerceivedBallPosition.X * obs.AttackingDirectionX);
         float forward = (plan.TargetXZ.X - obs.SelfPosition.X) * obs.AttackingDirectionX;
-        // ai85: pulling the ball back from the byline into the penalty spot moves closer to goal rather
-        // than retreating; score PassPreference on goal approach so a cutback is not taxed like a back-pass.
-        float goalApproach = MathF.Max(forward, carrierDistToGoal - Vector2.Distance(plan.TargetXZ, oppGoalXZ));
+        // ai91 Phase 1.2: when the carrier is already inside the box with a good central/angled shot,
+        // apply the same backward-pass guard as ToFeet/Recycle rather than rewarding a pullback to the D.
+        float goalMouthAngle = GoalMouthAngleDegrees(selfXZ, new Vector3(oppGoalXZ.X, 0f, 0f));
+        bool inBoxGoodShot = IsInOpponentPenaltyArea(obs) &&
+                             carrierDistToGoal <= 16.5f &&
+                             goalMouthAngle >= 16.0f &&
+                             HasViableShotCandidate(InBoxViableShotMinUtility);
+        float preference;
+        if (inBoxGoodShot && forward < 0f)
+        {
+            preference = PassPreference(obs, forward, lane) - ActionValueScale.BackwardTerritoryCost * 2.0f;
+        }
+        else
+        {
+            // ai85: pulling the ball back from the byline into the penalty spot moves closer to goal rather
+            // than retreating; score PassPreference on goal approach so a cutback is not taxed like a back-pass.
+            float goalApproach = MathF.Max(forward, carrierDistToGoal - Vector2.Distance(plan.TargetXZ, oppGoalXZ));
+            preference = PassPreference(obs, goalApproach, lane);
+        }
         var valueTerms = new ValueTerms(
-            terms.CompletionProbability01, reception.Value, loss, PassPreference(obs, goalApproach, lane));
+            terms.CompletionProbability01, reception.Value, loss, preference);
 
         var command = new FootballerCommand(
             plan.AimDirectionXZ, plan.AimDirectionXZ, false, false, false, false, false, Vector3.Zero,

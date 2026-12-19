@@ -373,7 +373,7 @@ public sealed partial class HumanInputController
         {
             Vector2 mateXZ = new(targetMate.EstimatedPosition.X, targetMate.EstimatedPosition.Z);
             float dist = Vector2.Distance(selfXZ, mateXZ);
-            float solvedPower = ThrowInLaunchModel.SolvePowerForDistance(dist, obs.SelfAttributes.Strength01);
+            float solvedPower = ThrowInLaunchModel.SolvePowerForDistance(dist, obs.SelfAttributes.Strength01, obs.SelfAttributes.HeightMeters);
             kickAimXZ = ThrowInLaunchModel.ClampInwardAim(mateXZ - selfXZ, touchlineSignZ);
             kickPower01 = Math.Clamp(solvedPower * 0.75f + chargedPower01 * 0.25f, 0.22f, 0.92f);
             intendedReceiverId = targetMate.PlayerId;

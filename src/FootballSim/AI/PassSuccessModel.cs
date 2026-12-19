@@ -1148,7 +1148,8 @@ public sealed class PassSuccessModel
             }
 
             float height = flights.HeightAtDistance(profile, power01, along);
-            if (height > AirborneBlockHeightMeters) continue;
+            float blockHeight = AirborneBlockHeightMeters + (opponent.Capability.HeightMeters - FootballSim.Locomotion.FootballerState.PlayerHeight);
+            if (height > blockHeight) continue;
             return true;
         }
 

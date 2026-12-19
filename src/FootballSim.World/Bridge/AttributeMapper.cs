@@ -20,8 +20,8 @@ namespace FootballSim.World.Bridge;
 /// poisoning the engine squad.</para>
 ///
 /// <para><b>Monotonicity.</b> Raising one world attribute never makes its engine field worse: every direct
-/// mapping is a strictly increasing linear function of that attribute, and the two blended fields
-/// (<see cref="PlayerAttributes.FootAccuracy01"/> and <see cref="PlayerAttributes.ReactionDelaySeconds"/>)
+/// mapping is a strictly increasing linear function of that attribute, and the blended fields
+/// (<see cref="PlayerAttributes.ReactionDelaySeconds"/> and <see cref="PlayerAttributes.TacticalIQ01"/>)
 /// use positive weights on all of their inputs. Reaction delay is the one field where "better" means lower,
 /// so it is the one field that falls as its world inputs rise.</para>
 /// </summary>
@@ -68,10 +68,6 @@ public static class AttributeMapper
     // Blend weights for the composite fields.
     // ---------------------------------------------------------------------------------------------
 
-    /// <summary>A passer's weight in <see cref="PlayerAttributes.FootAccuracy01"/>; the finisher takes the rest.</summary>
-    private const float FootAccuracyPassingWeight = 0.55f;
-    private const float FootAccuracyFinishingWeight = 0.45f;
-
     /// <summary>Anticipation weights for <see cref="PlayerAttributes.ReactionDelaySeconds"/> (they sum to 1).</summary>
     private const float ReactionPositioningWeight = 0.45f;
     private const float ReactionComposureWeight = 0.35f;
@@ -113,10 +109,6 @@ public static class AttributeMapper
         ArgumentNullException.ThrowIfNull(player);
         PlayerAttributeSet source = player.Attributes;
 
-        // FootAccuracy blends two world attributes before mapping, so improving either one raises the field.
-        float footSkill = FootAccuracyPassingWeight * Sanitized(source.Current(AttributeId.Passing)) +
-            FootAccuracyFinishingWeight * Sanitized(source.Current(AttributeId.Finishing));
-
         // A composed, well-positioned, off-the-ball reader reacts sooner (the field is a delay, not a bonus).
         float anticipation = ReactionPositioningWeight * Sanitized(source.Current(AttributeId.Positioning)) +
             ReactionComposureWeight * Sanitized(source.Current(AttributeId.Composure)) +
@@ -134,12 +126,16 @@ public static class AttributeMapper
             Acceleration = Map(source.Current(AttributeId.Acceleration), AccelerationMin, AccelerationMax),
             AgilityTurnRate = Map(source.Current(AttributeId.Agility), AgilityTurnRateMin, AgilityTurnRateMax),
             StaminaCapacity = Map(source.Current(AttributeId.Stamina), StaminaCapacityMin, StaminaCapacityMax),
-            FootAccuracy01 = Map(footSkill, FootAccuracy01Min, FootAccuracy01Max),
+            // ai91 Phase 1.4: Passing and Finishing map independently so defenders/midfielders with low
+            // Finishing do not fall below the execution pass-scatter cliff.
+            FootAccuracy01 = Map(source.Current(AttributeId.Passing), FootAccuracy01Min, FootAccuracy01Max),
+            FinishingAccuracy01 = Map(source.Current(AttributeId.Finishing), FootAccuracy01Min, FootAccuracy01Max),
             ShotPowerMax = Map(source.Current(AttributeId.ShotPower), ShotPowerMin, ShotPowerMax),
             FirstTouch01 = Map(source.Current(AttributeId.FirstTouch), FirstTouch01Min, FirstTouch01Max),
             Balance01 = Map(source.Current(AttributeId.Balance), Balance01Min, Balance01Max),
             Strength01 = Map(source.Current(AttributeId.Strength), Strength01Min, Strength01Max),
             ReachRadius = Map(source.Current(AttributeId.NaturalReach), ReachRadiusMin, ReachRadiusMax),
+            HeightMeters = player.HeightMeters,
             ReactionDelaySeconds = Math.Clamp(
                 Map(anticipation, ReactionDelayMax, ReactionDelayMin), ReactionDelayMin, ReactionDelayMax),
             Composure01 = Map(source.Current(AttributeId.Composure), Composure01Min, Composure01Max),

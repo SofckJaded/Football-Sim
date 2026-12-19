@@ -148,7 +148,8 @@ public static class PlayerGenerator
         string firstName = "",
         string lastName = "",
         Footedness? preferredFootOverride = null,
-        PlayerPosition? startingPosition = null)
+        PlayerPosition? startingPosition = null,
+        int? heightCmOverride = null)
     {
         ValidateAge(age);
         ValidateBackstory(backstory);
@@ -163,10 +164,11 @@ public static class PlayerGenerator
         // Steps 1-2: the population pyramid, then the four latent aptitudes derived from it.
         float talentAnchor = RollAuthenticTalentAnchor(rng);
         LatentAptitudes aptitudes = RollLatentAptitudes(rng, talentAnchor, effectiveGoalkeeper);
+        int heightCm = ResolveHeightCm(seed, startingPosition, targetRole: null, effectiveGoalkeeper, heightCmOverride);
 
         return BuildPlayer(
             rng, aptitudes, age, backstory, effectiveGoalkeeper, id, firstName, lastName,
-            preferredFootOverride, startingPosition);
+            preferredFootOverride, startingPosition, heightCm);
     }
 
     /// <summary>
@@ -199,7 +201,8 @@ public static class PlayerGenerator
         string firstName = "",
         string lastName = "",
         Footedness? preferredFootOverride = null,
-        PlayerPosition? startingPosition = null)
+        PlayerPosition? startingPosition = null,
+        int? heightCmOverride = null)
     {
         ValidateAge(age);
         ValidateBackstory(backstory);
@@ -214,10 +217,11 @@ public static class PlayerGenerator
         // ceiling, so the ceilings depend only on the supplied aptitudes plus per-seed ceiling noise.
         WorldRng rng = WorldRng.For(seed, WorldRandomStream.Talent);
         LatentAptitudes aptitudes = customAptitudes.Clamped();
+        int heightCm = ResolveHeightCm(seed, startingPosition, targetRole: null, effectiveGoalkeeper, heightCmOverride);
 
         return BuildPlayer(
             rng, aptitudes, age, backstory, effectiveGoalkeeper, id, firstName, lastName,
-            preferredFootOverride, startingPosition);
+            preferredFootOverride, startingPosition, heightCm);
     }
 
     /// <summary>
@@ -256,10 +260,11 @@ public static class PlayerGenerator
 
         // Picked from a separate identity stream, so the choice consumes no talent draws at all.
         BackstoryKind backstory = PickNpcBackstory(seed, tier);
+        int heightCm = ResolveHeightCm(seed, startingPosition: null, targetRole, preferGoalkeeper, heightCmOverride: null);
 
         WorldPlayer player = BuildPlayer(
             rng, aptitudes, age, backstory, preferGoalkeeper, id, firstName, lastName,
-            preferredFootOverride: null, startingPosition: null);
+            preferredFootOverride: null, startingPosition: null, heightCm);
         ApplyNpcRoleTilt(player, targetRole);
         PlayerPosition npcPosition = PositionGraph.DerivePrimaryPosition(
             targetRole, player.PreferredFoot, player.Attributes);
@@ -433,7 +438,8 @@ public static class PlayerGenerator
         string firstName,
         string lastName,
         Footedness? preferredFootOverride,
-        PlayerPosition? startingPosition)
+        PlayerPosition? startingPosition,
+        int heightCm)
     {
         // Steps 3-4: ceilings then plasticities, before any backstory value is read.
         PlayerAttributeSet attributes = RollAttributes(rng, aptitudes);
@@ -452,6 +458,7 @@ public static class PlayerGenerator
 
         // Steps 7-8: age runway + backstory realization offsets + domain tilts -> starting Current.
         ApplyStartingCurrent(attributes, age, profile, preferGoalkeeper, startingPosition);
+        ApplyHeightTradeOff(attributes, heightCm);
 
         // Step 9: personality draws deliberately come after every ceiling draw.
         PersonalityTraits personality = RollPersonality(rng, profile.PersonalityDelta);
@@ -467,7 +474,8 @@ public static class PlayerGenerator
             attributes,
             aptitudes,
             personality,
-            backstory);
+            backstory,
+            heightCm);
 
         if (startingPosition is { } explicitPosition)
         {
@@ -487,6 +495,86 @@ public static class PlayerGenerator
         player.ClubId = ClubId.None;
         player.CurrentSeason.Reset(0);
         return player;
+    }
+
+    /// <summary>Default (mean) standing height in centimetres for a starting position (Stage V4).</summary>
+    public static int DefaultHeightCmForPosition(PlayerPosition position) => position switch
+    {
+        PlayerPosition.GK => 190,
+        PlayerPosition.CB => 188,
+        PlayerPosition.ST or PlayerPosition.CF => 183,
+        PlayerPosition.CDM or PlayerPosition.CM => 181,
+        _ => 176
+    };
+
+    private static int ResolveHeightCm(
+        ulong seed,
+        PlayerPosition? startingPosition,
+        TacticalRole? targetRole,
+        bool preferGoalkeeper,
+        int? heightCmOverride)
+    {
+        if (heightCmOverride is { } explicitHeight)
+            return Math.Clamp(explicitHeight, WorldPlayer.MinimumHeightCm, WorldPlayer.MaximumHeightCm);
+
+        (float mean, float stdDev, int minCm, int maxCm) = ResolveHeightDistribution(
+            startingPosition, targetRole, preferGoalkeeper);
+
+        // Isolated deterministic stream so height rolling never shifts WorldRandomStream.Talent draws.
+        WorldRng heightRng = WorldRng.For(seed ^ 0x4845494748545F34UL, WorldRandomStream.WorldGeneration);
+        int rolled = (int)MathF.Round(heightRng.NextGaussian(mean, stdDev));
+        return Math.Clamp(rolled, minCm, maxCm);
+    }
+
+    private static (float Mean, float StdDev, int MinCm, int MaxCm) ResolveHeightDistribution(
+        PlayerPosition? startingPosition,
+        TacticalRole? targetRole,
+        bool preferGoalkeeper)
+    {
+        if (startingPosition is { } pos)
+        {
+            return pos switch
+            {
+                PlayerPosition.GK => (190f, 4.5f, 180, 204),
+                PlayerPosition.CB => (188f, 4.5f, 178, 202),
+                PlayerPosition.ST or PlayerPosition.CF => (183f, 6.5f, 170, 200),
+                PlayerPosition.CDM or PlayerPosition.CM => (181f, 5.5f, 169, 195),
+                _ => (176f, 5.0f, 165, 189)
+            };
+        }
+
+        if (targetRole is { } role)
+        {
+            return role switch
+            {
+                TacticalRole.Goalkeeper => (190f, 4.5f, 180, 204),
+                TacticalRole.CenterBack => (188f, 4.5f, 178, 202),
+                TacticalRole.Striker => (183f, 6.5f, 170, 200),
+                TacticalRole.DefensiveMidfielder or TacticalRole.CentralMidfielder => (181f, 5.5f, 169, 195),
+                _ => (176f, 5.0f, 165, 189)
+            };
+        }
+
+        return preferGoalkeeper
+            ? (190f, 4.5f, 180, 204)
+            : (182f, 6.0f, WorldPlayer.MinimumHeightCm, WorldPlayer.MaximumHeightCm);
+    }
+
+    private static void ApplyHeightTradeOff(PlayerAttributeSet attributes, int heightCm)
+    {
+        // Correlated physical trade-off: tall frames nudge NaturalReach up while compact frames nudge
+        // Agility/Balance up. AdjustCurrent clamps strictly to existing ceilings, preserving latent caps.
+        int deltaCm = heightCm - WorldPlayer.DefaultHeightCm;
+        if (deltaCm > 0)
+        {
+            attributes.AdjustCurrent(AttributeId.NaturalReach, deltaCm * 0.35f);
+        }
+        else if (deltaCm < 0)
+        {
+            float compactBonus = -deltaCm * 0.15f;
+            attributes.AdjustCurrent(AttributeId.Agility, compactBonus);
+            attributes.AdjustCurrent(AttributeId.Balance, compactBonus);
+        }
     }
 
     /// <summary>

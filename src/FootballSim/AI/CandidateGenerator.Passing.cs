@@ -121,12 +121,10 @@ public sealed partial class CandidateGenerator
                 penetrativeOnly, underHeavyPressure, ref loftedBudget, ref lobbedSpaceBudget);
         }
 
-        // M1 / AUD-P6: a settling decision still builds no *routine* pass set. The pre-rank above was
-        // filled only to choose which receivers get a penetrative probe, and the recycle filter reads this
-        // buffer as "the ordinary pass set already offered him" (WasOfferedAsPassTarget) — so restoring the
-        // empty state keeps M1's "a carrier who has just collected the ball still has his safe ball
-        // backwards" property exactly. A penetrative ball that was actually offered is a different delivery
-        // from the backward recycle (forward grass vs a ball to the man's feet), so it must not filter it.
+        // M1 / AUD-P6 / Phase 2.2: a settling decision builds no *routine* pass set (the pre-rank above was
+        // filled only to choose which receivers get a penetrative probe). Restoring `_passTargetCount = 0`
+        // keeps the pre-rank buffer strictly representing the routine pass set built this decision so
+        // downstream filters (`WasOfferedAsPassTarget`) never observe penetrative-only probes as routine passes.
         if (penetrativeOnly) _passTargetCount = 0;
     }
 

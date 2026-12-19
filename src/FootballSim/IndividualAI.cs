@@ -242,7 +242,8 @@ public sealed class TacticalUtilityAiController : IFootballerController, IAiStat
         // on-ball state is what makes a cached intent ineligible once possession has changed.
         bool ballAtFeetHeight = BallContactRules.IsHeightReachable(
             obs.PerceivedBallPosition.Y, obs.SelfPosition.Y,
-            BallContactRules.MaxContactHeight(keeperHandling: false, jumpingOrHeading: false));
+            BallContactRules.MaxContactHeight(
+                keeperHandling: false, jumpingOrHeading: false, obs.SelfAttributes.HeightMeters));
         bool anotherControlsBall = obs.BallControlState is BallControlState.Controlled or BallControlState.KeeperHeld
                                    && obs.BallControllingPlayerId is int ballOwnerId
                                    && ballOwnerId != obs.SelfId;
@@ -817,17 +818,18 @@ public sealed class TacticalUtilityAiController : IFootballerController, IAiStat
         Vector2 selfXZ,
         Vector3 oppGoalCenter)
     {
+        float finishingAccuracy = obs.SelfAttributes.EffectiveFinishingAccuracy01;
         int hash = Math.Abs(
             obs.SelfId * 31 +
             (obs.Tick / 30) * 17 +
             (int)(obs.SelfAttributes.Composure01 * 100f) +
-            (int)(obs.SelfAttributes.FootAccuracy01 * 53f));
+            (int)(finishingAccuracy * 53f));
         float sideSign = (hash & 1) == 0 ? 1f : -1f;
-        float skill01 = 0.55f * obs.SelfAttributes.Composure01 + 0.45f * obs.SelfAttributes.FootAccuracy01;
+        float skill01 = 0.55f * obs.SelfAttributes.Composure01 + 0.45f * finishingAccuracy;
         float cornerOffsetZ = Math.Clamp(2.2f + skill01 * 1.0f, 2.2f, 3.2f);
         float power01 = Math.Clamp(0.68f + ((hash >> 2) % 10) / 10f * 0.14f + skill01 * 0.08f, 0.68f, 0.90f);
 
-        bool useCurled = obs.SelfAttributes.FootAccuracy01 >= 0.72f && ((hash >> 1) & 1) == 0;
+        bool useCurled = finishingAccuracy >= 0.72f && ((hash >> 1) & 1) == 0;
         KickIntentType kickType = useCurled ? KickIntentType.CurledShot : KickIntentType.Shot;
         float curveSpin = useCurled ? -sideSign * 0.45f : 0f;
 
@@ -852,6 +854,7 @@ public sealed class TacticalUtilityAiController : IFootballerController, IAiStat
         if (MathF.Abs(ballXZ.Y) > 18.0f)
             return false;
 
+        float finishingAccuracy = obs.SelfAttributes.EffectiveFinishingAccuracy01;
         bool routineAskedDirectShot = obs.Routine.IsTaker &&
                                       obs.Routine.DeliveryKind == RestartDeliveryKind.DirectShot;
         if (!routineAskedDirectShot)
@@ -859,7 +862,7 @@ public sealed class TacticalUtilityAiController : IFootballerController, IAiStat
             if (obs.Routine.IsTaker && obs.Routine.Option == RestartOption.Short)
                 return false;
             // Standalone / non-routine fallback: take the direct shot when within 25 m and reasonably accurate.
-            if (distToGoal > 25.0f || obs.SelfAttributes.FootAccuracy01 < 0.62f)
+            if (distToGoal > 25.0f || finishingAccuracy < 0.62f)
                 return false;
         }
 
@@ -876,15 +879,15 @@ public sealed class TacticalUtilityAiController : IFootballerController, IAiStat
         float targetSideSign = MathF.Abs(gkZ) > 0.35f
             ? -MathF.Sign(gkZ)
             : (ballXZ.Y >= 0f ? -1f : 1f);
-        float cornerZ = targetSideSign * Math.Clamp(2.35f + 0.65f * obs.SelfAttributes.FootAccuracy01, 2.35f, 3.0f);
+        float cornerZ = targetSideSign * Math.Clamp(2.35f + 0.65f * finishingAccuracy, 2.35f, 3.0f);
         Vector2 aimDir = SimMath.SafeNormalize(
             new Vector2(oppGoalXZ.X, cornerZ) - ballXZ,
             new Vector2(obs.AttackingDirectionX, 0f));
 
-        bool curled = obs.SelfAttributes.FootAccuracy01 >= 0.65f;
+        bool curled = finishingAccuracy >= 0.65f;
         KickIntentType kickType = curled ? KickIntentType.CurledShot : KickIntentType.Shot;
         float footCurveSign = obs.SelfAttributes.PreferredFoot == Footedness.Left ? -1f : 1f;
-        float curveSpin = curled ? footCurveSign * (0.55f + 0.30f * obs.SelfAttributes.FootAccuracy01) : 0f;
+        float curveSpin = curled ? footCurveSign * (0.55f + 0.30f * finishingAccuracy) : 0f;
         float power01 = Math.Clamp(0.62f + (distToGoal - 18f) * 0.020f, 0.60f, 0.86f);
 
         command = new FootballerCommand(
@@ -1107,7 +1110,7 @@ public sealed class TacticalUtilityAiController : IFootballerController, IAiStat
         float touchSign = obs.SelfPosition.Z >= 0f ? 1f : -1f;
         Vector2 safeDir = ThrowInLaunchModel.ClampInwardAim(
             new Vector2(-obs.AttackingDirectionX * 0.55f, -touchSign * 0.85f), touchSign);
-        float power = ThrowInLaunchModel.SolvePowerForDistance(9.0f, obs.SelfAttributes.Strength01);
+        float power = ThrowInLaunchModel.SolvePowerForDistance(9.0f, obs.SelfAttributes.Strength01, obs.SelfAttributes.HeightMeters);
         return new FootballerCommand(
             safeDir, safeDir, false, false, false, false, false, Vector3.Zero,
             KickIntentType.ThrowIn, new Vector3(safeDir.X, 0f, safeDir.Y), power, 0f);

@@ -99,6 +99,11 @@ public partial class CareerCreationNode : Control
     private LineEdit _lastName = null!;
     private CycleSelector _footSelector = null!;
     private CycleSelector _ageSelector = null!;
+    private HSlider _heightSlider = null!;
+    private Label _heightValueLabel = null!;
+    private Label _heightTradeOffLabel = null!;
+    private bool _heightCustomized;
+    private bool _updatingHeightProgrammatically;
     private CycleSelector _modeSelector = null!;
     private CycleSelector _backstorySelector = null!;
     private Label _positionSummary = null!;
@@ -382,6 +387,35 @@ public partial class CareerCreationNode : Control
         _ageSelector.SelectedIndexChanged += _ => RefreshPreview();
         card.AddChild(_ageSelector);
 
+        int defaultHeight = PlayerGenerator.DefaultHeightCmForPosition(_selectedPosition);
+        var heightHeader = CareerUi.Row(card, separation: 8);
+        Label heightCaption = CareerUi.BodyText(heightHeader, "Height", 13, UiPalette.TextSecondary);
+        heightCaption.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        _heightValueLabel = CareerUi.TableCell($"{defaultHeight} cm", UiPalette.AccentPrimary, tabular: true, align: HorizontalAlignment.Right, minWidth: 64f);
+        heightHeader.AddChild(_heightValueLabel);
+
+        _heightSlider = new HSlider
+        {
+            MinValue = WorldPlayer.MinimumHeightCm,
+            MaxValue = WorldPlayer.MaximumHeightCm,
+            Step = 1,
+            Value = defaultHeight,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            CustomMinimumSize = new Vector2(0f, 28f),
+            FocusMode = FocusModeEnum.All
+        };
+        _heightSlider.ValueChanged += _ =>
+        {
+            if (!_updatingHeightProgrammatically)
+                _heightCustomized = true;
+            RefreshHeightLabels();
+            RefreshPreview();
+        };
+        card.AddChild(_heightSlider);
+
+        _heightTradeOffLabel = CareerUi.BodyText(card, string.Empty, 12, UiPalette.TextSecondary);
+        RefreshHeightLabels();
+
         return randomizeBtn;
     }
 
@@ -416,6 +450,13 @@ public partial class CareerCreationNode : Control
                     () =>
                     {
                         _selectedPosition = captured;
+                        if (!_heightCustomized)
+                        {
+                            _updatingHeightProgrammatically = true;
+                            _heightSlider.Value = PlayerGenerator.DefaultHeightCmForPosition(captured);
+                            _updatingHeightProgrammatically = false;
+                            RefreshHeightLabels();
+                        }
                         RefreshPositionButtons();
                         RefreshPreview();
                     },
@@ -721,13 +762,14 @@ public partial class CareerCreationNode : Control
         _previewName.Text = fullName;
 
         int age = CareerConfig.MinimumStartingAge + _ageSelector.SelectedIndex;
+        int heightCm = (int)MathF.Round((float)_heightSlider.Value);
         string footLabel = _footSelector.SelectedIndex switch
         {
             1 => "Right Foot",
             2 => "Left Foot",
             _ => "Generated Foot"
         };
-        _previewSubline.Text = $"Age {age}  ·  {footLabel}  ·  {PositionGraph.DisplayName(_selectedPosition)}";
+        _previewSubline.Text = $"Age {age}  ·  {heightCm} cm  ·  {footLabel}  ·  {PositionGraph.DisplayName(_selectedPosition)}";
 
         CareerUi.Clear(_previewBadges);
         _previewBadges.AddChild(CareerUi.MakePositionPill(_selectedPosition.ToString()));
@@ -859,6 +901,7 @@ public partial class CareerCreationNode : Control
             FirstName = _firstName.Text.Trim(),
             LastName = _lastName.Text.Trim(),
             PreferredFoot = foot,
+            HeightCm = (int)MathF.Round((float)_heightSlider.Value),
             StartingAge = CareerConfig.MinimumStartingAge + _ageSelector.SelectedIndex,
             Backstory = (BackstoryKind)Math.Clamp(_backstorySelector.SelectedIndex, 0, 4),
             StartingPosition = _selectedPosition,
@@ -867,5 +910,21 @@ public partial class CareerCreationNode : Control
             ShowHiddenPotential = custom && _showPotentialSelector.SelectedIndex == 1,
             InitialTrainingFocus = TrainingFocus.Balanced
         };
+    }
+
+    private void RefreshHeightLabels()
+    {
+        int cm = (int)MathF.Round((float)_heightSlider.Value);
+        _heightValueLabel.Text = $"{cm} cm";
+        int delta = cm - WorldPlayer.DefaultHeightCm;
+        _heightTradeOffLabel.Text = delta >= 6
+            ? "Tall frame · Higher aerial & header reach, wider natural reach"
+            : delta >= 2
+                ? "Above-average frame · Slight aerial reach advantage"
+                : delta <= -6
+                    ? "Compact frame · Lower centre of gravity, natural agility & balance edge"
+                    : delta <= -2
+                        ? "Agile frame · Slight agility & balance edge"
+                        : "Balanced frame · Neutral aerial reach and agility";
     }
 }

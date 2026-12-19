@@ -106,6 +106,18 @@ public sealed class QuickMatchTeamSetup
     /// <summary>Optional engine-player-id to surname map for world clubs (1..11 home, 12..22 away).</summary>
     public IReadOnlyDictionary<int, string>? PlayerSurnames { get; init; }
 
+    /// <summary>Optional engine-player-id to world PlayerId map for deterministic per-player appearance seeds.</summary>
+    public IReadOnlyDictionary<int, int>? PlayerExternalIds { get; init; }
+
+    /// <summary>Optional engine-player-id to world player age map for age-weighted appearance traits.</summary>
+    public IReadOnlyDictionary<int, int>? PlayerAges { get; init; }
+
+    /// <summary>Deterministic home captain engine player id (1..11), or null when generic.</summary>
+    public int? HomeCaptainPlayerId { get; init; }
+
+    /// <summary>Deterministic away captain engine player id (12..22), or null when generic.</summary>
+    public int? AwayCaptainPlayerId { get; init; }
+
     /// <summary>True when at least one side is a real world club (so the HUD should display club names).</summary>
     public bool HasWorldClubs => HomeLineup is not null || AwayLineup is not null;
 }
@@ -344,20 +356,19 @@ public static class QuickMatchWorld
         if (homeSide is null && awaySide is null) return null;
 
         var surnames = new Dictionary<int, string>(22);
+        var externalIds = new Dictionary<int, int>(22);
+        var ages = new Dictionary<int, int>(22);
+        int? homeCaptainId = null;
+        int? awayCaptainId = null;
+
         if (homeSide is not null)
         {
-            for (int i = 0; i < homeSide.ShirtPlayers.Count; i++)
-            {
-                surnames[i + 1] = _world.Players[homeSide.ShirtPlayers[i]].LastName.ToUpperInvariant();
-            }
+            homeCaptainId = PopulateSideMetadata(_world, homeSide, baseEngineId: 1, surnames, externalIds, ages);
         }
 
         if (awaySide is not null)
         {
-            for (int i = 0; i < awaySide.ShirtPlayers.Count; i++)
-            {
-                surnames[12 + i] = _world.Players[awaySide.ShirtPlayers[i]].LastName.ToUpperInvariant();
-            }
+            awayCaptainId = PopulateSideMetadata(_world, awaySide, baseEngineId: 12, surnames, externalIds, ages);
         }
 
         return new QuickMatchTeamSetup
@@ -376,8 +387,56 @@ public static class QuickMatchWorld
             AwayProfile = awaySide?.Profile ?? TeamTacticalProfile.DirectCounterattack,
             HomeLineup = homeSide?.Lineup,
             AwayLineup = awaySide?.Lineup,
-            PlayerSurnames = surnames.Count > 0 ? surnames : null
+            PlayerSurnames = surnames.Count > 0 ? surnames : null,
+            PlayerExternalIds = externalIds.Count > 0 ? externalIds : null,
+            PlayerAges = ages.Count > 0 ? ages : null,
+            HomeCaptainPlayerId = homeCaptainId,
+            AwayCaptainPlayerId = awayCaptainId
         };
+    }
+
+    private static int? PopulateSideMetadata(
+        WorldState world,
+        WorldClubMatchSide side,
+        int baseEngineId,
+        Dictionary<int, string> surnames,
+        Dictionary<int, int> externalIds,
+        Dictionary<int, int> ages)
+    {
+        int? captainEngineId = null;
+        int bestAge = -1;
+        float bestOvr = -1f;
+        int bestShirt = int.MaxValue;
+
+        for (int i = 0; i < side.ShirtPlayers.Count; i++)
+        {
+            int engineId = baseEngineId + i;
+            PlayerId worldId = side.ShirtPlayers[i];
+            WorldPlayer wp = world.Players[worldId];
+
+            surnames[engineId] = wp.LastName.ToUpperInvariant();
+            externalIds[engineId] = worldId.Value;
+            ages[engineId] = wp.Age;
+
+            bool isKeeper = i < side.Lineup.Count
+                ? side.Lineup[i].Role == TacticalRole.Goalkeeper
+                : i == 0;
+            if (isKeeper) continue;
+
+            float ovr = wp.Attributes.MeanCurrent();
+            int shirt = i < side.Lineup.Count ? (side.Lineup[i].ShirtNumber ?? (i + 1)) : i + 1;
+            if (wp.Age > bestAge ||
+                (wp.Age == bestAge && ovr > bestOvr + 1e-4f) ||
+                (wp.Age == bestAge && MathF.Abs(ovr - bestOvr) <= 1e-4f && shirt < bestShirt))
+            {
+                bestAge = wp.Age;
+                bestOvr = ovr;
+                bestShirt = shirt;
+                captainEngineId = engineId;
+            }
+        }
+
+        return captainEngineId;
     }
 
     private static float ComputeSquadOverall(WorldState world, WorldClub club)

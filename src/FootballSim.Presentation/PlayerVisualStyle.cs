@@ -38,6 +38,19 @@ public readonly struct PlayerVisualStyle
     /// <summary>The cyan ring under the locked human player.</summary>
     public bool ShowHumanRing { get; init; }
 
+    /// <summary>
+    /// Uses the Stage V2 upgraded athletic silhouette (sculpted elliptical torso with clean cylindrical UVs,
+    /// shoulder sleeves, pelvis shorts, hip-pivoted articulated legs/socks/boots, and human-only facing chevron)
+    /// instead of the legacy 4-piece capsule/cylinder primitives.
+    /// </summary>
+    public bool UseAthleticSilhouette { get; init; }
+
+    /// <summary>
+    /// Shows the ground facing marker on AI-controlled players as well as the human player. OFF by default
+    /// in the athletic silhouette because shoulders, sleeves, gaze cue, and kit front/back communicate facing.
+    /// </summary>
+    public bool ShowDirPointerOnAi { get; init; }
+
     /// <summary>Style used by the match and free training unless a scene deliberately selects another one.</summary>
     public static PlayerVisualStyle Recommended => new()
     {
@@ -48,10 +61,12 @@ public readonly struct PlayerVisualStyle
         ShowKeeperGloves = true,
         ShowGazeCue = true,
         ShowDirPointer = true,
-        ShowHumanRing = true
+        ShowHumanRing = true,
+        UseAthleticSilhouette = true,
+        ShowDirPointerOnAi = false
     };
 
-    /// <summary>Keeps the animated floating boots for stride/kick readability (the earlier experiment).</summary>
+    /// <summary>Keeps the animated floating boots on the legacy cylinder rig (the earlier experiment).</summary>
     public static PlayerVisualStyle WithBoots => new()
     {
         ShowShadow = true,
@@ -61,7 +76,9 @@ public readonly struct PlayerVisualStyle
         ShowKeeperGloves = true,
         ShowGazeCue = true,
         ShowDirPointer = true,
-        ShowHumanRing = true
+        ShowHumanRing = true,
+        UseAthleticSilhouette = false,
+        ShowDirPointerOnAi = true
     };
 
     /// <summary>Drops the rigid leg cylinder, leaving a floating torso/head with animated boots.</summary>
@@ -74,7 +91,9 @@ public readonly struct PlayerVisualStyle
         ShowKeeperGloves = true,
         ShowGazeCue = true,
         ShowDirPointer = true,
-        ShowHumanRing = true
+        ShowHumanRing = true,
+        UseAthleticSilhouette = false,
+        ShowDirPointerOnAi = true
     };
 
     /// <summary>The strict original 4-piece silhouette (legs/shorts, torso, head, facing tick) plus shadow.</summary>
@@ -87,6 +106,8 @@ public readonly struct PlayerVisualStyle
         ShowKeeperGloves = false,
         ShowGazeCue = false,
         ShowDirPointer = true,
-        ShowHumanRing = true
+        ShowHumanRing = true,
+        UseAthleticSilhouette = false,
+        ShowDirPointerOnAi = true
     };
 }

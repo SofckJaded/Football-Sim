@@ -239,11 +239,16 @@ public static class SimulationConfigValidation
         RequirePositive(attributes.AgilityTurnRate, $"{name}.AgilityTurnRate");
         RequirePositive(attributes.StaminaCapacity, $"{name}.StaminaCapacity");
         Require01(attributes.FootAccuracy01, $"{name}.FootAccuracy01");
+        if (attributes.FinishingAccuracy01.HasValue)
+            Require01(attributes.FinishingAccuracy01.Value, $"{name}.FinishingAccuracy01");
         RequirePositive(attributes.ShotPowerMax, $"{name}.ShotPowerMax");
         Require01(attributes.FirstTouch01, $"{name}.FirstTouch01");
         Require01(attributes.Balance01, $"{name}.Balance01");
         Require01(attributes.Strength01, $"{name}.Strength01");
         RequirePositive(attributes.ReachRadius, $"{name}.ReachRadius");
+        RequireFinite(attributes.HeightMeters, $"{name}.HeightMeters");
+        if (attributes.HeightMeters is < 1.60f or > 2.10f)
+            throw new ArgumentOutOfRangeException($"{name}.HeightMeters", attributes.HeightMeters, "HeightMeters must be between 1.60 and 2.10.");
         RequireFinite(attributes.ReactionDelaySeconds, $"{name}.ReactionDelaySeconds");
         if (attributes.ReactionDelaySeconds < 0f)
             throw new ArgumentOutOfRangeException($"{name}.ReactionDelaySeconds", attributes.ReactionDelaySeconds, "ReactionDelaySeconds cannot be negative.");

@@ -128,7 +128,10 @@ public sealed class A9AblationTests
 
     private static bool RunToFullTime(MatchSimulationEngine engine)
     {
-        int maxTicks = (int)(HalfSeconds * 2.25f * 60f) + 1200;
+        // SP1 real-time stoppages (GoalAftermath 3.2 s + GoalJogCeiling 6.0 s, HalfTime, throw-ins, goal kicks)
+        // can add ~35-45 s of suspended ticks in a 3+ goal 5v5 match; +2400 ticks (~51 s stoppage margin) keeps
+        // a tight deadlock bound while allowing high-scoring 90 s matches to finish cleanly.
+        int maxTicks = (int)(HalfSeconds * 2.25f * 60f) + 2400;
         while (engine.Rules.Phase != MatchPhase.FullTime && engine.CurrentTick < maxTicks)
             engine.StepTick();
         return engine.Rules.Phase == MatchPhase.FullTime;

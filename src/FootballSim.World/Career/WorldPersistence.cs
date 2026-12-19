@@ -115,6 +115,7 @@ internal static class WorldPersistence
             BirthWeek = player.BirthWeek,
             PreferredFoot = (int)player.PreferredFoot,
             WeakFoot = player.WeakFoot01,
+            HeightCm = player.HeightCm,
             Backstory = (int)player.Backstory,
             ClubId = player.ClubId.Value,
             SuspensionWeeks = player.SuspensionWeeksRemaining,
@@ -742,6 +743,20 @@ internal static class WorldPersistence
                 RequireTrait(save.Personality, 2, $"player {save.Id} creativity"),
                 RequireTrait(save.Personality, 3, $"player {save.Id} discipline"));
 
+            int restoredHeightCm;
+            if (save.HeightCm is { } savedHeight and not 0)
+            {
+                if (savedHeight is < WorldPlayer.MinimumHeightCm or > WorldPlayer.MaximumHeightCm)
+                {
+                    throw new InvalidDataException($"Player {save.Id} has height {savedHeight} cm outside the supported range.");
+                }
+                restoredHeightCm = savedHeight;
+            }
+            else
+            {
+                restoredHeightCm = WorldPlayer.DeriveHeightCmFromReach(attributes.Current(AttributeId.NaturalReach));
+            }
+
             var player = new WorldPlayer(
                 new PlayerId(save.Id),
                 save.FirstName ?? string.Empty,
@@ -753,7 +768,8 @@ internal static class WorldPersistence
                 attributes,
                 latent,
                 personality,
-                (BackstoryKind)save.Backstory)
+                (BackstoryKind)save.Backstory,
+                restoredHeightCm)
             {
                 ClubId = new ClubId(save.ClubId),
                 SuspensionWeeksRemaining = save.SuspensionWeeks,
@@ -1614,6 +1630,9 @@ internal sealed class WorldPlayerSave
     public int PreferredFoot { get; set; }
 
     public float WeakFoot { get; set; }
+
+    /// <summary>Standing height in centimetres (Stage V4; null/0 on pre-V4 saves, migrated from NaturalReach).</summary>
+    public int? HeightCm { get; set; }
 
     /// <summary><see cref="Players.BackstoryKind"/> ordinal.</summary>
     public int Backstory { get; set; }

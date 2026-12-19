@@ -39,7 +39,7 @@ public sealed partial class FootballerExecutionSystem
                 Vector2 clampedAim = ThrowInLaunchModel.ClampInwardAim(releaseAim, touchSign);
                 ball.Position = new Vector3(
                     player.Position.X + clampedAim.X * 0.25f,
-                    ThrowInLaunchModel.ReleaseHeight,
+                    ThrowInLaunchModel.ReleaseHeightFor(player.Attributes.HeightMeters),
                     player.Position.Z + clampedAim.Y * 0.25f);
             }
             else
@@ -137,7 +137,7 @@ public sealed partial class FootballerExecutionSystem
         // below the handling height he must use his hands. A ball he can hold is caught; one arriving faster than
         // he can hold is punched clear, away from his own goal so the punch can never become an own goal (F02).
         if (player.Role == TacticalRole.Goalkeeper && KeeperMayHandle(player, ball) &&
-            ball.Position.Y - player.Position.Y > BallContactRules.TorsoContactHeight)
+            ball.Position.Y - player.Position.Y > BallContactRules.TorsoContactHeightFor(player.Attributes.HeightMeters))
         {
             float ownGoalX = player.Position.X >= 0f ? _pitch.HalfLength : -_pitch.HalfLength;
             float arrivalSpeed = ball.Velocity.Length();
@@ -182,6 +182,36 @@ public sealed partial class FootballerExecutionSystem
             return;
         }
 
+        // Phase 4.3 (scoped): legal-handling ground smother/collect for slow loose ground balls (< 6.5 m/s)
+        // inside the keeper's own penalty area so six-yard rebounds/loose balls are gathered cleanly without
+        // vacuuming fast cutbacks, crosses, or contested dribbles off attackers' feet.
+        bool canGroundSmother = ball.LastTouchedByPlayerId != player.Id ||
+                                ball.LastPlay.Kind is BallContactKind.Save or BallContactKind.Tackle;
+        if (player.Role == TacticalRole.Goalkeeper &&
+            canGroundSmother &&
+            KeeperMayHandle(player, ball) &&
+            restartCtx.ActiveRestart == RestartKind.None &&
+            cmd.KickType == KickIntentType.None &&
+            !cmd.RequestTackle &&
+            ball.Velocity.Length() < 6.5f)
+        {
+            ball.Position = HeldBallPosition(player);
+            ball.PreviousPosition = ball.Position;
+            ball.Velocity = Vector3.Zero;
+            ball.AngularVelocity = Vector3.Zero;
+            ball.HeldByPlayerId = player.Id;
+            ball.HoldKind = BallHoldKind.KeeperHands;
+            ball.HeldReleaseDelaySeconds = BallContactRules.KeeperHoldSeconds;
+            ball.LastTouchedByPlayerId = player.Id;
+            ball.LastTouchedByTeam = player.Team;
+            player.KickRecoveryTimer = 0.15f;
+            player.TackleRecoveryTimer = 0f;
+            player.DribbleTouchTimer = 0f;
+            player.LastExecutionDiagnostic = "GK:GroundSmother";
+            EmitContact(player, BallContactKind.Save, ball);
+            return;
+        }
+
         float pressure01 = BallContactRules.PressureAtContact(player.Position, player.Team, allPlayers);
 
         // Case 1: Explicit Kick Intention (Passes & Shots)
@@ -217,21 +247,25 @@ public sealed partial class FootballerExecutionSystem
             float fatigue01 = 1.0f - Math.Clamp(player.Stamina01, 0f, 1f);
             float pressurePenalty = 0.25f * pressure01 * (1.0f - player.Attributes.Composure01);
             float fatiguePenalty = _cognitiveError ? 0.10f * fatigue01 : 0f;
+            float baseAccuracy = isShotIntent
+                ? player.Attributes.EffectiveFinishingAccuracy01
+                : player.Attributes.FootAccuracy01;
             float effectiveAccuracy = Math.Clamp(
-                player.Attributes.FootAccuracy01 * alignmentQuality * footPenalty * (1.0f - pressurePenalty - fatiguePenalty),
+                baseAccuracy * alignmentQuality * footPenalty * (1.0f - pressurePenalty - fatiguePenalty),
                 0.20f, 1.0f);
 
             player.FacingXZ = aimXZ;
 
             // Skill-anchored execution scatter: elite/default passers (FootAccuracy01 >= 0.72) stay crisp
             // (~0.6° 1σ straight, ~1.4° turned, ~1% weight error), while lower-tier amateurs (< 0.72)
-            // keep short passes playable and lose accuracy mainly on longer or pressured deliveries.
+            // keep routine short ground passes playable and lose accuracy mainly on longer or pressured deliveries.
+            bool isPassIntent = KickIntents.IsPass(cmd.KickType);
             float basePower01 = Math.Clamp(cmd.KickPower01, 0.15f, 1.0f);
             float distanceScale = 0.55f + 0.80f * basePower01;
-            float amateurDeficit = MathF.Max(0f, 0.72f - player.Attributes.FootAccuracy01)
+            float amateurDeficit = MathF.Max(0f, 0.72f - baseAccuracy)
                                    * (1.0f + 0.65f * pressure01) * distanceScale;
             float maxAngularErrorRad = (1.0f - effectiveAccuracy) * (isShotIntent ? 0.22f : 0.15f)
-                                       + amateurDeficit * (isShotIntent ? 0.65f : 1.05f);
+                                       + amateurDeficit * (isShotIntent ? 0.65f : 0.55f);
             float angularError = Math.Clamp(
                 rng.NextGaussian(0f, maxAngularErrorRad * 0.42f),
                 -maxAngularErrorRad * 1.25f,
@@ -243,10 +277,9 @@ public sealed partial class FootballerExecutionSystem
                 aimXZ.X * sinE + aimXZ.Y * cosE);
 
             float power01 = basePower01;
-            bool isPassIntent = KickIntents.IsPass(cmd.KickType);
             if (isPassIntent)
             {
-                float maxPowerError = (1.0f - effectiveAccuracy) * 0.16f + amateurDeficit * 1.15f;
+                float maxPowerError = (1.0f - effectiveAccuracy) * 0.16f + amateurDeficit * 0.60f;
                 float powerNoise = Math.Clamp(
                     rng.NextGaussian(0f, maxPowerError * 0.42f),
                     -maxPowerError * 1.25f,
@@ -308,7 +341,7 @@ public sealed partial class FootballerExecutionSystem
                     player.FacingXZ = clampedDir;
                     ball.Position = new Vector3(
                         player.Position.X + clampedDir.X * 0.25f,
-                        ThrowInLaunchModel.ReleaseHeight,
+                        ThrowInLaunchModel.ReleaseHeightFor(player.Attributes.HeightMeters),
                         player.Position.Z + clampedDir.Y * 0.25f);
                     ball.PreviousPosition = ball.Position;
 
@@ -330,7 +363,11 @@ public sealed partial class FootballerExecutionSystem
                     bool isDirectFreeKick = restartCtx.ActiveRestart == RestartKind.FreeKick;
                     launchVel = ResolveShotLaunch(player, ball, actualDirXZ, power01, cmd.KickType,
                         cmd.RequestedCurveSpin, out launchSpin, isDirectFreeKick);
-                    player.KickRecoveryTimer = 0.35f;
+                    float shotGoalLineX = aimXZ.X >= 0f ? _pitch.HalfLength : -_pitch.HalfLength;
+                    float shotGoalDist = Vector2.Distance(
+                        new Vector2(player.Position.X, player.Position.Z),
+                        new Vector2(shotGoalLineX, 0f));
+                    player.KickRecoveryTimer = shotGoalDist <= 12.0f ? 0.18f : 0.35f;
                     break;
                 }
                 case KickIntentType.Header:
@@ -708,12 +745,14 @@ public sealed partial class FootballerExecutionSystem
         out Vector3 spin,
         bool isDirectFreeKick = false)
     {
+        // ai91 Phase 1.3: decouple firm close-range strike velocity from ShotTargetHeight(power01) so placed
+        // low-corner finishes (power01 ~ 0.45-0.55) carry crisp pace without lifting to keeper chest height.
         float speed = type switch
         {
-            KickIntentType.CurledShot => Math.Clamp(19f + 8f * power01, 22f, 28f),
-            KickIntentType.TrivelaShot => Math.Clamp(21f + 9f * power01, 24f, 30f),
+            KickIntentType.CurledShot => Math.Clamp(21.0f + 7.5f * power01, 23.5f, 28.5f),
+            KickIntentType.TrivelaShot => Math.Clamp(22.0f + 8.5f * power01, 24.5f, 30.0f),
             KickIntentType.ChipShot => Math.Clamp(13f + 6f * power01, 14f, 20f),
-            _ => Math.Clamp(22.5f + 11.5f * power01, 25f, 31.5f)
+            _ => Math.Clamp(25.0f + 8.5f * power01, 27.5f, 31.8f)
         };
 
         // Audit F18: ShotPowerMax was another advertised-but-inert attribute (the shot speed was

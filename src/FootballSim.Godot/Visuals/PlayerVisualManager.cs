@@ -4,6 +4,7 @@ using Godot;
 using FootballSim;
 using FootballSim.AI;
 using FootballSim.Core;
+using FootballSim.GodotClient.Ui;
 using FootballSim.Input;
 using FootballSim.Locomotion;
 using FootballSim.Physics;
@@ -38,7 +39,7 @@ public sealed class PlayerVisualManager
     }
 
     private readonly PlayerDynamicsSettings _settings;
-    private readonly PlayerRigFactory _factory = new();
+    private readonly PlayerRigFactory _factory;
     private readonly Dictionary<int, PlayerEntry> _entries = new();
 
     private int _lastConsumedContactTick;
@@ -48,10 +49,14 @@ public sealed class PlayerVisualManager
     private int? _scorerPlayerId;
     private bool _debugBadgesVisible;
 
-    public PlayerVisualManager(PlayerDynamicsSettings? settings = null)
+    public PlayerVisualManager(PlayerDynamicsSettings? settings = null, MatchClubIdentity? clubIdentity = null)
     {
         _settings = settings ?? new PlayerDynamicsSettings();
+        _factory = new PlayerRigFactory(clubIdentity);
     }
+
+    /// <summary>Resolved clash-free kit assignment used by this manager's rig factory.</summary>
+    public MatchKitAssignment Kits => _factory.Kits;
 
     /// <summary>Live presentation tuning (motion intensity, style, feature toggles).</summary>
     public PlayerDynamicsSettings Settings => _settings;
@@ -91,11 +96,15 @@ public sealed class PlayerVisualManager
     /// Builds the articulated rig for one participant, adds it to <paramref name="parent"/> and registers a
     /// solver for it. Called once per participant when the scene is built.
     /// </summary>
-    public void Register(Node3D parent, FootballerState player, bool isHuman)
+    public void Register(
+        Node3D parent,
+        FootballerState player,
+        bool isHuman,
+        PlayerVisualDescriptor? descriptor = null)
     {
         if (_entries.ContainsKey(player.Id)) return;
 
-        PlayerVisualRig rig = _factory.Create(player, isHuman, _settings.Style);
+        PlayerVisualRig rig = _factory.Create(player, isHuman, _settings.Style, descriptor);
         rig.SetPositionBadgeVisible(_debugBadgesVisible);
         parent.AddChild(rig);
         _entries[player.Id] = new PlayerEntry
@@ -118,7 +127,10 @@ public sealed class PlayerVisualManager
     /// Synchronises visual rigs with executed in-match substitutions: despawns rigs for substituted-out
     /// players and spawns rigs for newly entered substitutes (Stage C5).
     /// </summary>
-    public void SyncSubstitutions(Node3D parent, MatchSimulationEngine engine)
+    public void SyncSubstitutions(
+        Node3D parent,
+        MatchSimulationEngine engine,
+        Func<FootballerState, PlayerVisualDescriptor>? descriptorResolver = null)
     {
         ArgumentNullException.ThrowIfNull(parent);
         ArgumentNullException.ThrowIfNull(engine);
@@ -135,7 +147,8 @@ public sealed class PlayerVisualManager
             }
             else if (player.IsActiveOnPitch && !_entries.ContainsKey(player.Id))
             {
-                Register(parent, player, activeHumanId.HasValue && activeHumanId.Value == player.Id);
+                PlayerVisualDescriptor? desc = descriptorResolver?.Invoke(player);
+                Register(parent, player, activeHumanId.HasValue && activeHumanId.Value == player.Id, desc);
             }
         }
     }

@@ -589,20 +589,25 @@ public sealed partial class CandidateGenerator
         if (distToBallNow > obs.SelfAttributes.ReachRadius * 1.6f) return false;
         if (!BallContactRules.IsHeightReachable(
                 obs.PerceivedBallPosition.Y, obs.SelfPosition.Y,
-                BallContactRules.MaxContactHeight(keeperHandling: false, jumpingOrHeading: false)))
+                BallContactRules.MaxContactHeight(
+                    keeperHandling: false, jumpingOrHeading: false, obs.SelfAttributes.HeightMeters)))
             return false;
-        if (_shotCooldown > ShotRecoverySeconds * 0.5f) return false;
-
         Vector2 oppGoalXZ = new(oppGoalCenter.X, oppGoalCenter.Z);
         float distToGoalNow = Vector2.Distance(selfXZ, oppGoalXZ);
         if (distToGoalNow >= ActionValueScale.ShotRangeMeters) return false;
+
+        float effectiveCooldown = distToGoalNow <= 12.0f
+            ? _shotCooldown - ShotRecoverySeconds * 0.72f
+            : _shotCooldown - ShotRecoverySeconds * 0.5f;
+        if (effectiveCooldown > 0f) return false;
 
         EvaluateBestShotTarget(obs, selfXZ, distToGoalNow, oppGoalCenter, out Vector3 shotTarget, out float bestShotValue);
         float shotPreference = (obs.SelfTendencies.ShootingAppetite01 - PlayerTendencyBaselines.ShootingAppetite) * 0.40f;
         if (distToGoalNow <= 11.5f && shotPreference < 0f)
             shotPreference = 0f;
         float shotUtility = bestShotValue + shotPreference;
-        if (shotUtility < 1.0f) return false;
+        float minReboundUtility = distToGoalNow <= 12.0f ? InBoxViableShotMinUtility : 1.0f;
+        if (shotUtility < minReboundUtility) return false;
 
         Vector2 shotDir2D = SimMath.SafeNormalize(
             new Vector2(shotTarget.X - obs.SelfPosition.X, shotTarget.Z - obs.SelfPosition.Z),

@@ -172,7 +172,13 @@ public enum GoalkeeperRaceReason
     OpponentFirst = 5,
 
     /// <summary>No meeting inside the horizon at all: the ball is somewhere the keeper cannot get to in time.</summary>
-    KeeperCannotReach = 7
+    KeeperCannotReach = 7,
+
+    /// <summary>
+    /// Phase 4.2: a friendly outfield defender already has goal-side or tight tackling cover on the ball carrier
+    /// outside the six-yard box, so rushing out in Block mode would surrender the goal unnecessarily.
+    /// </summary>
+    DefenderCovered = 8
 }
 
 /// <summary>
@@ -332,8 +338,9 @@ public static class GoalkeeperDecisionModel
         if (!trajectory.IsBuilt) return Unavailable(GoalkeeperRaceReason.NoTrajectory, mode);
 
         // The keeper's own meeting, through the one reach model, against the ball's real path.
+        float handlingHeight = BallContactRules.KeeperContactHeightFor(obs.SelfAttributes.HeightMeters);
         if (!trajectory.TryMeet(
-                ReachKinematics.FromObservation(obs), TrajectoryHorizonSeconds, HandlingHeightMeters,
+                ReachKinematics.FromObservation(obs), TrajectoryHorizonSeconds, handlingHeight,
                 out float keeperSeconds, out Vector3 meetPoint))
         {
             return Unavailable(GoalkeeperRaceReason.KeeperCannotReach, mode);
@@ -347,6 +354,16 @@ public static class GoalkeeperDecisionModel
         Vector2 meetXZ = new(meetPoint.X, meetPoint.Z);
         if (Vector2.Distance(selfXZ, meetXZ) > SweepCommitRangeMeters)
             return Unavailable(GoalkeeperRaceReason.OutOfRange, mode);
+
+        // Phase 4.2: gate 1v1 Block rush-outs beyond the six-yard box when a friendly outfield defender
+        // already has tight tackling or goal-side corridor cover on the carrier. Inside the six-yard box
+        // the keeper remains free to close down point-blank danger; loose-ball Sweeps stay ungated.
+        if (mode == GoalkeeperRaceMode.Block &&
+            !IsInsideOwnGoalArea(pitch, ownGoalX, meetPoint) &&
+            HasDefenderCoverForBlock(obs, ownGoalX, meetXZ))
+        {
+            return Unavailable(GoalkeeperRaceReason.DefenderCovered, mode);
+        }
 
         // Every believed opponent races to the same trajectory.
         float opponentSeconds = float.MaxValue;
@@ -457,10 +474,12 @@ public static class GoalkeeperDecisionModel
         if (!trajectory.IsBuilt)
             return GoalkeeperClaim.None with { Reason = GoalkeeperClaimReason.NoTrajectory };
 
+        float keeperTorsoHeight = BallContactRules.TorsoContactHeightFor(obs.SelfAttributes.HeightMeters);
+        float keeperHandlingHeight = BallContactRules.KeeperContactHeightFor(obs.SelfAttributes.HeightMeters);
         if (!trajectory.TryMeet(
                 ReachKinematics.FromObservation(obs), TrajectoryHorizonSeconds,
-                obs.SelfPosition.Y + BallContactRules.TorsoContactHeight,
-                obs.SelfPosition.Y + HandlingHeightMeters,
+                obs.SelfPosition.Y + keeperTorsoHeight,
+                obs.SelfPosition.Y + keeperHandlingHeight,
                 out float keeperSeconds, out Vector3 meetPoint, out int meetIndex))
         {
             return GoalkeeperClaim.None with { Reason = GoalkeeperClaimReason.KeeperCannotReach };
@@ -489,9 +508,7 @@ public static class GoalkeeperDecisionModel
         // standing header, which is 15 cm lower than the keeper's hands). Racing him over the whole flight
         // instead would compare a keeper's hands with an attacker's touch of a ball on the deck, which is the
         // sweep's question and not this one.
-        float bandFloor = obs.SelfPosition.Y + BallContactRules.TorsoContactHeight;
-        float attackerCeiling = obs.SelfPosition.Y +
-                                MathF.Min(BallContactRules.HeaderContactHeight, HandlingHeightMeters);
+        float bandFloor = obs.SelfPosition.Y + keeperTorsoHeight;
         float attackerSeconds = float.MaxValue;
         int attackerId = 0;
 
@@ -500,6 +517,9 @@ public static class GoalkeeperDecisionModel
             if (entity.Team == obs.SelfTeam) continue;
             if (entity.Role == TacticalRole.Goalkeeper) continue;
 
+            float attackerCeiling = MathF.Min(
+                entity.EstimatedPosition.Y + BallContactRules.HeaderContactHeightFor(entity.Capability.HeightMeters),
+                obs.SelfPosition.Y + keeperHandlingHeight);
             if (!trajectory.TryMeet(
                     ReachKinematics.FromEntity(entity), TrajectoryHorizonSeconds, bandFloor, attackerCeiling,
                     out float seconds, out _, out _))
@@ -635,6 +655,81 @@ public static class GoalkeeperDecisionModel
             requestingTackle: false,
             receivingOrDribbling: true);
         return launch + reach;
+    }
+
+    /// <summary>
+    /// True when <paramref name="location"/> lies inside the keeper's own six-yard goal area.
+    /// </summary>
+    public static bool IsInsideOwnGoalArea(PitchDimensions pitch, float ownGoalX, Vector3 location)
+    {
+        ArgumentNullException.ThrowIfNull(pitch);
+        float depthFromGoalLine = ownGoalX < 0f
+            ? location.X - ownGoalX
+            : ownGoalX - location.X;
+        return depthFromGoalLine >= 0f &&
+               depthFromGoalLine <= pitch.GoalAreaLength &&
+               MathF.Abs(location.Z) <= pitch.GoalAreaWidth * 0.5f;
+    }
+
+    /// <summary>
+    /// Phase 4.2: true when a believed friendly outfield defender already provides tight tackling cover
+    /// (&lt;= 3.8 m of the ball or engagement point) or goal-side corridor cover between the ball and own goal,
+    /// making a keeper Block rush-out outside the six-yard box an unnecessary abandonment of the goal line.
+    /// Uses <see cref="FootballerObservation.VisiblePlayers"/> only (respecting knowledge boundaries).
+    /// </summary>
+    public static bool HasDefenderCoverForBlock(
+        in FootballerObservation obs,
+        float ownGoalX,
+        Vector2 meetXZ)
+    {
+        Vector2 ballXZ = new(obs.PerceivedBallPosition.X, obs.PerceivedBallPosition.Z);
+        Vector2 goalCenter = new(ownGoalX, 0f);
+        Vector2 ballToGoal = goalCenter - ballXZ;
+        float ballToGoalLenSq = ballToGoal.LengthSquared();
+        float ballProgress = (ballXZ.X - ownGoalX) * obs.AttackingDirectionX;
+
+        const float behindCloseContactRadiusSq = 2.2f * 2.2f;
+        const float tightCoverRadiusSq = 3.8f * 3.8f;
+        const float corridorHalfWidthSq = 3.5f * 3.5f;
+        const float goalSideMaxDistSq = 5.5f * 5.5f;
+
+        for (int i = 0; i < obs.VisiblePlayers.Count; i++)
+        {
+            PerceivedEntity entity = obs.VisiblePlayers[i];
+            if (entity.Team != obs.SelfTeam || entity.Role == TacticalRole.Goalkeeper) continue;
+
+            Vector2 mateXZ = new(entity.EstimatedPosition.X, entity.EstimatedPosition.Z);
+            float distBallSq = Vector2.DistanceSquared(mateXZ, ballXZ);
+            float distMeetSq = Vector2.DistanceSquared(mateXZ, meetXZ);
+            float mateProgress = (mateXZ.X - ownGoalX) * obs.AttackingDirectionX;
+
+            // A beaten defender trailing upfield behind the carrier only provides cover if within immediate
+            // hip/tackling reach (<= 2.2 m); otherwise require level or goal-side positioning.
+            if (mateProgress > ballProgress + 0.75f)
+            {
+                if (distBallSq <= behindCloseContactRadiusSq || distMeetSq <= behindCloseContactRadiusSq)
+                    return true;
+                continue;
+            }
+
+            if (distBallSq <= tightCoverRadiusSq || distMeetSq <= tightCoverRadiusSq)
+                return true;
+
+            if (mateProgress < 0.5f) continue;
+
+            if (distBallSq <= goalSideMaxDistSq)
+                return true;
+
+            if (ballToGoalLenSq > 1e-4f)
+            {
+                float t = Math.Clamp(Vector2.Dot(mateXZ - ballXZ, ballToGoal) / ballToGoalLenSq, 0f, 1f);
+                Vector2 closestOnCorridor = ballXZ + ballToGoal * t;
+                if (Vector2.DistanceSquared(mateXZ, closestOnCorridor) <= corridorHalfWidthSq)
+                    return true;
+            }
+        }
+
+        return false;
     }
 
     private static GoalkeeperRace Unavailable(GoalkeeperRaceReason reason, GoalkeeperRaceMode mode) => new(

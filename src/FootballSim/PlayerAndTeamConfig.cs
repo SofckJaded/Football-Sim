@@ -26,11 +26,25 @@ public sealed class PlayerAttributes
     public float AgilityTurnRate { get; init; } = 9.5f;
     public float StaminaCapacity { get; init; } = 1.0f;
     public float FootAccuracy01 { get; init; } = 0.82f;
+
+    /// <summary>
+    /// Optional shot-specific accuracy (0..1). When <see langword="null"/>, shots fall back to
+    /// <see cref="FootAccuracy01"/> so existing configs and fixtures stay backwards-compatible.
+    /// </summary>
+    public float? FinishingAccuracy01 { get; init; }
+
+    /// <summary>Effective accuracy used for shot intents (<see cref="FinishingAccuracy01"/> or <see cref="FootAccuracy01"/>).</summary>
+    public float EffectiveFinishingAccuracy01 => FinishingAccuracy01 ?? FootAccuracy01;
+
     public float ShotPowerMax { get; init; } = 31.0f;
     public float FirstTouch01 { get; init; } = 0.82f;
     public float Balance01 { get; init; } = 0.80f;
     public float Strength01 { get; init; } = 0.78f;
     public float ReachRadius { get; init; } = 0.75f;
+
+    /// <summary>Standing height in metres (valid range 1.60..2.10; default 1.82 m neutral baseline).</summary>
+    public float HeightMeters { get; init; } = FootballSim.Locomotion.FootballerState.PlayerHeight;
+
     public float ReactionDelaySeconds { get; init; } = 0.08f;
     public float Composure01 { get; init; } = 0.80f;
     public float GoalkeepingReflex01 { get; init; } = 0.82f;

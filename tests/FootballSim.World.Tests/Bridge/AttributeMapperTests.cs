@@ -100,6 +100,7 @@ public sealed class AttributeMapperTests
         Assert.InRange(mapped.AgilityTurnRate, 7.2f, 11.2f);
         Assert.InRange(mapped.Balance01, 0.48f, 0.96f);
         Assert.InRange(mapped.FootAccuracy01, 0.40f, 0.96f);
+        Assert.InRange(mapped.EffectiveFinishingAccuracy01, 0.40f, 0.96f);
         Assert.InRange(mapped.ShotPowerMax, 24.0f, 35.5f);
         Assert.InRange(mapped.FirstTouch01, 0.48f, 0.96f);
         Assert.InRange(mapped.Composure01, 0.45f, 0.96f);
@@ -164,6 +165,26 @@ public sealed class AttributeMapperTests
         Assert.Equal(1f, RateStamina(player, 1f));
     }
 
+    [Fact]
+    public void PassingAndFinishing_MapIndependently_LowFinishingDefenderAvoidsAmateurPassCliff()
+    {
+        WorldPlayer defender = PlayerGenerator.GenerateCustom(
+            42UL, 24, LatentAptitudes.Neutral, BackstoryKind.RegionalAcademy);
+        SetEveryCurrent(defender, 55f);
+        defender.Attributes.SetCurrent(AttributeId.Passing, 65f);
+        defender.Attributes.SetCurrent(AttributeId.Finishing, 30f);
+
+        PlayerAttributes mapped = AttributeMapper.ToAttributes(defender);
+        SimulationConfigValidation.ValidatePlayerAttributes(mapped);
+
+        // Passing = 65 must clear the 0.72 execution pass-scatter cliff regardless of low Finishing = 30.
+        Assert.True(mapped.FootAccuracy01 >= 0.72f,
+            $"defender with Passing=65 must clear the 0.72 pass-scatter cliff, got {mapped.FootAccuracy01:F3}");
+        Assert.NotNull(mapped.FinishingAccuracy01);
+        Assert.True(mapped.EffectiveFinishingAccuracy01 < 0.60f,
+            $"defender with Finishing=30 must keep low finishing accuracy (< 0.60), got {mapped.EffectiveFinishingAccuracy01:F3}");
+    }
+
     // =============================================================================================
     // Helpers.
     // =============================================================================================
@@ -204,7 +225,7 @@ public sealed class AttributeMapperTests
         AttributeId.Agility => attributes.AgilityTurnRate,
         AttributeId.Balance => attributes.Balance01,
         AttributeId.Passing => attributes.FootAccuracy01,
-        AttributeId.Finishing => attributes.FootAccuracy01,
+        AttributeId.Finishing => attributes.EffectiveFinishingAccuracy01,
         AttributeId.ShotPower => attributes.ShotPowerMax,
         AttributeId.FirstTouch => attributes.FirstTouch01,
         AttributeId.Composure => attributes.Composure01,

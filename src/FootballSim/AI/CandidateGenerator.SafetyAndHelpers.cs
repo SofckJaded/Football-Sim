@@ -351,7 +351,8 @@ public sealed partial class CandidateGenerator
             receiverCommittedToRun: false);
         if (!plan.Feasible) return;
 
-        float lane = EvaluateLaneClearance(ballXZ, plan.TargetXZ, obs.VisiblePlayers, obs.SelfTeam);
+        float lane = EvaluateLaneClearance(
+            ballXZ, plan.TargetXZ, obs.VisiblePlayers, obs.SelfTeam, chargeUncertainty: true);
         PassSuccessTerms terms = _passSuccess.Estimate(obs, mate, plan, lane);
         if (terms.LaneBlocked || terms.CompletionProbability01 < MinViableCompletion01) return;
 
@@ -365,7 +366,7 @@ public sealed partial class CandidateGenerator
         float preference = PassPreference(obs, forwardMeters, terms.LaneClearance01);
         if (forwardMeters < 0f)
         {
-            if (IsInOpponentPenaltyArea(obs) && HasViableShotCandidate(1.0f))
+            if (IsInOpponentPenaltyArea(obs) && HasViableShotCandidate(InBoxViableShotMinUtility))
                 preference -= ActionValueScale.BackwardTerritoryCost * 2.0f;
             else if (forwardOptionExists)
                 preference -= ActionValueScale.BackwardTerritoryCost;
@@ -429,7 +430,7 @@ public sealed partial class CandidateGenerator
         {
             if (distance > 26.0f) return false;
             float touchSign = obs.SelfPosition.Z >= 0f ? 1f : -1f;
-            float estPower = ThrowInLaunchModel.SolvePowerForDistance(distance, obs.SelfAttributes.Strength01);
+            float estPower = ThrowInLaunchModel.SolvePowerForDistance(distance, obs.SelfAttributes.Strength01, obs.SelfAttributes.HeightMeters);
             KickLaunch estLaunch = ThrowInLaunchModel.ComputeLaunch(
                 estPower, mateXZ - ballXZ, touchSign, obs.SelfAttributes.Strength01);
             float horizSpeed = MathF.Max(6.5f, new Vector2(estLaunch.Velocity.X, estLaunch.Velocity.Z).Length());
@@ -443,7 +444,7 @@ public sealed partial class CandidateGenerator
             float targetDistance = Vector2.Distance(ballXZ, targetXZ);
             if (targetDistance > 26.5f) return false;
 
-            float throwPower = ThrowInLaunchModel.SolvePowerForDistance(targetDistance, obs.SelfAttributes.Strength01);
+            float throwPower = ThrowInLaunchModel.SolvePowerForDistance(targetDistance, obs.SelfAttributes.Strength01, obs.SelfAttributes.HeightMeters);
             Vector2 throwAim = ThrowInLaunchModel.ClampInwardAim(targetXZ - ballXZ, touchSign);
             laneOpen = EvaluateThrowInLaneOpen(ballXZ, targetXZ, mateXZ, obs.VisiblePlayers, obs.SelfTeam);
             command = BuildPassCommand(throwAim, throwPower, KickIntentType.ThrowIn, mate.PlayerId);

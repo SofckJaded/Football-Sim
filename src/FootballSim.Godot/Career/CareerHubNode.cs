@@ -814,7 +814,7 @@ public partial class CareerHubNode : Control
 
         VBoxContainer profileCard = CareerUi.AddCard(topRow, elevated: false, separation: 8);
         CareerUi.SectionHeader(profileCard, "PLAYER PROFILE", "user", 16);
-        CareerUi.KeyValueRow(profileCard, "Age / Foot", $"{view.Age}  ·  {view.PreferredFoot}", keyWidth: 132f);
+        CareerUi.KeyValueRow(profileCard, "Bio", $"Age {view.Age}  ·  {human.HeightCm} cm  ·  {view.PreferredFoot}", keyWidth: 132f);
         CareerUi.KeyValueRow(
             profileCard,
             "Primary Position",
@@ -1473,6 +1473,7 @@ public partial class CareerHubNode : Control
                     : SquadSelector.SquadStatusOf(_session.World, club, p.Id);
                 row.AddChild(CareerUi.TableCell(roleText, UiPalette.TextSecondary, minWidth: 120f));
                 row.AddChild(CareerUi.TableCell($"Age {p.Age}", UiPalette.TextSecondary, tabular: true, align: HorizontalAlignment.Right, minWidth: 52f));
+                row.AddChild(CareerUi.TableCell($"{p.HeightCm} cm", UiPalette.TextSecondary, tabular: true, align: HorizontalAlignment.Right, minWidth: 54f));
                 row.AddChild(CareerUi.TableCell($"Cond {p.Condition01 * 100f:0}%", UiPalette.TextSecondary, tabular: true, align: HorizontalAlignment.Right, minWidth: 74f));
                 row.AddChild(CareerUi.TableCell($"Form {p.Form.Form01() * 100f:0}%", UiPalette.TextSecondary, tabular: true, align: HorizontalAlignment.Right, minWidth: 74f));
 

@@ -82,6 +82,9 @@ public sealed record CareerConfig
     /// <summary>Chosen strong foot, or null to keep the generated foot.</summary>
     public Footedness? PreferredFoot { get; init; }
 
+    /// <summary>Chosen standing height in centimetres (165..204), or null to roll from position distribution.</summary>
+    public int? HeightCm { get; init; }
+
     /// <summary>Starting age 16..22; it sets the development runway (plan §4.4).</summary>
     public int StartingAge { get; init; } = 17;
 
@@ -160,6 +163,14 @@ public sealed record CareerConfig
                 nameof(StartingAge),
                 StartingAge,
                 $"A career starts at age {MinimumStartingAge}..{MaximumStartingAge}.");
+        }
+
+        if (HeightCm is { } heightCm && heightCm is < WorldPlayer.MinimumHeightCm or > WorldPlayer.MaximumHeightCm)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(HeightCm),
+                heightCm,
+                $"Height must be between {WorldPlayer.MinimumHeightCm} and {WorldPlayer.MaximumHeightCm} cm.");
         }
 
         if (!Enum.IsDefined(Mode))

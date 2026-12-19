@@ -59,6 +59,12 @@ public static class GoalkeeperSupportModel
     /// <summary>Shallowest defensive position: on the line is where the goal is.</summary>
     public const float MinDefensiveDepthMeters = 1.1f;
 
+    /// <summary>
+    /// Minimum pitch-side X clearance from the keeper's own goal line (Phase 4.1). Prevents wide or
+    /// byline balls from pulling the keeper behind the goal line and into the net mesh.
+    /// </summary>
+    public const float MinGoalLineDepthMeters = 0.45f;
+
     /// <summary>Deepest defensive position: a keeper who has strayed must not call it a defensive angle.</summary>
     public const float MaxDefensiveDepthMeters = 4.2f;
 

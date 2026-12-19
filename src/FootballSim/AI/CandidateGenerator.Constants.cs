@@ -122,6 +122,13 @@ public sealed partial class CandidateGenerator
     internal const float ShotCornerInsetMeters = 0.75f;
 
     /// <summary>
+    /// ai91 Phase 1.2: minimum shot candidate utility inside the opponent penalty area that triggers the
+    /// doubled backward-territory penalty on backward passes, recycles, and cutbacks. Lowered from 1.0 so
+    /// 0.70–0.95 box chances are not overridden by backward layoffs to the edge of the D.
+    /// </summary>
+    internal const float InBoxViableShotMinUtility = 0.45f;
+
+    /// <summary>
     /// AIB-06a: forward projection, in metres past the carrier, at which a generated pass counts as the
     /// forward option a backward recycle is choosing against. A recycle is only charged the
     /// <see cref="ActionValueScale.BackwardTerritoryCost"/> when such an option exists in this decision's

@@ -499,27 +499,53 @@ public sealed class BallPhysicsSolver
             CheckCylinderSegmentCollision(ball, startPos, ref nextPos, ref v, ref omega, postRightA, postRightB, combinedRadius, "GoalPost");
             CheckCylinderSegmentCollision(ball, startPos, ref nextPos, ref v, ref omega, crossbarA, crossbarB, combinedRadius, "Crossbar");
 
-            // SP2 Goal Net Containment: once the ball has entered the goal mouth behind the goal line,
-            // enforce inner back, side, and top net mesh damping so scored balls ripple and settle
-            // naturally inside the net instead of flying infinitely out of bounds during Aftermath.
-            bool behindLine = sign > 0 ? nextPos.X > goalX + _params.Radius : nextPos.X < goalX - _params.Radius;
-            bool wasInGoalMouth =
-                MathF.Abs(startPos.Z) <= halfGW + _params.Radius &&
-                startPos.Y <= gh + _params.Radius &&
-                (sign > 0 ? startPos.X >= goalX - _params.Radius : startPos.X <= goalX + _params.Radius);
+            // SP2 + Phase 4.4 Goal Net Containment: detect goal-mouth entry via true segment/plane crossing
+            // against X = goalX (so fast shots crossing >Radius in one substep never bypass containment)
+            // as well as balls already inside the goal interior. Tighten net normal restitution and
+            // tangential damping so scored balls drop dead inside the net instead of rebounding back out.
+            bool startedInsideGoal =
+                (sign > 0 ? startPos.X >= goalX : startPos.X <= goalX) &&
+                MathF.Abs(startPos.Z) <= halfGW &&
+                startPos.Y <= gh;
 
-            if (behindLine && wasInGoalMouth)
+            bool crossedGoalPlane = sign > 0
+                ? startPos.X <= goalX && nextPos.X > goalX
+                : startPos.X >= goalX && nextPos.X < goalX;
+            bool enteredGoalMouth = false;
+            if (crossedGoalPlane)
             {
+                float dx = nextPos.X - startPos.X;
+                float t = MathF.Abs(dx) > 1e-6f ? Math.Clamp((goalX - startPos.X) / dx, 0f, 1f) : 0f;
+                float crossZ = startPos.Z + (nextPos.Z - startPos.Z) * t;
+                float crossY = startPos.Y + (nextPos.Y - startPos.Y) * t;
+                enteredGoalMouth = MathF.Abs(crossZ) <= halfGW && crossY <= gh;
+            }
+
+            bool pastGoalLine = sign > 0 ? nextPos.X > goalX : nextPos.X < goalX;
+            if (pastGoalLine && (startedInsideGoal || enteredGoalMouth))
+            {
+                const float maxNetReboundSpeed = 0.75f;
+
                 float backNetX = sign * (halfL + _pitch.GoalDepth);
                 if ((sign > 0 && nextPos.X >= backNetX - _params.Radius) ||
                     (sign < 0 && nextPos.X <= backNetX + _params.Radius))
                 {
                     nextPos.X = backNetX - sign * _params.Radius;
-                    v.X = -v.X * 0.14f;
-                    v.Y *= 0.45f;
-                    v.Z *= 0.40f;
-                    omega *= 0.25f;
-                    ball.ContactState = BallContactSurface.GoalNet;
+                    if (sign * v.X > 0.05f)
+                    {
+                        Vector3 incomingV = v;
+                        float backRebound = MathF.Min(MathF.Abs(v.X) * 0.05f, maxNetReboundSpeed);
+                        v.X = -sign * backRebound;
+                        v.Y *= 0.20f;
+                        v.Z *= 0.22f;
+                        omega *= 0.15f;
+                        ball.ContactState = BallContactSurface.GoalNet;
+                        ball.RecentCollisions.Add(new BallCollisionEvent(_elapsedTime, "GoalNet", nextPos, incomingV, v));
+                    }
+                    else if (sign * v.X > 0f)
+                    {
+                        v.X = 0f;
+                    }
                 }
 
                 float sideLimitZ = halfGW - _params.Radius;
@@ -527,22 +553,42 @@ public sealed class BallPhysicsSolver
                 {
                     float zSign = MathF.Sign(nextPos.Z);
                     nextPos.Z = zSign * sideLimitZ;
-                    v.Z = -v.Z * 0.16f;
-                    v.X *= 0.50f;
-                    v.Y *= 0.55f;
-                    omega *= 0.30f;
-                    ball.ContactState = BallContactSurface.GoalNet;
+                    if (zSign * v.Z > 0.05f)
+                    {
+                        Vector3 incomingV = v;
+                        float sideRebound = MathF.Min(MathF.Abs(v.Z) * 0.06f, maxNetReboundSpeed);
+                        v.Z = -zSign * sideRebound;
+                        v.X *= 0.25f;
+                        v.Y *= 0.25f;
+                        omega *= 0.15f;
+                        ball.ContactState = BallContactSurface.GoalNet;
+                        ball.RecentCollisions.Add(new BallCollisionEvent(_elapsedTime, "GoalNet", nextPos, incomingV, v));
+                    }
+                    else if (zSign * v.Z > 0f)
+                    {
+                        v.Z = 0f;
+                    }
                 }
 
                 float topLimitY = gh - _params.Radius;
                 if (nextPos.Y > topLimitY)
                 {
                     nextPos.Y = topLimitY;
-                    v.Y = -MathF.Abs(v.Y) * 0.15f;
-                    v.X *= 0.50f;
-                    v.Z *= 0.50f;
-                    omega *= 0.30f;
-                    ball.ContactState = BallContactSurface.GoalNet;
+                    if (v.Y > 0.05f)
+                    {
+                        Vector3 incomingV = v;
+                        float topRebound = MathF.Min(MathF.Abs(v.Y) * 0.06f, maxNetReboundSpeed);
+                        v.Y = -topRebound;
+                        v.X *= 0.25f;
+                        v.Z *= 0.25f;
+                        omega *= 0.15f;
+                        ball.ContactState = BallContactSurface.GoalNet;
+                        ball.RecentCollisions.Add(new BallCollisionEvent(_elapsedTime, "GoalNet", nextPos, incomingV, v));
+                    }
+                    else if (v.Y > 0f)
+                    {
+                        v.Y = 0f;
+                    }
                 }
             }
         }

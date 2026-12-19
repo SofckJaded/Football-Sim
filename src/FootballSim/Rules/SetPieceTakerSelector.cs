@@ -226,7 +226,7 @@ public static class SetPieceTakerSelector
                 if (!p.IsActiveOnPitch || p.Team != awardedTeam || p.Role == TacticalRole.Goalkeeper || p.Id == excludePlayerId)
                     continue;
 
-                float score = 0.50f * p.Attributes.FootAccuracy01
+                float score = 0.50f * p.Attributes.EffectiveFinishingAccuracy01
                             + 0.30f * ShotPowerNorm(p.Attributes)
                             + 0.20f * p.Attributes.Composure01;
 
@@ -292,7 +292,7 @@ public static class SetPieceTakerSelector
             };
 
             float score = 0.45f * p.Attributes.Composure01
-                        + 0.35f * p.Attributes.FootAccuracy01
+                        + 0.35f * p.Attributes.EffectiveFinishingAccuracy01
                         + 0.20f * ShotPowerNorm(p.Attributes)
                         + roleBonus;
 

@@ -1086,7 +1086,8 @@ public sealed partial class TeamJobCoordinator
             TacticalRole.Winger => 5f,
             _ => 2f
         };
-        return roleScore + p.Attributes.Strength01 * 5f + p.Attributes.Balance01 * 2f;
+        return roleScore + p.Attributes.Strength01 * 5f + p.Attributes.Balance01 * 2f +
+               (p.Attributes.HeightMeters - FootballerState.PlayerHeight) * 28f;
     }
 
     private static float DefensiveAerialPriority(FootballerState p)
@@ -1100,7 +1101,8 @@ public sealed partial class TeamJobCoordinator
             TacticalRole.Striker => 5f,
             _ => 3f
         };
-        return roleScore + p.Attributes.Strength01 * 5f + p.Attributes.Tackling01 * 3f;
+        return roleScore + p.Attributes.Strength01 * 5f + p.Attributes.Tackling01 * 3f +
+               (p.Attributes.HeightMeters - FootballerState.PlayerHeight) * 28f;
     }
 
     private static int PickBestIndex(List<FootballerState> pool, Func<FootballerState, float> scorer)

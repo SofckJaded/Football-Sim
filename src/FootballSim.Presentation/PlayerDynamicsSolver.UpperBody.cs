@@ -62,6 +62,18 @@ public sealed partial class PlayerDynamicsSolver
             TrackBall(in input, ref targets);
         }
 
+        // When hips align forward along an off-ball run while the sim's tactical facing (typically toward
+        // the ball) is off to the side, open the shoulders modestly toward it so the player watches the play
+        // over their shoulder instead of running stiffly blind.
+        if (_alignToVelocity)
+        {
+            ToLocalAxes(_simFacing, out float simForward, out float simRight);
+            float openAngle = MathF.Atan2(simRight, simForward);
+            float sprintTaper = 1f - 0.35f * SpringMath.Clamp01((_speedXZ - 4.0f) / 4.0f);
+            float maxShoulderOpen = SpringMath.DegToRad(22f) * sprintTaper;
+            targets.TorsoYaw += SpringMath.Clamp(-openAngle * 0.45f, -maxShoulderOpen, maxShoulderOpen);
+        }
+
         // Vestibulo-ocular stabilisation: cancel ~45% of the body's pitch/roll on the neck so the head
         // stays readable (and the gaze cue stays level) while the torso leans and banks.
         targets.HeadPitch -= 0.45f * targets.LeanPitch;
@@ -80,12 +92,14 @@ public sealed partial class PlayerDynamicsSolver
         if (horizontalDistance < 0.2f) return;
 
         ToLocalAxes(ballXZ, out float forward, out float right);
-        // Behind the player there is nothing to look at without a scan; a small backward glance would
-        // read as a bug, so tracking only applies in front of the shoulder line.
-        if (forward < 0.1f) return;
+        // Behind the player there is nothing to look at without a scan; during an off-ball run aligned to
+        // velocity, allow a wider over-the-shoulder glance toward the ball.
+        float minForward = _alignToVelocity ? -0.45f * horizontalDistance : 0.1f;
+        if (forward < minForward) return;
 
         float bearing = MathF.Atan2(right, forward);
-        targets.HeadYaw = SpringMath.Clamp(-bearing, -MaxTrackedYaw, MaxTrackedYaw);
+        float maxYaw = _alignToVelocity ? SpringMath.DegToRad(58f) : MaxTrackedYaw;
+        targets.HeadYaw = SpringMath.Clamp(-bearing, -maxYaw, maxYaw);
 
         if (horizontalDistance <= 25f)
         {

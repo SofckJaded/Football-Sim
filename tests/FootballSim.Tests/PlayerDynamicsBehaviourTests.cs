@@ -591,6 +591,28 @@ public sealed class PlayerDynamicsBehaviourTests
             diveDirection, kick, aim, power, 0f);
     }
 
+    [Fact]
+    public void OffBallRunner_AlignsVisualYawToVelocity_InsteadOfRunningBackwards()
+    {
+        // Off-ball receiver sprinting toward -X while sim FacingXZ points toward the ball at +X:
+        // hips should orient along Velocity (-X, yaw = +/-pi) instead of running backwards,
+        // while defensive jockey (ShieldBall) or slow shuffles keep facing the ball (+X, yaw = 0).
+        var runner = new Rig();
+        runner.BallPosition = new Vector3(12f, 0.11f, 0f);
+        runner.Player.FacingXZ = new Vector2(1f, 0f);
+        runner.Player.Velocity = new Vector3(-6.2f, 0f, 0f);
+        runner.Run(45);
+
+        Assert.True(MathF.Abs(MathF.Abs(runner.Solver.VisualYaw) - MathF.PI) < 0.15f,
+            $"Off-ball runner at 6.2 m/s should face velocity (-X), got yaw={SpringMath.RadToDeg(runner.Solver.VisualYaw):F1} deg");
+
+        // Slowing down or defensive jockeying restores tactical ball-facing (+X, yaw ~ 0).
+        runner.Player.LastCommand = Command(shield: true);
+        runner.Run(45);
+        Assert.True(MathF.Abs(runner.Solver.VisualYaw) < 0.15f,
+            $"Defensive jockey must face the ball (+X), got yaw={SpringMath.RadToDeg(runner.Solver.VisualYaw):F1} deg");
+    }
+
     private static FootballerState CreatePlayer(bool goalkeeper)
     {
         // Fixed ids: the per-player golden-ratio phase offsets are deterministic, so tests are repeatable.

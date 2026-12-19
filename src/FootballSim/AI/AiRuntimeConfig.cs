@@ -326,10 +326,10 @@ public sealed class AiRuntimeConfig
     /// <summary>Minimum per-player <c>TacticalIQ01</c> required to run depth-2 shallow continuation search.</summary>
     public float ShallowSearchMinTacticalIQ01 { get; init; } = 0.64f;
 
-    /// <summary>Minimum per-player <c>TacticalIQ01</c> required to recognize switch / overload-to-isolate passes.</summary>
+    /// <summary>Smooth-scaling knee <c>TacticalIQ01</c> for switch / overload-to-isolate recognition preference (clamped to [0.35, 0.78] during scaling).</summary>
     public float SwitchRecognitionMinTacticalIQ01 { get; init; } = 0.62f;
 
-    /// <summary>Minimum per-player <c>TacticalIQ01</c> required to initiate coordinated combinations (one-two / third-man).</summary>
+    /// <summary>Smooth-scaling knee <c>TacticalIQ01</c> for coordinated combinations (one-two / third-man) when team cohesion allows them (clamped to [0.35, 0.76] during scaling).</summary>
     public float CombinationMinTacticalIQ01 { get; init; } = 0.60f;
 
     /// <summary>

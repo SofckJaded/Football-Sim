@@ -145,7 +145,9 @@ public partial class FreeTrainingNode : Node3D
     {
         // Phase P0: the same articulated rig factory as the match, so training and match visuals can never
         // drift apart. Rig construction is presentation-only; the solver owns all motion.
-        _visuals = new PlayerVisualManager(new PlayerDynamicsSettings { MotionIntensity = MotionIntensity });
+        _visuals = new PlayerVisualManager(
+            new PlayerDynamicsSettings { MotionIntensity = MotionIntensity },
+            MatchClubIdentity.Generic("PRACTICE"));
         foreach (FootballerState player in _session.Players)
             _visuals.Register(this, player, player.Id == TrainingSession.HumanPlayerId);
 

@@ -422,7 +422,7 @@ public static class ActionValueScale
     /// <summary>Floor on the goal-mouth angle factor, so a sliver of a goal is not worth literally nothing.</summary>
     public const float ShotMouthAngleFloor = 0.25f;
 
-    /// <summary>Shot power at the near end of the range: low and placed rather than lashed.</summary>
+    /// <summary>Shot power at the near end of the range: low and placed into corners rather than lashed.</summary>
     public const float ShotPowerNear = 0.45f;
 
     /// <summary>Shot power at the far end of the range: enough reach, still under the bar.</summary>

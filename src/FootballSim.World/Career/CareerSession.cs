@@ -235,7 +235,8 @@ public sealed partial class CareerSession
                 config.FirstName.Trim(),
                 config.LastName.Trim(),
                 config.PreferredFoot,
-                config.StartingPosition)
+                config.StartingPosition,
+                config.HeightCm)
             : PlayerGenerator.GenerateAuthentic(
                 talentSeed.Seed,
                 config.StartingAge,
@@ -245,7 +246,8 @@ public sealed partial class CareerSession
                 config.FirstName.Trim(),
                 config.LastName.Trim(),
                 config.PreferredFoot,
-                config.StartingPosition);
+                config.StartingPosition,
+                config.HeightCm);
 
         world.Players.Add(player);
         return club;

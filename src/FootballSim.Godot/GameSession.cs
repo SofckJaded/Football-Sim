@@ -21,9 +21,13 @@ public static class GameSession
     public const string CareerEntryScene = "res://Career/CareerEntryScene.tscn";
     public const string CareerCreationScene = "res://Career/CareerCreationScene.tscn";
     public const string CareerHubScene = "res://Career/CareerHubScene.tscn";
+    public const string ModelShowcaseScene = "res://Dev/ModelShowcaseScene.tscn";
 
     /// <summary>True when returning to the Main Menu should jump directly to the Match Setup screen.</summary>
     public static bool OpenMatchSetupOnMenuLoad { get; set; }
+
+    /// <summary>True when returning to the Main Menu should jump directly to the Debug menu screen.</summary>
+    public static bool OpenDebugMenuOnMenuLoad { get; set; }
 
     public static MatchSetupOptions PendingMatch { get; set; } = new();
 
@@ -72,6 +76,13 @@ public static class GameSession
 
     public static void ReturnToMainMenu(Godot.SceneTree tree) =>
         tree.ChangeSceneToFile(MainMenuScene);
+
+    /// <summary>Returns to the Main Menu and opens the Debug &amp; Diagnostics page directly.</summary>
+    public static void ReturnToDebugMenu(Godot.SceneTree tree)
+    {
+        OpenDebugMenuOnMenuLoad = true;
+        tree.ChangeSceneToFile(MainMenuScene);
+    }
 
     /// <summary>Goes back to the career hub (or the career entry screen when no career is loaded).</summary>
     public static void ReturnToCareerHub(Godot.SceneTree tree) =>

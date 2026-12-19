@@ -77,7 +77,11 @@ public static class GoalkeeperLawModel
     public static bool IsInsideOwnPenaltyArea(PitchDimensions pitch, float ownGoalX, Vector3 location)
     {
         ArgumentNullException.ThrowIfNull(pitch);
-        return MathF.Abs(location.X - ownGoalX) <= pitch.PenaltyAreaLength &&
+        float depthFromGoalLine = ownGoalX < 0f
+            ? location.X - ownGoalX
+            : ownGoalX - location.X;
+        return depthFromGoalLine >= 0f &&
+               depthFromGoalLine <= pitch.PenaltyAreaLength &&
                MathF.Abs(location.Z) <= pitch.PenaltyAreaWidth * 0.5f;
     }
 

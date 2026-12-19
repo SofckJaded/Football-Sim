@@ -27,7 +27,8 @@ public partial class MainMenuNode : Control
         MatchSetup,
         Practice,
         Settings,
-        Help
+        Help,
+        Debug
     }
 
     internal enum SettingsTab
@@ -128,6 +129,11 @@ public partial class MainMenuNode : Control
         {
             GameSession.OpenMatchSetupOnMenuLoad = false;
             ShowMatchSetup();
+        }
+        else if (GameSession.OpenDebugMenuOnMenuLoad)
+        {
+            GameSession.OpenDebugMenuOnMenuLoad = false;
+            ShowDebugMenu();
         }
         else
         {
@@ -830,11 +836,11 @@ public partial class MainMenuNode : Control
     private Button BuildDeveloperUtilityButton()
     {
         Button btn = CreateRailUtilityButton(
-            "Debug: One-Two (2v1)",
+            "Debug",
             "wrench",
             UiPalette.AccentGold,
             MainPreviewKind.DebugScenarios,
-            StartOneTwoDebugScenario);
+            ShowDebugMenu);
         _debugScenarioButton = btn;
         return btn;
     }
@@ -1476,11 +1482,11 @@ public partial class MainMenuNode : Control
         _backdrop.SetClubTint(UiPalette.AccentGold, UiPalette.AccentPrimary);
         _showcasePanel?.SetAccentTints(UiPalette.AccentGold, UiPalette.AccentPrimary, washStrength: 0.16f, topStripePx: 2f);
 
-        AddPreviewHeader(host, "DEVELOPER TOOLS  //  DIAGNOSTIC", "ONE-TWO (2V1) SCENARIO");
+        AddPreviewHeader(host, "DEVELOPER TOOLS  //  DIAGNOSTIC HUB", "DEBUG MENU");
 
         var lead = new Label
         {
-            Text = "Tight-space 2v1 combination scenario for inspecting give-and-go timing, into-space passing, and defender commitment.",
+            Text = "Inspect procedural kits, crests, silhouettes, appearances, and heights up close in the Model Showcase, or launch tactical AI test scenarios.",
             AutowrapMode = TextServer.AutowrapMode.WordSmart
         };
         lead.AddThemeFontOverride("font", UiTheme.BodyFont);
@@ -1495,8 +1501,8 @@ public partial class MainMenuNode : Control
         grid.AddThemeConstantOverride("v_separation", 18);
         host.AddChild(grid);
 
-        grid.AddChild(CreateCleanSpecCell("OVERLAY & RESET", "F5 Toggle AI Debug · F9 Reset"));
-        grid.AddChild(CreateCleanSpecCell("VARIANTS & EXPORT", "F10 Next Variant · F11 Export Report"));
+        grid.AddChild(CreateCleanSpecCell("MODEL SHOWCASE", "Close-Up Orbit · Club Kits · Clash · V1–V4"));
+        grid.AddChild(CreateCleanSpecCell("AI SCENARIOS", "One-Two (2v1) · F5–F11 Diagnostic Tools"));
 
         host.AddChild(new Control { SizeFlagsVertical = SizeFlags.ExpandFill });
         AddShowcaseFooterNote(host, "wrench", "Hide developer tools anytime under Settings → Display & HUD → Show Developer Tools.");

@@ -734,7 +734,7 @@ public sealed partial class FootballerExecutionSystem
                 // Audit F22: an airborne player whose body clears the other's head is not a
                 // horizontal contact. Position.Y is the feet height, so the gap is the vertical
                 // separation of the two standing bodies (a real jump still collides).
-                if (MathF.Abs(a.Position.Y - b.Position.Y) >= FootballerState.PlayerHeight) continue;
+                if (MathF.Abs(a.Position.Y - b.Position.Y) >= MathF.Max(a.Attributes.HeightMeters, b.Attributes.HeightMeters)) continue;
 
                 Vector2 diff = new(b.Position.X - a.Position.X, b.Position.Z - a.Position.Z);
                 float dist = diff.Length();

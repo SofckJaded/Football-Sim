@@ -160,6 +160,9 @@ public sealed class CareerConfigSave
     /// <summary>Chosen foot, or null for the generated one.</summary>
     public int? PreferredFoot { get; set; }
 
+    /// <summary>Chosen standing height in centimetres (Stage V4; null on older saves).</summary>
+    public int? HeightCm { get; set; }
+
     public int StartingAge { get; set; }
     public int Backstory { get; set; }
     public bool PreferGoalkeeper { get; set; }
@@ -195,6 +198,7 @@ public sealed class CareerConfigSave
             FirstName = config.FirstName,
             LastName = config.LastName,
             PreferredFoot = config.PreferredFoot is { } foot ? (int)foot : null,
+            HeightCm = config.HeightCm,
             StartingAge = config.StartingAge,
             Backstory = (int)config.Backstory,
             PreferGoalkeeper = config.PreferGoalkeeper,
@@ -246,6 +250,13 @@ public sealed class CareerConfigSave
             throw new InvalidOperationException($"The save has an unknown starting position {posValue}.");
         }
 
+        if (HeightCm is { } heightValue and not 0 &&
+            heightValue is < WorldPlayer.MinimumHeightCm or > WorldPlayer.MaximumHeightCm)
+        {
+            throw new InvalidOperationException(
+                $"The save has an out-of-range starting height {heightValue} cm.");
+        }
+
         PlayerPosition resolvedPosition = StartingPosition is { } storedPosition
             ? (PlayerPosition)storedPosition
             : PreferGoalkeeper ? PlayerPosition.GK : PlayerPosition.ST;
@@ -257,6 +268,7 @@ public sealed class CareerConfigSave
             FirstName = FirstName ?? string.Empty,
             LastName = LastName ?? string.Empty,
             PreferredFoot = PreferredFoot is { } storedFoot ? (Footedness)storedFoot : null,
+            HeightCm = HeightCm is { } storedHeight and not 0 ? storedHeight : null,
             StartingAge = StartingAge,
             Backstory = (BackstoryKind)Backstory,
             StartingPosition = resolvedPosition,

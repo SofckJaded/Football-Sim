@@ -314,7 +314,7 @@ public sealed class GoalkeeperController : IFootballerController
             // A flight that never enters the hands band is the below-torso ball the sweep is documented to
             // own; finalising it here made the keeper ignore a ball arriving at his feet.
             if (claim.Reason == GoalkeeperClaimReason.KeeperCannotReach &&
-                verticalDelta >= BallContactRules.TorsoContactHeight)
+                verticalDelta >= BallContactRules.TorsoContactHeightFor(obs.SelfAttributes.HeightMeters))
             {
                 return DecidePositioning(obs, ownGoalX);
             }
@@ -330,9 +330,32 @@ public sealed class GoalkeeperController : IFootballerController
                 obs.SelfAttributes.ReachRadius, keeperMayHandle, isDiving: false,
                 requestingTackle: false, receivingOrDribbling: false)
             && verticalDelta >= BallContactRules.MinContactHeightDelta
-            && verticalDelta <= BallContactRules.MaxContactHeight(keeperMayHandle, jumpingOrHeading: false);
+            && verticalDelta <= BallContactRules.MaxContactHeight(
+                keeperMayHandle, jumpingOrHeading: false, obs.SelfAttributes.HeightMeters);
         if (obs.AvailableToKick && ballWithinHandlingReach)
         {
+            // Phase 4.3 (scoped): smother genuine slow loose balls (< 6.5 m/s) inside the penalty area
+            // into KeeperHands instead of swinging a pressured one-time foot kick. Controlled opponent
+            // balls, back-passes, set pieces, and fast balls continue through normal distribution/contest.
+            bool shouldSmotherInHands = keeperMayHandle &&
+                                        !obs.IsSetPieceTaker &&
+                                        obs.TacticalContext.Restart.Kind == RestartKind.None &&
+                                        obs.BallControlState == BallControlState.Loose &&
+                                        ballSpeedXZ < 6.5f;
+            if (shouldSmotherInHands)
+            {
+                Vector2 toBall = ballXZ - selfXZ;
+                Vector2 moveDir = toBall.LengthSquared() > 0.04f
+                    ? Vector2.Normalize(toBall)
+                    : Vector2.Zero;
+                Vector2 faceDir = SimMath.SafeNormalize(toBall, new Vector2(obs.AttackingDirectionX, 0f));
+                State = GoalkeeperState.Claiming;
+                _debugSummary = "GK:SmotherLooseBall";
+                return new FootballerCommand(
+                    moveDir, faceDir, false, false, false, false, false, Vector3.Zero,
+                    KickIntentType.None, Vector3.UnitX, 0f, 0f);
+            }
+
             State = GoalkeeperState.Distribution;
             return DecideDistributionOrSave(obs, ownGoalX);
         }
@@ -430,7 +453,44 @@ public sealed class GoalkeeperController : IFootballerController
         // A7.6 + Phase 6: sweeper preference + security-scaled support + unscreened 1v1 closing depth.
         float standoff = GoalkeeperSupportModel.StandoffMeters(
             distGoalToBall, teamHasBall, obs.SelfTendencies.SweepAggression01, security01, oneVsOneClose);
-        Vector2 idealSpot = goalCenter + dirGoalToBall * standoff;
+
+        Vector2 idealSpot;
+        if (teamHasBall)
+        {
+            idealSpot = goalCenter + dirGoalToBall * standoff;
+        }
+        else
+        {
+            // Phase 4.1: true angle bisection between both goalposts from a pitch-side effective ball X
+            // using the Angle Bisector Theorem so balls near/behind the byline stay continuous with no
+            // near-zero X-component snap and never pull the keeper behind the goal line.
+            float minEffectiveBallX = ownGoalX + obs.AttackingDirectionX * 0.25f;
+            float effectiveBallX = (ballXZ.X - minEffectiveBallX) * obs.AttackingDirectionX < 0f
+                ? minEffectiveBallX
+                : ballXZ.X;
+            Vector2 effectiveBallXZ = new(effectiveBallX, ballXZ.Y);
+            Vector2 leftPost = new(ownGoalX, -_pitch.HalfGoalWidth);
+            Vector2 rightPost = new(ownGoalX, _pitch.HalfGoalWidth);
+            float dLeft = Vector2.Distance(effectiveBallXZ, leftPost);
+            float dRight = Vector2.Distance(effectiveBallXZ, rightPost);
+            float bisectorGoalZ = (dLeft + dRight) > 1e-4f
+                ? _pitch.HalfGoalWidth * ((dLeft - dRight) / (dLeft + dRight))
+                : 0f;
+            float maxGoalLineZ = _pitch.HalfGoalWidth * 0.72f;
+            bisectorGoalZ = Math.Clamp(bisectorGoalZ, -maxGoalLineZ, maxGoalLineZ);
+
+            Vector2 goalAnchor = new(ownGoalX, bisectorGoalZ);
+            Vector2 dirFromAnchorToBall = SimMath.SafeNormalize(
+                effectiveBallXZ - goalAnchor,
+                new Vector2(obs.AttackingDirectionX, 0f));
+            idealSpot = goalAnchor + dirFromAnchorToBall * standoff;
+        }
+
+        // Phase 4.1: strictly clamp keeper X-depth inside the pitch in front of own goal line so the
+        // keeper never retreats behind the line / inside the goal net mesh.
+        float minGoalLineX = ownGoalX + obs.AttackingDirectionX * GoalkeeperSupportModel.MinGoalLineDepthMeters;
+        if ((idealSpot.X - minGoalLineX) * obs.AttackingDirectionX < 0f)
+            idealSpot.X = minGoalLineX;
 
         // The keeper stays in front of his goal in both phases: the angle can point wide, but his job is to be
         // between the ball and the goal, so a wide ball does not take him with it.
@@ -441,10 +501,11 @@ public sealed class GoalkeeperController : IFootballerController
         float moveDist = move.Length();
         Vector2 moveDir = moveDist > 0.15f ? (move / moveDist) * Math.Clamp(moveDist / 1.8f, 0.45f, 1.0f) : Vector2.Zero;
         bool sprint = moveDist > 2.0f || (_recoveringToLine && !teamHasBall && moveDist > 0.25f);
+        Vector2 faceDir = SimMath.SafeNormalize(ballXZ - selfXZ, dirGoalToBall);
 
         _debugSummary = teamHasBall ? "GK:Support" : "GK:AngleBisect";
         return new FootballerCommand(
-            moveDir, dirGoalToBall, sprint, false, false, false, false, Vector3.Zero,
+            moveDir, faceDir, sprint, false, false, false, false, Vector3.Zero,
             KickIntentType.None, Vector3.UnitX, 0f, 0f);
     }
 

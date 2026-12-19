@@ -438,6 +438,74 @@ public sealed partial class CandidateGenerator
     }
 
     /// <summary>
+    /// ai91 Phase 1.1: dedicated narrow shot-lane clearance helper (goalkeeper excluded). A struck shot
+    /// travels far faster than a ground pass, so <see cref="EvaluateLaneClearance"/>'s wide passing cone
+    /// (<c>1.1 + 2.4·t</c> m) falsely collapsed open 10–12 m finishes whenever beaten defenders stood
+    /// 1.5–2.2 m off the shot ray. Used by <see cref="EvaluateBestShotTarget"/> for live shots while
+    /// <see cref="ReceptionValueModel"/> keeps the wider corridor for future pass receptions.
+    /// </summary>
+    public static float EvaluateShotLaneClearance(
+        Vector2 fromXZ,
+        Vector2 toXZ,
+        IReadOnlyList<PerceivedEntity> visiblePlayers,
+        TeamId selfTeam)
+    {
+        Vector2 seg = toXZ - fromXZ;
+        float segLen = seg.Length();
+        if (segLen < 1e-3f) return 1.0f;
+        Vector2 segDir = seg / segLen;
+
+        float minClearanceRatio = 1.0f;
+        float congestion01 = 0f;
+
+        for (int index = 0; index < visiblePlayers.Count; index++)
+        {
+            PerceivedEntity p = visiblePlayers[index];
+            if (p.Team == selfTeam) continue;
+            if (p.Role == TacticalRole.Goalkeeper) continue;
+
+            Vector2 oppXZ = new(p.EstimatedPosition.X, p.EstimatedPosition.Z);
+            Vector2 oppVelocityXZ = new(p.EstimatedVelocity.X, p.EstimatedVelocity.Z);
+
+            Vector2 rel = oppXZ - fromXZ;
+            float proj = Vector2.Dot(rel, segDir);
+            if (proj <= 0.4f || proj >= segLen - 0.2f) continue;
+
+            float speed = oppVelocityXZ.Length();
+            if (speed > PassSuccessModel.OpponentSprintSpeed)
+                oppVelocityXZ *= PassSuccessModel.OpponentSprintSpeed / speed;
+            int positions = speed >= LaneProjectionMinSpeedMetersPerSecond ? 2 : 1;
+            float shotHorizon = Math.Clamp(proj / 30f, 0.06f, 0.28f);
+
+            float ratio = 1f;
+            for (int position = 0; position < positions; position++)
+            {
+                Vector2 pointXZ = position == 0
+                    ? oppXZ
+                    : oppXZ + oppVelocityXZ * shotHorizon;
+                Vector2 sampleRel = pointXZ - fromXZ;
+                float sampleProj = Vector2.Dot(sampleRel, segDir);
+                if (sampleProj <= 0.4f || sampleProj >= segLen - 0.2f) continue;
+
+                Vector2 closest = fromXZ + segDir * sampleProj;
+                float perpDist = Vector2.Distance(pointXZ, closest);
+                float interceptRadius = 0.55f + (sampleProj / segLen) * 0.65f;
+                float sampleRatio = Math.Clamp(perpDist / interceptRadius, 0f, 1f);
+                if (sampleRatio < ratio) ratio = sampleRatio;
+            }
+
+            if (ratio < minClearanceRatio)
+                minClearanceRatio = ratio;
+
+            if (ratio < LaneCongestionRatio01)
+                congestion01 += (LaneCongestionRatio01 - ratio) / LaneCongestionRatio01;
+        }
+
+        float congestionFactor = 1f - MathF.Min(LaneCongestionMax01, LaneCongestionStep01 * congestion01);
+        return Math.Clamp(minClearanceRatio * congestionFactor, 0f, 1f);
+    }
+
+    /// <summary>
     /// True when the planned pass line is blocked: the AI abandons such a pass instead of playing it
     /// straight into the defender (reported from playtesting: "let them see if the pass line is
     /// blocked, if yes - abandon it").

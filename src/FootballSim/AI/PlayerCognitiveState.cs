@@ -92,19 +92,19 @@ public static class PlayerCognitiveState
     public const float FatigueEvaluationGain = 0.55f;
 
     /// <summary>Evaluation error per unit of composure below <see cref="ComposureReference01"/>.</summary>
-    public const float ComposureEvaluationGain = 1.20f;
+    public const float ComposureEvaluationGain = 1.05f;
 
     /// <summary>Tactical IQ at which a player's tactical reading is unimpaired (matches default attribute).</summary>
     public const float TacticalIQReference01 = 0.80f;
 
     /// <summary>Evaluation error per unit of tactical IQ below <see cref="TacticalIQReference01"/>.</summary>
-    public const float TacticalIQEvaluationGain = 0.85f;
+    public const float TacticalIQEvaluationGain = 0.60f;
 
     /// <summary>Extra positional observation noise per unit of tactical IQ below <see cref="TacticalIQReference01"/>.</summary>
     public const float TacticalIQObservationNoiseGain = 0.75f;
 
     /// <summary>Utility points the evaluation error can move a candidate at error 1 (utility scale ~0..1).</summary>
-    public const float EvaluationUtilitySpan = 0.14f;
+    public const float EvaluationUtilitySpan = 0.10f;
 
     /// <summary>First-touch quality lost at full contact pressure by a player with no composure at all.</summary>
     public const float PressureExecutionGain = 0.90f;

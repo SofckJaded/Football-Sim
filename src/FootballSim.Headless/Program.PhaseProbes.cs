@@ -952,7 +952,7 @@ public static partial class Program
             if (reason is GoalkeeperRaceReason.KeeperFirst or GoalkeeperRaceReason.Contested) sweepsTaken += count;
             if (reason is GoalkeeperRaceReason.OpponentFirst or GoalkeeperRaceReason.OutOfRange
                 or GoalkeeperRaceReason.OutsideArea or GoalkeeperRaceReason.NotTheOpponentsBall
-                or GoalkeeperRaceReason.KeeperCannotReach)
+                or GoalkeeperRaceReason.KeeperCannotReach or GoalkeeperRaceReason.DefenderCovered)
             {
                 sweepsDeclined += count;
             }

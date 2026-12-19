@@ -410,10 +410,10 @@ public sealed partial class CandidateGenerator : IAiStateResettable
     private void AddShotCandidate(in FootballerObservation obs, float distToGoal, Vector3 oppGoalCenter)
     {
         if (distToGoal >= ActionValueScale.ShotRangeMeters) return;
-        // A9.6d / ai89 Phase 2: allow immediate close-range rebound strikes inside 12 m once half of the
-        // recovery window has elapsed, while still preventing zero-tick double-strikes on the same contact.
+        // A9.6d / ai89 Phase 2 / ai91 Phase 1.3: allow quick close-range rebound strikes inside 12 m
+        // (~0.15 s lockout) so 6-yard scrambles don't stall on cooldown while still preventing zero-tick double-strikes.
         float effectiveShotCooldown = distToGoal <= 12.0f
-            ? _shotCooldown - ShotRecoverySeconds * 0.5f
+            ? _shotCooldown - ShotRecoverySeconds * 0.72f
             : _shotCooldown;
         if (effectiveShotCooldown > 0f) return;
 
@@ -526,9 +526,8 @@ public sealed partial class CandidateGenerator : IAiStateResettable
         {
             float targetZ = index switch { 0 => farPostZ, 1 => 0f, _ => -farPostZ };
             Vector3 target = new(oppGoalCenter.X, 1.0f, targetZ);
-            float laneClearance = EvaluateLaneClearance(
-                shooterXZ, new Vector2(target.X, target.Z), obs.VisiblePlayers, obs.SelfTeam,
-                excludeGoalkeeper: true);
+            float laneClearance = EvaluateShotLaneClearance(
+                shooterXZ, new Vector2(target.X, target.Z), obs.VisiblePlayers, obs.SelfTeam);
 
             float coverage = keeperCoveringGoal ? KeeperCoverage01(targetZ, keeperZ, keeperReach) : 0f;
             bool openGoal = anyKeeperSeen && (!keeperCoveringGoal || (keeperStrandedWide && coverage <= 0f));

@@ -510,7 +510,8 @@ public sealed class ReceptionPlanner
         // meeting sample is a header/volley the command vocabulary does not describe, so it is left to
         // the legacy chase (the known height-aware gate belongs to this milestone, and it is enforced
         // where the candidate set is chosen).
-        float maxHeight = BallContactRules.MaxContactHeight(keeperHandling: false, jumpingOrHeading: false);
+        float maxHeight = BallContactRules.MaxContactHeight(
+            keeperHandling: false, jumpingOrHeading: false, obs.SelfAttributes.HeightMeters);
         if (!_trajectory.TryMeet(reach, PlanHorizonSeconds, maxHeight,
                 out float meetSeconds, out Vector3 meetPoint, out int meetIndex))
             return false;

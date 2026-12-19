@@ -156,6 +156,10 @@ public partial class MatchClientNode : Node3D
 
     /// <summary>Shared mutable surname lookup updated dynamically when substitutes enter the pitch.</summary>
     private Dictionary<int, string>? _careerPlayerSurnames;
+    private Dictionary<int, int>? _careerPlayerExternalIds;
+    private Dictionary<int, int>? _careerPlayerAges;
+    private int? _homeCaptainPlayerId;
+    private int? _awayCaptainPlayerId;
 
     /// <summary>True once the substituted-off prompt has been shown (so "Watch Remainder" won't re-open it).</summary>
     private bool _subOffPromptShown;
@@ -271,6 +275,7 @@ public partial class MatchClientNode : Node3D
         _ballRadius = _engine.BallRadius;
 
         BuildLightingAndPitchVisuals();
+        BuildClubIdentity();
         BuildPlayerAndBallVisuals();
         BuildCameraAndHud();
         if (_scenarioKey is not null)
@@ -696,7 +701,7 @@ public partial class MatchClientNode : Node3D
 
         _visuals.Clear();
         foreach (FootballerState p in _engine.Players)
-            _visuals.Register(this, p, isHuman: false);
+            _visuals.Register(this, p, isHuman: false, BuildPlayerDescriptor(p));
         _visuals.SetDebugBadgesVisible(_debugMode);
 
         _debugView.Reset();
@@ -1203,13 +1208,119 @@ public partial class MatchClientNode : Node3D
         GetViewport().ScreenSpaceAA = quality.ScreenSpaceAA;
     }
 
+    private void BuildClubIdentity()
+    {
+        int homeClubId = QuickMatchWorld.GenericClubId;
+        int awayClubId = QuickMatchWorld.GenericClubId;
+        string homeName = "HOME";
+        string awayName = "AWAY";
+        string homeShortCode = "HOM";
+        string awayShortCode = "AWY";
+        Color homePrimary = UiPalette.GenericHomePrimary;
+        Color homeSecondary = UiPalette.GenericHomeSecondary;
+        Color awayPrimary = UiPalette.GenericAwayPrimary;
+        Color awaySecondary = UiPalette.GenericAwaySecondary;
+        IReadOnlyDictionary<int, string>? playerSurnames = null;
+
+        if (_careerMatch is not null)
+        {
+            homeClubId = _careerMatch.HomeClubId.Value;
+            awayClubId = _careerMatch.AwayClubId.Value;
+            homeName = _careerMatch.HomeClubName;
+            awayName = _careerMatch.AwayClubName;
+            homeShortCode = _careerMatch.HomeShortCode;
+            awayShortCode = _careerMatch.AwayShortCode;
+            homePrimary = UiPalette.FromRgb(_careerMatch.HomePrimaryColor);
+            homeSecondary = UiPalette.FromRgb(_careerMatch.HomeSecondaryColor);
+            awayPrimary = UiPalette.FromRgb(_careerMatch.AwayPrimaryColor);
+            awaySecondary = UiPalette.FromRgb(_careerMatch.AwaySecondaryColor);
+            _careerPlayerSurnames = BuildCareerPlayerMetadata(out _careerPlayerExternalIds, out _careerPlayerAges, out _homeCaptainPlayerId, out _awayCaptainPlayerId);
+            playerSurnames = _careerPlayerSurnames;
+        }
+        else if (_quickMatchTeams is { HasWorldClubs: true })
+        {
+            homeClubId = _quickMatchTeams.HomeClubId;
+            awayClubId = _quickMatchTeams.AwayClubId;
+            homeName = _quickMatchTeams.HomeName;
+            awayName = _quickMatchTeams.AwayName;
+            homeShortCode = _quickMatchTeams.HomeShortCode;
+            awayShortCode = _quickMatchTeams.AwayShortCode;
+            homePrimary = UiPalette.FromRgb(_quickMatchTeams.HomePrimaryColor);
+            homeSecondary = UiPalette.FromRgb(_quickMatchTeams.HomeSecondaryColor);
+            awayPrimary = UiPalette.FromRgb(_quickMatchTeams.AwayPrimaryColor);
+            awaySecondary = UiPalette.FromRgb(_quickMatchTeams.AwaySecondaryColor);
+            playerSurnames = _quickMatchTeams.PlayerSurnames;
+            _homeCaptainPlayerId = _quickMatchTeams.HomeCaptainPlayerId;
+            _awayCaptainPlayerId = _quickMatchTeams.AwayCaptainPlayerId;
+        }
+
+        string modeBadge = _careerMatch is not null
+            ? (_careerMatch.IsTrialMatch ? "TRIAL MATCH" : "CAREER MATCH")
+            : (_scenarioKey is not null ? "SCENARIO" : "QUICK MATCH");
+
+        _clubIdentity = new MatchClubIdentity(
+            homeClubId, homeName, homeShortCode, homePrimary, homeSecondary,
+            awayClubId, awayName, awayShortCode, awayPrimary, awaySecondary,
+            playerSurnames, modeBadge);
+    }
+
+    private PlayerVisualDescriptor BuildPlayerDescriptor(FootballerState player)
+    {
+        string? surname = null;
+        if (_clubIdentity.PlayerSurnames is not null &&
+            _clubIdentity.PlayerSurnames.TryGetValue(player.Id, out string? mapped))
+        {
+            surname = mapped;
+        }
+
+        int? externalId = null;
+        if (_careerPlayerExternalIds is not null &&
+            _careerPlayerExternalIds.TryGetValue(player.Id, out int careerExtId))
+        {
+            externalId = careerExtId;
+        }
+        else if (_careerMatch is not null)
+        {
+            if (player.Id >= 1 && player.Id <= _careerMatch.HomeShirtPlayers.Count)
+                externalId = _careerMatch.HomeShirtPlayers[player.Id - 1].Value;
+            else if (player.Id >= 12 && player.Id - 12 < _careerMatch.AwayShirtPlayers.Count)
+                externalId = _careerMatch.AwayShirtPlayers[player.Id - 12].Value;
+        }
+        else if (_quickMatchTeams?.PlayerExternalIds is not null &&
+                 _quickMatchTeams.PlayerExternalIds.TryGetValue(player.Id, out int qmExtId))
+        {
+            externalId = qmExtId;
+        }
+
+        int age = 24;
+        if (_careerPlayerAges is not null &&
+            _careerPlayerAges.TryGetValue(player.Id, out int careerAge))
+        {
+            age = careerAge;
+        }
+        else if (_quickMatchTeams?.PlayerAges is not null &&
+                 _quickMatchTeams.PlayerAges.TryGetValue(player.Id, out int qmAge))
+        {
+            age = qmAge;
+        }
+
+        bool isCaptain = (_homeCaptainPlayerId.HasValue && player.Id == _homeCaptainPlayerId.Value) ||
+                         (_awayCaptainPlayerId.HasValue && player.Id == _awayCaptainPlayerId.Value);
+
+        return PlayerVisualDescriptor.FromState(player, surname, externalId, isCaptain: isCaptain, age: age);
+    }
+
     private void BuildPlayerAndBallVisuals()
     {
-        // Phase P0: every player is one articulated rig from the shared factory, so the match and free
-        // training cannot drift apart. The rig only renders a pose; the solver owns all motion.
-        _visuals = new PlayerVisualManager(new PlayerDynamicsSettings { MotionIntensity = MotionIntensity });
+        EnsureFallbackCaptains();
+
+        // Phase P0 / Stage V1: every player is one articulated rig from the shared factory, wired with
+        // resolved club kits, crest, shirt number, and surname; the solver owns all motion.
+        _visuals = new PlayerVisualManager(
+            new PlayerDynamicsSettings { MotionIntensity = MotionIntensity },
+            _clubIdentity);
         foreach (var p in _engine.Players)
-            _visuals.Register(this, p, _humanPlayerId.HasValue && p.Id == _humanPlayerId.Value);
+            _visuals.Register(this, p, _humanPlayerId.HasValue && p.Id == _humanPlayerId.Value, BuildPlayerDescriptor(p));
 
         // Audit F22: one dimension source. The rendered ball is exactly the physical ball, so its
         // apparent size, contact and reach match what the simulation resolves.
@@ -1250,56 +1361,17 @@ public partial class MatchClientNode : Node3D
         AddChild(canvas);
         _hudCanvas = canvas;
 
-        int homeClubId = QuickMatchWorld.GenericClubId;
-        int awayClubId = QuickMatchWorld.GenericClubId;
-        string homeName = "HOME";
-        string awayName = "AWAY";
-        string homeShortCode = "HOM";
-        string awayShortCode = "AWY";
-        Color homePrimary = UiPalette.GenericHomePrimary;
-        Color homeSecondary = UiPalette.GenericHomeSecondary;
-        Color awayPrimary = UiPalette.GenericAwayPrimary;
-        Color awaySecondary = UiPalette.GenericAwaySecondary;
-        IReadOnlyDictionary<int, string>? playerSurnames = null;
-
-        if (_careerMatch is not null)
-        {
-            homeClubId = _careerMatch.HomeClubId.Value;
-            awayClubId = _careerMatch.AwayClubId.Value;
-            homeName = _careerMatch.HomeClubName;
-            awayName = _careerMatch.AwayClubName;
-            homeShortCode = _careerMatch.HomeShortCode;
-            awayShortCode = _careerMatch.AwayShortCode;
-            homePrimary = UiPalette.FromRgb(_careerMatch.HomePrimaryColor);
-            homeSecondary = UiPalette.FromRgb(_careerMatch.HomeSecondaryColor);
-            awayPrimary = UiPalette.FromRgb(_careerMatch.AwayPrimaryColor);
-            awaySecondary = UiPalette.FromRgb(_careerMatch.AwaySecondaryColor);
-            _careerPlayerSurnames = BuildCareerPlayerSurnames();
-            playerSurnames = _careerPlayerSurnames;
-        }
-        else if (_quickMatchTeams is { HasWorldClubs: true })
-        {
-            homeClubId = _quickMatchTeams.HomeClubId;
-            awayClubId = _quickMatchTeams.AwayClubId;
-            homeName = _quickMatchTeams.HomeName;
-            awayName = _quickMatchTeams.AwayName;
-            homeShortCode = _quickMatchTeams.HomeShortCode;
-            awayShortCode = _quickMatchTeams.AwayShortCode;
-            homePrimary = UiPalette.FromRgb(_quickMatchTeams.HomePrimaryColor);
-            homeSecondary = UiPalette.FromRgb(_quickMatchTeams.HomeSecondaryColor);
-            awayPrimary = UiPalette.FromRgb(_quickMatchTeams.AwayPrimaryColor);
-            awaySecondary = UiPalette.FromRgb(_quickMatchTeams.AwaySecondaryColor);
-            playerSurnames = _quickMatchTeams.PlayerSurnames;
-        }
-
-        string modeBadge = _careerMatch is not null
-            ? (_careerMatch.IsTrialMatch ? "TRIAL MATCH" : "CAREER MATCH")
-            : (_scenarioKey is not null ? "SCENARIO" : "QUICK MATCH");
-
-        _clubIdentity = new MatchClubIdentity(
-            homeClubId, homeName, homeShortCode, homePrimary, homeSecondary,
-            awayClubId, awayName, awayShortCode, awayPrimary, awaySecondary,
-            playerSurnames, modeBadge);
+        int homeClubId = _clubIdentity.HomeClubId;
+        int awayClubId = _clubIdentity.AwayClubId;
+        string homeName = _clubIdentity.HomeName;
+        string awayName = _clubIdentity.AwayName;
+        string homeShortCode = _clubIdentity.HomeShortCode;
+        string awayShortCode = _clubIdentity.AwayShortCode;
+        Color homePrimary = _clubIdentity.HomePrimary;
+        Color homeSecondary = _clubIdentity.HomeSecondary;
+        Color awayPrimary = _clubIdentity.AwayPrimary;
+        Color awaySecondary = _clubIdentity.AwaySecondary;
+        IReadOnlyDictionary<int, string>? playerSurnames = _clubIdentity.PlayerSurnames;
 
         _playerIndicators = new OnPitchPlayerIndicatorOverlay();
         _playerIndicators.SetTeamColors(homePrimary, awayPrimary);
@@ -1343,29 +1415,93 @@ public partial class MatchClientNode : Node3D
         _visuals.SetDebugBadgesVisible(_debugMode);
     }
 
-    private Dictionary<int, string>? BuildCareerPlayerSurnames()
+    private void EnsureFallbackCaptains()
     {
+        if (!_homeCaptainPlayerId.HasValue)
+            _homeCaptainPlayerId = PickFallbackCaptain(TeamId.Home);
+        if (!_awayCaptainPlayerId.HasValue)
+            _awayCaptainPlayerId = PickFallbackCaptain(TeamId.Away);
+    }
+
+    private int? PickFallbackCaptain(TeamId team)
+    {
+        FootballerState? best = null;
+        foreach (var p in _engine.Players)
+        {
+            if (p.Team != team || p.Role == TacticalRole.Goalkeeper) continue;
+            if (best is null || p.ShirtNumber < best.ShirtNumber)
+                best = p;
+        }
+        return best?.Id;
+    }
+
+    private Dictionary<int, string>? BuildCareerPlayerMetadata(
+        out Dictionary<int, int>? externalIds,
+        out Dictionary<int, int>? ages,
+        out int? homeCaptainId,
+        out int? awayCaptainId)
+    {
+        externalIds = null;
+        ages = null;
+        homeCaptainId = null;
+        awayCaptainId = null;
         if (_careerMatch is null || _careerSession is null) return null;
 
-        var map = new Dictionary<int, string>(32);
-        var players = _careerSession.World.Players;
-        for (int i = 0; i < _careerMatch.HomeShirtPlayers.Count; i++)
+        var surnames = new Dictionary<int, string>(32);
+        var extMap = new Dictionary<int, int>(32);
+        var ageMap = new Dictionary<int, int>(32);
+        homeCaptainId = PopulateCareerSideMetadata(
+            _careerSession.World, _careerMatch.HomeShirtPlayers, baseEngineId: 1, surnames, extMap, ageMap);
+        awayCaptainId = PopulateCareerSideMetadata(
+            _careerSession.World, _careerMatch.AwayShirtPlayers, baseEngineId: 12, surnames, extMap, ageMap);
+
+        externalIds = extMap.Count > 0 ? extMap : null;
+        ages = ageMap.Count > 0 ? ageMap : null;
+        return surnames.Count > 0 ? surnames : null;
+    }
+
+    private static int? PopulateCareerSideMetadata(
+        FootballSim.World.World.WorldState world,
+        IReadOnlyList<PlayerId> shirtPlayers,
+        int baseEngineId,
+        Dictionary<int, string> surnames,
+        Dictionary<int, int> externalIds,
+        Dictionary<int, int> ages)
+    {
+        var players = world.Players;
+        int? captainId = null;
+        int bestAge = -1;
+        float bestOvr = -1f;
+        int bestShirt = int.MaxValue;
+
+        for (int i = 0; i < shirtPlayers.Count; i++)
         {
-            if (players.TryGet(_careerMatch.HomeShirtPlayers[i], out var worldPlayer) && worldPlayer is not null)
+            int engineId = baseEngineId + i;
+            PlayerId worldId = shirtPlayers[i];
+            externalIds[engineId] = worldId.Value;
+
+            if (!players.TryGet(worldId, out var worldPlayer) || worldPlayer is null) continue;
+
+            surnames[engineId] = worldPlayer.LastName.ToUpperInvariant();
+            ages[engineId] = worldPlayer.Age;
+
+            // Shirt 1 (index 0) is the goalkeeper; pick oldest outfield starter as captain.
+            if (i == 0) continue;
+
+            float ovr = worldPlayer.Attributes.MeanCurrent();
+            int shirt = i + 1;
+            if (worldPlayer.Age > bestAge ||
+                (worldPlayer.Age == bestAge && ovr > bestOvr + 1e-4f) ||
+                (worldPlayer.Age == bestAge && MathF.Abs(ovr - bestOvr) <= 1e-4f && shirt < bestShirt))
             {
-                map[i + 1] = worldPlayer.LastName.ToUpperInvariant();
+                bestAge = worldPlayer.Age;
+                bestOvr = ovr;
+                bestShirt = shirt;
+                captainId = engineId;
             }
         }
 
-        for (int i = 0; i < _careerMatch.AwayShirtPlayers.Count; i++)
-        {
-            if (players.TryGet(_careerMatch.AwayShirtPlayers[i], out var worldPlayer) && worldPlayer is not null)
-            {
-                map[12 + i] = worldPlayer.LastName.ToUpperInvariant();
-            }
-        }
-
-        return map.Count > 0 ? map : null;
+        return captainId;
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -1580,7 +1716,7 @@ public partial class MatchClientNode : Node3D
         }
 
         _lastSyncedSubstitutionCount = subs.Count;
-        _visuals.SyncSubstitutions(this, _engine);
+        _visuals.SyncSubstitutions(this, _engine, BuildPlayerDescriptor);
 
         int? activeHuman = _engine.ActiveHumanPlayerId;
         _humanPlayerId = activeHuman;
@@ -1611,17 +1747,27 @@ public partial class MatchClientNode : Node3D
 
     private void RegisterSubstituteSurname(MatchSubstitutionEvent ev)
     {
-        if (_careerPlayerSurnames is null) return;
-
-        if (ev.IncomingExternalId is int extId &&
-            _careerSession is not null &&
-            _careerSession.World.Players.TryGet(new PlayerId(extId), out var worldPlayer) &&
-            worldPlayer is not null &&
-            !string.IsNullOrWhiteSpace(worldPlayer.LastName))
+        if (ev.IncomingExternalId is int extId)
         {
-            _careerPlayerSurnames[ev.IncomingPlayerId] = worldPlayer.LastName.ToUpperInvariant();
-            return;
+            _careerPlayerExternalIds ??= new Dictionary<int, int>(8);
+            _careerPlayerExternalIds[ev.IncomingPlayerId] = extId;
+
+            if (_careerSession is not null &&
+                _careerSession.World.Players.TryGet(new PlayerId(extId), out var worldPlayer) &&
+                worldPlayer is not null)
+            {
+                _careerPlayerAges ??= new Dictionary<int, int>(8);
+                _careerPlayerAges[ev.IncomingPlayerId] = worldPlayer.Age;
+
+                if (_careerPlayerSurnames is not null && !string.IsNullOrWhiteSpace(worldPlayer.LastName))
+                {
+                    _careerPlayerSurnames[ev.IncomingPlayerId] = worldPlayer.LastName.ToUpperInvariant();
+                    return;
+                }
+            }
         }
+
+        if (_careerPlayerSurnames is null) return;
 
         if (!string.IsNullOrWhiteSpace(ev.IncomingName))
         {

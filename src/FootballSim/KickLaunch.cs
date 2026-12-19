@@ -137,8 +137,14 @@ public static class KickLaunchModel
 /// </summary>
 public static class ThrowInLaunchModel
 {
-    /// <summary>Overhead two-handed release height in metres.</summary>
+    /// <summary>Overhead two-handed release height in metres (1.82 m baseline).</summary>
     public const float ReleaseHeight = 1.95f;
+
+    /// <summary>Overhead two-handed release height scaled to a specific thrower's height.</summary>
+    public static float ReleaseHeightFor(float heightMeters) =>
+        heightMeters == FootballSim.Locomotion.FootballerState.PlayerHeight
+            ? ReleaseHeight
+            : heightMeters + 0.13f;
 
     /// <summary>Minimum inward Z component relative to the touchline normal so throws always enter the pitch.</summary>
     public const float MinInwardPitchComponent = 0.18f;
@@ -194,16 +200,19 @@ public static class ThrowInLaunchModel
     }
 
     /// <summary>
-    /// Estimates horizontal landing distance (to chest/foot height ~0.85 m) for a given power and strength.
+    /// Estimates horizontal landing distance (to chest/foot height ~0.85 m) for a given power, strength, and thrower height.
     /// </summary>
-    public static float EstimateRangeMeters(float power01, float strength01 = 0.70f)
+    public static float EstimateRangeMeters(
+        float power01,
+        float strength01 = 0.70f,
+        float heightMeters = FootballSim.Locomotion.FootballerState.PlayerHeight)
     {
         float power = Math.Clamp(power01, MinPower, MaxPower);
         float strength = Math.Clamp(strength01, 0.25f, 1.0f);
         float strengthScale = 0.82f + 0.26f * strength;
         float horizSpeed = Math.Clamp((6.5f + power * 10.2f) * strengthScale, 6.5f, 17.5f);
         float vertSpeed = 2.2f + 4.8f * power;
-        float dropHeight = ReleaseHeight - 0.85f;
+        float dropHeight = ReleaseHeightFor(heightMeters) - 0.85f;
         float flightTime = (vertSpeed + MathF.Sqrt(vertSpeed * vertSpeed + 2f * SimConstants.Gravity * dropHeight)) / SimConstants.Gravity;
         return horizSpeed * flightTime * 0.90f;
     }
@@ -212,7 +221,10 @@ public static class ThrowInLaunchModel
     /// Solves the deterministic throw power in [<see cref="MinPower"/>, <see cref="MaxPower"/>]
     /// whose arc lands at <paramref name="distanceMeters"/>.
     /// </summary>
-    public static float SolvePowerForDistance(float distanceMeters, float strength01 = 0.70f)
+    public static float SolvePowerForDistance(
+        float distanceMeters,
+        float strength01 = 0.70f,
+        float heightMeters = FootballSim.Locomotion.FootballerState.PlayerHeight)
     {
         if (!float.IsFinite(distanceMeters) || distanceMeters <= 0f)
             return MinPower;
@@ -222,7 +234,7 @@ public static class ThrowInLaunchModel
         for (int i = 0; i < 12; i++)
         {
             float mid = 0.5f * (lo + hi);
-            if (EstimateRangeMeters(mid, strength01) < distanceMeters)
+            if (EstimateRangeMeters(mid, strength01, heightMeters) < distanceMeters)
                 lo = mid;
             else
                 hi = mid;

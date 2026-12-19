@@ -663,6 +663,15 @@ public sealed class WorldPlayer
     /// <summary>Maximum lifetime ceiling nudge one attribute may accumulate (plan §4.5: max +8).</summary>
     public const float MaxCareerCeilingNudge = 8f;
 
+    /// <summary>Shortest supported standing height in centimetres (Stage V4).</summary>
+    public const int MinimumHeightCm = 165;
+
+    /// <summary>Tallest supported standing height in centimetres (Stage V4).</summary>
+    public const int MaximumHeightCm = 204;
+
+    /// <summary>Neutral baseline standing height in centimetres (1.82 m).</summary>
+    public const int DefaultHeightCm = 182;
+
     private readonly float[] _ceilingNudges = new float[AttributeMetadata.Count];
     private int _age;
 
@@ -678,7 +687,8 @@ public sealed class WorldPlayer
         PlayerAttributeSet attributes,
         LatentAptitudes latent,
         PersonalityTraits personality,
-        BackstoryKind backstory)
+        BackstoryKind backstory,
+        int heightCm = DefaultHeightCm)
     {
         ArgumentNullException.ThrowIfNull(attributes);
         if (!attributes.IsValid()) throw new ArgumentException("Attributes are outside their ranges.", nameof(attributes));
@@ -691,6 +701,7 @@ public sealed class WorldPlayer
         BirthWeek = birthWeek;
         PreferredFoot = preferredFoot;
         WeakFoot01 = Math.Clamp(weakFoot01, 0f, 1f);
+        HeightCm = Math.Clamp(heightCm, MinimumHeightCm, MaximumHeightCm);
         Attributes = attributes;
         Latent = latent.Clamped();
         Personality = personality.Clamped();
@@ -734,6 +745,18 @@ public sealed class WorldPlayer
 
     /// <summary>Weak-foot ability, 0..1.</summary>
     public float WeakFoot01 { get; }
+
+    /// <summary>Standing height in centimetres (165..204, Stage V4).</summary>
+    public int HeightCm { get; }
+
+    /// <summary>Standing height in metres.</summary>
+    public float HeightMeters => HeightCm * 0.01f;
+
+    /// <summary>
+    /// Deterministic fallback for migrating pre-V4 saves that lack an explicit <see cref="HeightCm"/> field.
+    /// </summary>
+    public static int DeriveHeightCmFromReach(float naturalReach) =>
+        Math.Clamp((int)MathF.Round(166f + (Math.Clamp(naturalReach, 1f, 99f) / 99f) * 34f), MinimumHeightCm, 202);
 
     /// <summary>The eighteen attribute states.</summary>
     public PlayerAttributeSet Attributes { get; }

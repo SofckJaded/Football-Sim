@@ -140,8 +140,8 @@ public sealed partial class CandidateGenerator
             : 0.80f;
         int effectiveMaxPassTargets = _ai.EnableIndividualTacticalGating
             ? Math.Clamp(
-                (int)MathF.Round(_ai.MaxPassTargets * Math.Clamp(1.0f - 1.60f * MathF.Max(0f, 0.80f - iq), 0.45f, 1.0f)),
-                Math.Min(3, _ai.MaxPassTargets),
+                (int)MathF.Round(_ai.MaxPassTargets * Math.Clamp(1.0f - 0.85f * MathF.Max(0f, 0.80f - iq), 0.625f, 1.0f)),
+                Math.Min(5, _ai.MaxPassTargets),
                 _ai.MaxPassTargets)
             : _ai.MaxPassTargets;
         int capacity = Math.Clamp(effectiveMaxPassTargets, 1, _passTargetIds.Length);
@@ -192,7 +192,7 @@ public sealed partial class CandidateGenerator
             // run advertisement and A8.1's continuation target use.
             if (CanRecognizeSwitch(obs) &&
                 SwitchRecognition.IsSwitchGeometry(obs, mateXZ, ballXZ, _pitch.HalfLength))
-                rank += SwitchRecognitionRankBonus;
+                rank += SwitchRecognitionRankBonus * SwitchRecognitionScale(obs);
 
             // A8.1: the first receiver's continuation target must survive the pre-rank too, or the contract
             // would be abandoned before its promised ball was ever priced.
@@ -345,7 +345,7 @@ public sealed partial class CandidateGenerator
         // Lane clearance must be judged against the point the pass is actually aimed at, and (ai62) a
         // remembered defender must be charged the positional doubt the sighting carries — the same
         // `chargeUncertainty` that `ShallowActionSearch` and `TryAddGroundPass` pass `true` for
-        // (lofted/cross/driven/cutback/recycle still pass `false`). Pre-fix this
+        // (lofted/cross/driven still pass `false`; ai91 Phase 1.6 adds recycle/cutback). Pre-fix this
         // call used the unladen metric, so a stale presser 2.37 m off the lane with 1.49 m of doubt
         // scored the corridor 1.000 and the delivery was priced as open (the 2026-11-24 live Pass 3).
         float laneOpenness = EvaluateLaneClearance(
@@ -538,16 +538,17 @@ public sealed partial class CandidateGenerator
         if (obs.Calls.Kind == TeamCallKind.Switch && obs.Calls.NamedPlayerId == receiverId)
             preference += ActionValueScale.CallSwitchPassBonus;
 
-        // ai89: apply BackwardTerritoryCost to ordinary backward ToFeet passes when a viable forward
-        // pass or open forward carry exists (or inside the opponent penalty area with a viable shot).
-        // Genuinely trapped carriers with no forward option pay zero penalty.
-        if (!option.ProgressFromTarget && progressMeters < -2.0f)
+        // ai89 / ai91 Phase 1.2: inside the opponent penalty area with a viable shot, penalize any
+        // backward ToFeet layoff (< 0 m) consistently with AddRecyclePass and AddCutbackCandidate.
+        // Outside that case, apply BackwardTerritoryCost to ordinary backward ToFeet passes (< -2 m)
+        // when a viable forward pass or open forward carry exists; genuinely trapped carriers pay zero.
+        if (!option.ProgressFromTarget && progressMeters < 0f)
         {
-            if (IsInOpponentPenaltyArea(obs) && HasViableShotCandidate(1.0f))
+            if (IsInOpponentPenaltyArea(obs) && HasViableShotCandidate(InBoxViableShotMinUtility))
             {
                 preference -= ActionValueScale.BackwardTerritoryCost * 2.0f;
             }
-            else
+            else if (progressMeters < -2.0f)
             {
                 Vector2 selfXZ = new(obs.SelfPosition.X, obs.SelfPosition.Z);
                 float myAttackProjX = obs.SelfPosition.X * obs.AttackingDirectionX;
@@ -856,9 +857,10 @@ public sealed partial class CandidateGenerator
         float cohesion = obs.TeamProfile is not null && float.IsFinite(obs.TeamProfile.TacticalCohesion01)
             ? Math.Clamp(obs.TeamProfile.TacticalCohesion01, 0f, 1f)
             : 0.85f;
-        // High-IQ hidden gems (>= 0.72) can spark combinations even at amateur clubs; ordinary players need
-        // both minimum tactical IQ and team tactical cohesion so Tier 6 sides do not out-combine top-flight clubs.
-        return iq >= 0.72f || (iq >= _ai.CombinationMinTacticalIQ01 && cohesion >= 0.45f);
+        // High-IQ hidden gems (>= 0.72) can spark combinations even at low-cohesion clubs; otherwise any
+        // squad with adequate tactical cohesion (>= 0.45) scales smoothly via CombinationSkillScale so
+        // ordinary players can still combine instead of hitting a hard IQ cutoff.
+        return iq >= 0.72f || cohesion >= 0.45f;
     }
 
     private float CombinationSkillScale(in FootballerObservation obs)
@@ -871,24 +873,35 @@ public sealed partial class CandidateGenerator
             ? Math.Clamp(obs.TeamProfile.TacticalCohesion01, 0f, 1f)
             : 0.85f;
         if (iq >= 0.78f && cohesion >= 0.80f) return 1f;
-        float iqShare = Math.Clamp((iq - 0.45f) / (0.78f - 0.45f), 0f, 1f);
+        float iqKnee = Math.Clamp(_ai.CombinationMinTacticalIQ01, 0.35f, 0.76f);
+        float iqShare = iq >= iqKnee
+            ? 0.40f + 0.60f * Math.Clamp((iq - iqKnee) / MathF.Max(0.01f, 0.78f - iqKnee), 0f, 1f)
+            : 0.40f * Math.Clamp((iq - 0.35f) / MathF.Max(0.01f, iqKnee - 0.35f), 0f, 1f);
         float cohesionShare = Math.Clamp((cohesion - 0.25f) / (0.80f - 0.25f), 0f, 1f);
-        return Math.Clamp(0.45f + 0.55f * (0.60f * iqShare + 0.40f * cohesionShare), 0.45f, 1f);
+        return Math.Clamp(0.30f + 0.70f * (0.60f * iqShare + 0.40f * cohesionShare), 0.30f, 1f);
     }
 
-    private bool CanRecognizeSwitch(in FootballerObservation obs) =>
-        _ai.EnableSwitchRecognition &&
-        (!_ai.EnableIndividualTacticalGating || obs.SelfAttributes.TacticalIQ01 >= _ai.SwitchRecognitionMinTacticalIQ01);
+    private bool CanRecognizeSwitch(in FootballerObservation obs) => _ai.EnableSwitchRecognition;
 
     private float SwitchRecognitionScale(in FootballerObservation obs)
     {
         if (!_ai.EnableIndividualTacticalGating) return 1f;
-        float iq = Math.Clamp(obs.SelfAttributes.TacticalIQ01, 0f, 1f);
-        float minIQ = _ai.SwitchRecognitionMinTacticalIQ01;
-        if (iq < minIQ) return 0f;
+        float iq = float.IsFinite(obs.SelfAttributes.TacticalIQ01)
+            ? Math.Clamp(obs.SelfAttributes.TacticalIQ01, 0f, 1f)
+            : PlayerCognitiveState.TacticalIQReference01;
         if (iq >= PlayerCognitiveState.TacticalIQReference01) return 1f;
-        float span = MathF.Max(0.01f, PlayerCognitiveState.TacticalIQReference01 - minIQ);
-        return Math.Clamp(0.25f + 0.75f * ((iq - minIQ) / span), 0.25f, 1f);
+        float kneeIQ = Math.Clamp(_ai.SwitchRecognitionMinTacticalIQ01, 0.35f, PlayerCognitiveState.TacticalIQReference01 - 0.02f);
+        if (iq >= kneeIQ)
+        {
+            float upperSpan = MathF.Max(0.01f, PlayerCognitiveState.TacticalIQReference01 - kneeIQ);
+            return Math.Clamp(0.55f + 0.45f * ((iq - kneeIQ) / upperSpan), 0.55f, 1f);
+        }
+
+        // Phase 2.1: replace hard 0f cutoff with a smooth lower ramp so ordinary squads still switch play
+        // to an empty far flank instead of looping on the touchline, while keeping IQ differentiation.
+        float lowerSpan = MathF.Max(0.01f, kneeIQ - 0.30f);
+        float lowerShare = Math.Clamp((iq - 0.30f) / lowerSpan, 0f, 1f);
+        return Math.Clamp(0.22f + 0.33f * lowerShare, 0.22f, 0.55f);
     }
 
     private float ApplySwitchPreferences(
@@ -930,6 +943,7 @@ public sealed partial class CandidateGenerator
         float distance = Vector2.Distance(ballXZ, targetXZ);
         if (distance > MaxAerialPassDistanceMeters + 4f) return false;
 
+        Vector2 aimDirection = SimMath.SafeNormalize(targetXZ - ballXZ, new Vector2(obs.AttackingDirectionX, 0f));
         float lane = EvaluateLaneClearance(ballXZ, targetXZ, obs.VisiblePlayers, obs.SelfTeam);
         LoftedPassTerms terms = _passSuccess.EstimateRaised(
             obs, mate, targetXZ, RaisedPassProfile.Lofted, lane);
@@ -943,7 +957,6 @@ public sealed partial class CandidateGenerator
 
         // ai81: prevent long lofted balls aimed near a touchline/byline from bouncing straight out of play
         // before the receiver can bring them down (measured in live audit: 33–40 m diagonals skipping out).
-        Vector2 aimDirection = SimMath.SafeNormalize(targetXZ - ballXZ, new Vector2(obs.AttackingDirectionX, 0f));
         if (distance >= 24f)
         {
             float postBounceDist = RaisedPassModel.Default.DistanceAtTime(
@@ -1004,6 +1017,7 @@ public sealed partial class CandidateGenerator
         if (distance < 14f || distance > 36f) return false;
         if ((targetXZ.X - ballXZ.X) * obs.AttackingDirectionX < 6.0f) return false;
 
+        Vector2 aimDirection = SimMath.SafeNormalize(targetXZ - ballXZ, new Vector2(obs.AttackingDirectionX, 0f));
         float lane = EvaluateLaneClearance(ballXZ, targetXZ, obs.VisiblePlayers, obs.SelfTeam);
         LoftedPassTerms terms = _passSuccess.EstimateRaised(
             obs, mate, targetXZ, RaisedPassProfile.Lofted, lane, promise);
@@ -1012,7 +1026,6 @@ public sealed partial class CandidateGenerator
 
         // Landing and first-bounce skip must stay inside the pitch so the receiver can control the ball
         // before it bounces over the touchline or goal line (ai81 live audit fix).
-        Vector2 aimDirection = SimMath.SafeNormalize(targetXZ - ballXZ, new Vector2(obs.AttackingDirectionX, 0f));
         if (MathF.Abs(terms.LandingXZ.X) > _pitch.HalfLength - 2.0f ||
             MathF.Abs(terms.LandingXZ.Y) > _pitch.HalfWidth - 2.0f)
         {

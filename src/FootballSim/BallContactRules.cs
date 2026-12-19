@@ -31,6 +31,24 @@ public static class BallContactRules
     /// <summary>Goalkeeper handling height (hands, not feet).</summary>
     public const float KeeperContactHeight = 2.42f;
 
+    /// <summary>Standing torso/leg reach scaled to a specific player's height.</summary>
+    public static float TorsoContactHeightFor(float heightMeters) =>
+        heightMeters == FootballerState.PlayerHeight
+            ? TorsoContactHeight
+            : heightMeters * (TorsoContactHeight / FootballerState.PlayerHeight);
+
+    /// <summary>Jumping/heading reach scaled to a specific player's height.</summary>
+    public static float HeaderContactHeightFor(float heightMeters) =>
+        heightMeters == FootballerState.PlayerHeight
+            ? HeaderContactHeight
+            : heightMeters + 0.45f;
+
+    /// <summary>Goalkeeper handling reach scaled to a specific keeper's height.</summary>
+    public static float KeeperContactHeightFor(float heightMeters) =>
+        heightMeters == FootballerState.PlayerHeight
+            ? KeeperContactHeight
+            : heightMeters + 0.60f;
+
     /// <summary>
     /// Contest bonus for a player using their body to shield the ball (audit F18). Shielding used to
     /// be written onto the command and never read, so holding the shield button did nothing.
@@ -148,7 +166,8 @@ public static class BallContactRules
         bool isDiving,
         float reflex01,
         float shotSpeedMps,
-        float verticalDeltaMeters)
+        float verticalDeltaMeters,
+        float heightMeters = FootballerState.PlayerHeight)
     {
         const float coreBodyRadius = 0.36f;
         float nominalReach = ReachRadius(
@@ -160,8 +179,9 @@ public static class BallContactRules
         float extension = MathF.Max(0f, nominalReach - coreBodyRadius);
         float reflexFactor = Math.Clamp((reflex01 - 0.35f) / 0.60f, 0.22f, 1.0f);
         float paceFactor = Math.Clamp(1.0f - MathF.Max(0f, shotSpeedMps - 19.0f) * 0.032f, 0.52f, 1.0f);
+        float keeperTop = MathF.Min(KeeperContactHeight, KeeperContactHeightFor(heightMeters));
         float heightStretch = verticalDeltaMeters > 1.20f
-            ? Math.Clamp((verticalDeltaMeters - 1.20f) / (KeeperContactHeight - 1.20f), 0f, 1f)
+            ? Math.Clamp((verticalDeltaMeters - 1.20f) / MathF.Max(0.20f, keeperTop - 1.20f), 0f, 1f)
             : 0f;
         float heightFactor = 1.0f - (isDiving ? 0.50f : 0.30f) * heightStretch;
         return coreBodyRadius + extension * reflexFactor * paceFactor * heightFactor;
@@ -218,12 +238,15 @@ public static class BallContactRules
     /// <paramref name="keeperHandling"/> carries the same meaning as in <see cref="ReachRadius"/>: the
     /// 2.42 m handling height belongs to a keeper's hands, so it exists only where the law allows them.
     /// </summary>
-    public static float MaxContactHeight(bool keeperHandling, bool jumpingOrHeading) =>
+    public static float MaxContactHeight(
+        bool keeperHandling,
+        bool jumpingOrHeading,
+        float heightMeters = FootballerState.PlayerHeight) =>
         keeperHandling
-            ? KeeperContactHeight
+            ? KeeperContactHeightFor(heightMeters)
             : jumpingOrHeading
-                ? HeaderContactHeight
-                : TorsoContactHeight;
+                ? HeaderContactHeightFor(heightMeters)
+                : TorsoContactHeightFor(heightMeters);
 
     /// <summary>
     /// The pressure a body is under when it touches the ball, 0..1: the nearest opponent inside

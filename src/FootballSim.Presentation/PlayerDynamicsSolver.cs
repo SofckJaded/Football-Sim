@@ -105,8 +105,11 @@ public sealed partial class PlayerDynamicsSolver
     /// <summary>Accumulated simulated seconds (never wall clock): drives breathing and timers.</summary>
     private float _simTime;
 
+    private Vector2 _simFacing = Vector2.UnitX;
     private Vector2 _facing = Vector2.UnitX;
     private Vector2 _facingRight = new(0f, 1f);
+    private bool _alignToVelocity;
+    private float _velocityAlignTimer;
     private Vector3 _velocity;
     private Vector3 _previousVelocity;
     private Vector3 _acceleration;
@@ -258,7 +261,7 @@ public sealed partial class PlayerDynamicsSolver
             return;
         }
 
-        _rootYaw.StepAngle(YawOf(input.Player.FacingXZ), RootYawTuning.Omega, RootYawTuning.Zeta, simDt);
+        _rootYaw.StepAngle(YawOf(_facing), RootYawTuning.Omega, RootYawTuning.Zeta, simDt);
 
         var targets = new ChannelTargets
         {
@@ -301,7 +304,12 @@ public sealed partial class PlayerDynamicsSolver
         _kickFootSwing.Reset(0f);
         _kickFootLift.Reset(0f);
         _handReach.Reset(Vector3.Zero);
-        _rootYaw.Reset(YawOf(input.Player.FacingXZ));
+        _alignToVelocity = false;
+        _velocityAlignTimer = 0f;
+        _simFacing = SafeNormalize(input.Player.FacingXZ, Vector2.UnitX);
+        _facing = _simFacing;
+        _facingRight = new Vector2(-_facing.Y, _facing.X);
+        _rootYaw.Reset(YawOf(_facing));
 
         _pose = PlayerPose.Neutral;
         _pose.RootPosition = new Vector3(input.VisualPosition.X, 0f, input.VisualPosition.Z);
@@ -340,12 +348,60 @@ public sealed partial class PlayerDynamicsSolver
     private void UpdateDerivedState(in PlayerDynamicsInput input, bool teleport)
     {
         FootballerState player = input.Player;
-        _facing = SafeNormalize(player.FacingXZ, Vector2.UnitX);
-        _facingRight = new Vector2(-_facing.Y, _facing.X);
+        _simFacing = SafeNormalize(player.FacingXZ, Vector2.UnitX);
 
         _velocity = player.Velocity;
         _rootHeight = input.VisualPosition.Y;
         _speedXZ = SpringMath.HorizontalLength(_velocity);
+
+        float ballDx = input.BallPosition.X - input.VisualPosition.X;
+        float ballDz = input.BallPosition.Z - input.VisualPosition.Z;
+        float distToBallSq = ballDx * ballDx + ballDz * ballDz;
+
+        bool inCloseDuel = input.NearestOpponentDistance > 0f && input.NearestOpponentDistance < 0.90f;
+        bool allowVelocityFacing = !IsGoalkeeper &&
+                                   !player.IsDiving &&
+                                   !player.LastCommand.ShieldBall &&
+                                   !input.IsInDefensiveWall &&
+                                   !input.IsSetPieceTaker &&
+                                   !input.HoldsThrowInBall &&
+                                   !inCloseDuel &&
+                                   player.FeintPhase == DribbleFeintPhase.None &&
+                                   player.KickRecoveryTimer <= 0f &&
+                                   player.TackleRecoveryTimer <= 0f &&
+                                   !input.ControlsBall &&
+                                   distToBallSq > 1.8f * 1.8f;
+
+        // Hysteresis + dwell guard prevents yaw chatter near the jog/backpedal boundary and ensures
+        // 1-tick shoulder bumps/shoves still register as lateral whiplash before aligning to a run.
+        if (!allowVelocityFacing || teleport)
+        {
+            _alignToVelocity = false;
+            _velocityAlignTimer = 0f;
+        }
+        else if (_alignToVelocity)
+        {
+            if (_speedXZ < 2.0f)
+            {
+                _alignToVelocity = false;
+                _velocityAlignTimer = 0f;
+            }
+        }
+        else if (_speedXZ > 2.6f)
+        {
+            _velocityAlignTimer += _dt;
+            if (_velocityAlignTimer >= 0.08f)
+                _alignToVelocity = true;
+        }
+        else
+        {
+            _velocityAlignTimer = 0f;
+        }
+
+        _facing = _alignToVelocity
+            ? SafeNormalize(new Vector2(_velocity.X, _velocity.Z), _simFacing)
+            : _simFacing;
+        _facingRight = new Vector2(-_facing.Y, _facing.X);
 
         if (_dt > 0f)
             _acceleration = (_velocity - _previousVelocity) / _dt;
