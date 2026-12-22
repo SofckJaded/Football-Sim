@@ -228,6 +228,15 @@ public sealed partial class CandidateGenerator : IAiStateResettable
     }
 
     /// <summary>
+    /// Refunds the tackle cooldown when execution rejected a single-tick tackle request before a duel
+    /// occurred (out of reach, facing away, ball too high, or in recovery).
+    /// </summary>
+    public void RefundTackleCooldown()
+    {
+        _tackleCooldown = MathF.Min(_tackleCooldown, 0.12f);
+    }
+
+    /// <summary>
     /// Drops the candidate set and the tackle cooldown (A1.5). The cooldown is passage-of-play state: a
     /// player who had just tackled may challenge again from a restart, and a cooldown that leaked across
     /// a stoppage would make a defender passive for a reason nobody could see in the log.
@@ -257,8 +266,12 @@ public sealed partial class CandidateGenerator : IAiStateResettable
     /// Tells the run generator what this decision actually chose (A5.2), and raises the claim that keeps a
     /// promised runner committed (A5.3).
     /// </summary>
-    public void NoteDecision(in FootballerObservation obs, in CandidateKey key)
+    public void NoteDecision(in FootballerObservation obs, in CandidateKey key, bool requestedTackle = false)
     {
+        // Arm tackle cooldown only when the selected command actually requested a tackle.
+        if (requestedTackle)
+            _tackleCooldown = TackleCooldownSeconds;
+
         // A9.6d: a shot is a one-off act, and the body needs a moment before the next strike — otherwise the
         // rebound of a parry (which comes straight back at the shooter) was shot again from a worse angle.
         if (key.Kind == CandidateKind.Shot)

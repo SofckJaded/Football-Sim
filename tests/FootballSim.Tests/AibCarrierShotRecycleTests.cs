@@ -124,12 +124,13 @@ public sealed class AibCarrierShotRecycleTests
         CandidateGenerator treated = Generate(
             Observation(new Vector2(0f, 0f), ManOnCall, shortMate, longBackwardMate), timeOnBall: 0.8f);
 
+        UtilityCandidate controlShort = PassTo(control, MateId, "ToFeet");
         float shortForwardDelta = PassTo(treated, MateId, "ToFeet").UtilityScore -
-                                  PassTo(control, MateId, "ToFeet").UtilityScore;
+                                  controlShort.UtilityScore;
         float longBackwardDelta = PassTo(treated, DeepMateId, "ToFeet").UtilityScore -
                                   PassTo(control, DeepMateId, "ToFeet").UtilityScore;
 
-        Assert.Equal(ActionValueScale.CallBouncePassBonus, shortForwardDelta, precision: 3);
+        Assert.Equal(ActionValueScale.CallBouncePassBonus * controlShort.Terms.Probability01, shortForwardDelta, precision: 3);
         // Pre-fix this was also +0.12: the call paid a 20.4 m backward launch the bounce bonus.
         Assert.Equal(0f, longBackwardDelta, precision: 3);
     }

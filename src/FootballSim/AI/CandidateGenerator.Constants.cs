@@ -317,6 +317,14 @@ public sealed partial class CandidateGenerator
     public const float MinViableDeliveryCompletion01 = 0.30f;
 
     /// <summary>
+    /// ai94: completion floor for an unpromised ground pass through a clean corridor
+    /// (<see cref="LaneCongestionRatio01"/>). Raised from <see cref="MinViableDeliveryCompletion01"/> (0.30)
+    /// to 0.40 so only promised runs and dedicated deliveries keep the 0.30 floor, while ordinary
+    /// clean-lane passes cannot sneak through when the arrival race is already being lost.
+    /// </summary>
+    public const float MinViableCleanCorridorCompletion01 = 0.40f;
+
+    /// <summary>
     /// AIB-04a: preference, on the action-value scale, a line-breaking ball into the half-space can earn at
     /// most — the symmetric counterpart of <see cref="SwitchRecognition.MaxPreference"/>'s wide-switch
     /// nudge. Bounded well under one scale unit: it is a choice among passes that already exist.

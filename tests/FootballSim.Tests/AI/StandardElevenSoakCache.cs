@@ -87,7 +87,7 @@ internal static class StandardElevenSoakCache
                 {
                     if (!p.IsActiveOnPitch) continue;
                     if (p.Role is TacticalRole.FullBack or TacticalRole.Winger)
-                        minWideStamina = MathF.Min(minWideStamina, p.Stamina01);
+                        minWideStamina = MathF.Min(minWideStamina, p.MaxStamina01);
                 }
             }
         }

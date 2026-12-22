@@ -311,6 +311,7 @@ public sealed class TrainingSession
         player.Velocity = Vector3.Zero;
         player.FacingXZ = facing;
         player.Stamina01 = 1f;
+        player.MaxStamina01 = 1f;
         player.Balance01 = 1f;
         player.ControlQuality01 = 0f;
         player.KickRecoveryTimer = 0f;

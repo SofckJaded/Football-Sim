@@ -472,13 +472,14 @@ public sealed class PassInterceptionBlindSpotTests
     [Fact]
     public void FollowUp_LostRaceFactor_RampBoundaries_AreTheBriefsCriterion()
     {
-        Assert.Equal(0.20f, PassSuccessModel.DecisiveRaceMarginSeconds, 4);
-        Assert.Equal(0.05f, PassSuccessModel.DecisiveRaceRampSeconds, 4);
+        Assert.Equal(0.10f, PassSuccessModel.DecisiveRaceMarginSeconds, 4);
+        Assert.Equal(0.10f, PassSuccessModel.DecisiveRaceRampSeconds, 4);
 
-        Assert.Equal(1f, PassSuccessModel.LostRaceFactor01(-0.14f), 5);   // A8.3 switch margin: preserved
-        Assert.Equal(1f, PassSuccessModel.LostRaceFactor01(-0.15f), 5);   // ramp start
-        Assert.Equal(0.5f, PassSuccessModel.LostRaceFactor01(-0.175f), 5); // mid-ramp
-        Assert.Equal(0f, PassSuccessModel.LostRaceFactor01(-0.20f), 5);   // the brief's criterion
+        Assert.Equal(1f, PassSuccessModel.LostRaceFactor01(0.00f), 5);    // ramp start (even race)
+        Assert.Equal(0.5f, PassSuccessModel.LostRaceFactor01(-0.05f), 5); // mid-ramp
+        Assert.Equal(0f, PassSuccessModel.LostRaceFactor01(-0.10f), 5);   // decisively lost
+        Assert.Equal(0f, PassSuccessModel.LostRaceFactor01(-0.14f), 5);   // lost race: no lane rescue
+        Assert.Equal(0f, PassSuccessModel.LostRaceFactor01(-0.20f), 5);   // decisively lost
         Assert.Equal(0f, PassSuccessModel.LostRaceFactor01(-0.30f), 5);   // defenderTerm == 0 region
         Assert.Equal(1f, PassSuccessModel.LostRaceFactor01(0.30f), 5);    // uncontested: identical formula
         Assert.Equal(1f, PassSuccessModel.LostRaceFactor01(float.PositiveInfinity), 5);
@@ -499,20 +500,12 @@ public sealed class PassInterceptionBlindSpotTests
                                   // ratio arithmetic below is exact rather than a clamped comparison
         PassSuccessTerms contested = Model.Estimate(withMarker, receiver, plan, lane);
         PassSuccessTerms open = Model.Estimate(withoutMarker, receiver, plan, lane);
-        Assert.InRange(contested.DefenderMarginSeconds, -0.18f, -0.08f); // the switch's close contest
-        Assert.Equal(1f, PassSuccessModel.LostRaceFactor01(contested.DefenderMarginSeconds), 5);
-        Assert.True(contested.CompletionProbability01 >= CandidateGenerator.MinViableDeliveryCompletion01,
-            $"the close-contest switch ball must stay viable ({contested.CompletionProbability01:F3}); " +
-            "the literal multiplicative blend priced it 0.213 and deleted it");
+        Assert.InRange(contested.DefenderMarginSeconds, -0.18f, -0.08f); // defender beats receiver by > 0.10 s
+        Assert.Equal(0f, PassSuccessModel.LostRaceFactor01(contested.DefenderMarginSeconds), 5);
+        Assert.True(contested.CompletionProbability01 < CandidateGenerator.MinViableDeliveryCompletion01,
+            $"a lost arrival race (margin {contested.DefenderMarginSeconds:F3}s) must not be rescued by a clean lane ({contested.CompletionProbability01:F3})");
 
-        float defenderTerm = Math.Clamp(1f - contested.DefenderPressure01, 0f, 1f);
-        float defendedLane = (1f - PassSuccessModel.LaneWeight) * defenderTerm +
-                             PassSuccessModel.LaneWeight * lane;
-        float openBlend = (1f - PassSuccessModel.LaneWeight) + PassSuccessModel.LaneWeight * lane;
-        float expected = open.CompletionProbability01 *
-                         (defendedLane * PassSuccessModel.LostRaceFactor01(contested.DefenderMarginSeconds)) /
-                         openBlend;
-        Assert.Equal(expected, contested.CompletionProbability01, 4);
+        Assert.Equal(PassSuccessModel.MinCompletion01, contested.CompletionProbability01, 4);
     }
 
     /// <summary>

@@ -63,6 +63,12 @@ public static class GameSession
     /// <summary>The match the career scene last played, as a one-line summary for the hub.</summary>
     public static string LastCareerMatchSummary { get; set; } = string.Empty;
 
+    /// <summary>
+    /// The latest <see cref="CareerAdvanceResult"/> produced while transitioning back to the Career Hub
+    /// (for example after finishing a live match), consumed once by <see cref="CareerHubNode"/>.
+    /// </summary>
+    public static CareerAdvanceResult? LastCareerAdvanceEvent { get; set; }
+
     /// <summary>True when a career is loaded (the main menu shows it as the continue target).</summary>
     public static bool HasActiveCareer => ActiveCareer is not null;
 
@@ -72,6 +78,7 @@ public static class GameSession
         ActiveCareer = null;
         PendingCareerMatch = null;
         LastCareerMatchSummary = string.Empty;
+        LastCareerAdvanceEvent = null;
     }
 
     public static void ReturnToMainMenu(Godot.SceneTree tree) =>

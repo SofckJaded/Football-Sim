@@ -621,7 +621,18 @@ public sealed partial class TeamJobCoordinator
         for (int i = 0; i < _spDefendPool.Count; i++)
         {
             FootballerState def = _spDefendPool[i];
-            AssignSetPiecePlayer(def, TacticalJob.Shape, def.Position, null, "fk deep def block",
+            Vector3 desired = def.Position;
+            Vector2 fromSpot = new(desired.X - spot.X, desired.Z - spot.Z);
+            if (fromSpot.LengthSquared() < 9.6f * 9.6f)
+            {
+                // Push nearby opponents cleanly goal-side (toward their own goal, along +attackDirX)
+                // at >= 9.6 m so indirect/deep free kicks never trap defenders beside or behind the ball.
+                Vector2 retreatDir = new(attackDirX, fromSpot.Y * 0.12f);
+                retreatDir = SimMath.SafeNormalize(retreatDir, new Vector2(attackDirX, 0f));
+                desired = ClampInsidePitch(
+                    new Vector3(spot.X + retreatDir.X * 9.65f, 0f, spot.Z + retreatDir.Y * 9.65f), 1.5f);
+            }
+            AssignSetPiecePlayer(def, TacticalJob.Shape, desired, null, "fk deep def block",
                 restartKind, awardedTeam, spot, takerId, homeAttackDirX, tick, outAnchors);
         }
     }

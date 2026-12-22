@@ -126,8 +126,14 @@ public static class BallContactRules
     /// <summary>Horizontal deceleration during a goalkeeper dive (air/turf drag), in m/s².</summary>
     public const float KeeperDiveDeceleration = 3.0f;
 
-    /// <summary>How long a dive lasts (and its cooldown), in seconds.</summary>
+    /// <summary>How long a dive lasts, in seconds.</summary>
     public const float KeeperDiveSeconds = 0.55f;
+
+    /// <summary>
+    /// Brief get-up cooldown after a dive ends before a second dive can launch from the turf, in seconds.
+    /// Keeps <c>KickRecoveryTimer</c> free so the keeper can still smother/parry a close rebound.
+    /// </summary>
+    public const float KeeperDiveRecoverySeconds = 0.35f;
 
     /// <summary>
     /// Non-linear dive launch speed in m/s for a keeper with <paramref name="reflex01"/>. Anchored at the
@@ -153,6 +159,23 @@ public static class BallContactRules
         float stopTime = launchSpeed / KeeperDiveDeceleration;
         float effectiveTime = MathF.Min(time, stopTime);
         return MathF.Max(0f, launchSpeed * effectiveTime - 0.5f * KeeperDiveDeceleration * effectiveTime * effectiveTime);
+    }
+
+    /// <summary>
+    /// Exact inverse of <see cref="KeeperDiveTravelMeters"/>: seconds needed for a diving keeper with
+    /// <paramref name="reflex01"/> to travel <paramref name="distanceMeters"/> horizontally, clamped to
+    /// <see cref="KeeperDiveSeconds"/>.
+    /// </summary>
+    public static float KeeperDiveTimeForDistance(float reflex01, float distanceMeters)
+    {
+        if (!float.IsFinite(distanceMeters) || distanceMeters <= 0f) return 0f;
+        float maxTravel = KeeperDiveTravelMeters(reflex01, KeeperDiveSeconds);
+        if (distanceMeters >= maxTravel) return KeeperDiveSeconds;
+
+        float launchSpeed = KeeperDiveLaunchSpeedFor(reflex01);
+        float discriminant = MathF.Max(0f, launchSpeed * launchSpeed - 2f * KeeperDiveDeceleration * distanceMeters);
+        float seconds = (launchSpeed - MathF.Sqrt(discriminant)) / KeeperDiveDeceleration;
+        return Math.Clamp(seconds, 0f, KeeperDiveSeconds);
     }
 
     /// <summary>

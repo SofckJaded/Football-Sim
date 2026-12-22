@@ -212,6 +212,26 @@ public sealed class TacticalUtilityAiController : IFootballerController, IAiStat
         LastResetReason = reason;
     }
 
+    /// <summary>Remaining standing-tackle cooldown seconds owned by this controller's generator.</summary>
+    public float TackleCooldown => _generator.TackleCooldown;
+
+    /// <summary>
+    /// Refunds the tackle cooldown when execution rejected a single-tick tackle request before a duel
+    /// occurred (out of reach, facing away, ball too high, or in recovery). Real missed lunges
+    /// (<see cref="ContactRejectionReason.TackleMissed"/>) and executed tackles keep the full cooldown.
+    /// </summary>
+    public void AcknowledgeContactAttempt(in BallContactAttempt attempt)
+    {
+        if (!attempt.WantedTackle || attempt.Executed) return;
+        if (attempt.Reason is ContactRejectionReason.OutOfReach
+            or ContactRejectionReason.FacingAway
+            or ContactRejectionReason.BallTooHigh
+            or ContactRejectionReason.InRecovery)
+        {
+            _generator.RefundTackleCooldown();
+        }
+    }
+
     /// <summary>
     /// Why this controller was last reset, or null if it never has been (A1.5). Diagnostics only: the
     /// engine re-decides on the very next tick, so a caller cannot infer a reset from the live state.
@@ -479,7 +499,7 @@ public sealed class TacticalUtilityAiController : IFootballerController, IAiStat
 
         // A5.2: tell the run generator what was chosen, so an adopted path is frozen for its window and
         // any other choice ends it. A5.3: the adopted run is announced to the team on the same call.
-        _generator.NoteDecision(obs, best.Key);
+        _generator.NoteDecision(obs, best.Key, best.Command.RequestTackle);
 
         // A7.3: record the reception plan the candidate carried, if any (A7.4's seam). It is stored on
         // the intent rather than only on the observation so the decision about the first touch survives

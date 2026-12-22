@@ -280,6 +280,14 @@ public static class PressPolicy
         float distToBallNow,
         PitchDimensions pitch)
     {
+        // Law 12: never lunge/tackle into a goalkeeper holding the ball in their hands.
+        if (obs.BallControlState == BallControlState.KeeperHeld)
+            return false;
+
+        // Do not emit a doomed tackle request while still in kick/tackle recovery.
+        if (!obs.AvailableToKick)
+            return false;
+
         float reach = obs.SelfAttributes.ReachRadius;
         float triggerRange = reach * TackleTriggerMultiplier(obs.SelfTendencies.PressingAggression01);
         if (distToBallNow > triggerRange)
@@ -316,9 +324,10 @@ public static class PressPolicy
             return true;
 
         // Trigger 3: high pressing aggression, trap presser, or desperate own-box defence.
-        if (urgentOwnBox ||
-            obs.Trap.IsPresser ||
-            (obs.SelfTendencies.PressingAggression01 > 0.72f && approachDot >= -0.50f))
+        if (facingDot > 0.15f &&
+            (urgentOwnBox ||
+             obs.Trap.IsPresser ||
+             (obs.SelfTendencies.PressingAggression01 > 0.72f && approachDot >= -0.50f)))
             return true;
 
         return false;
@@ -567,19 +576,23 @@ public static class PressPolicy
             carrierDistance < Vector2.Distance(situation.PresserXZ, situation.CarrierXZ) - 1.5f;
         if (coverDirectlyAttacked)
         {
-            Vector2 target;
             if (ShouldContainCarrier(obs, situation, selfXZ, pitch))
             {
-                ComputeContainment(obs, situation, selfXZ, pitch, out target, out _, out _);
-            }
-            else
-            {
-                target = PressTarget(
-                    obs, situation, pitch, SupportDelayStandoffMeters, support: true);
+                ComputeContainment(obs, situation, selfXZ, pitch, out Vector2 target, out _, out _);
+                buffer[0] = new PressCandidate(
+                    PressAction.Delay, target, situation.CarrierId, 1.01f, 0f, IsPrimary: true);
+                return 1;
             }
 
+            Vector2 engageTarget = PressTarget(
+                obs, situation, pitch, PressStandoffMeters, support: true);
+            bool wantsTackle = ShouldCommitTackle(
+                obs, situation, selfXZ, ballXZ, Vector2.Distance(selfXZ, ballXZ), pitch);
             buffer[0] = new PressCandidate(
-                PressAction.Delay, target, situation.CarrierId, 1.01f, 0f, IsPrimary: true);
+                PressAction.SupportPress, engageTarget, situation.CarrierId, 1.01f, 0f, IsPrimary: true)
+            {
+                WantsTackle = wantsTackle
+            };
             return 1;
         }
 
@@ -656,7 +669,15 @@ public static class PressPolicy
                 return 1;
             }
 
-            if (carrierDistance <= DelayRangeMeters)
+            // Only step in to delay the carrier when no cover-backed primary presser is already tightly
+            // engaging him goal-side; an unsupported second man still delays instead of diving in, while
+            // a covered press lets the third defender hold shape instead of swarming into a 3-man pile.
+            bool presserAlreadyEngagedWithCover =
+                situation.HasCoverBehind &&
+                situation.PresserId > 0 &&
+                Vector2.Distance(situation.PresserXZ, situation.CarrierXZ) <= 5.5f &&
+                Vector2.Dot(situation.PresserXZ - situation.CarrierXZ, goalSide) > 0f;
+            if (carrierDistance <= DelayRangeMeters && !presserAlreadyEngagedWithCover)
             {
                 Vector2 jockey = PressTarget(
                     obs, situation, pitch, SupportDelayStandoffMeters, support: true);
@@ -984,14 +1005,19 @@ public static class PressPolicy
     {
         Vector2 goalSide = GoalSideXZ(situation.CarrierXZ, obs, pitch);
         Vector2 tangent = new(-goalSide.Y, goalSide.X);
-        Vector2 presserXZ = situation.PresserXZ;
+        // Anchor cover from whichever of presser or carrier is more goal-side: if the presser was
+        // beaten on the wrong (opponent-goal) side of the carrier, cover must still sit goal-side of
+        // the ball rather than behind the carrier in the opponent's half.
+        Vector2 coverOriginXZ = Vector2.Dot(situation.PresserXZ - situation.CarrierXZ, goalSide) > 0f
+            ? situation.PresserXZ
+            : situation.CarrierXZ;
 
         float compactness = Clamp01(obs.TeamProfile.Compactness01);
         float preferredDepth = CoverBaseDepthMeters + CoverDepthSpreadMeters * compactness;
         Vector2 selfXZ = new(obs.SelfPosition.X, obs.SelfPosition.Z);
 
         float bestScore = float.NegativeInfinity;
-        Vector2 bestPoint = ClampToPitch(presserXZ + goalSide * preferredDepth, pitch);
+        Vector2 bestPoint = ClampToPitch(coverOriginXZ + goalSide * preferredDepth, pitch);
 
         for (int depthStep = 0; depthStep < 3; depthStep++)
         {
@@ -1000,7 +1026,7 @@ public static class PressPolicy
             {
                 float lateral = lateralStep * CoverLateralMeters;
                 Vector2 point = ClampToPitch(
-                    presserXZ + goalSide * depth + tangent * lateral, pitch);
+                    coverOriginXZ + goalSide * depth + tangent * lateral, pitch);
 
                 float shadow = CoverShadow01(
                     point, situation, obs.VisiblePlayers, obs.SelfTeam, obs.AttackingDirectionX, pitch);
@@ -1174,18 +1200,34 @@ public static class PressPolicy
         {
             TurnoverResponse.CounterPress => PressStandoffMeters,
             TurnoverResponse.Retreat => RetreatStandoffMeters,
-            TurnoverResponse.DelayRecover => DelayStandoffMeters,
+            TurnoverResponse.DelayRecover => situation.HasCoverBehind && situation.Danger01 >= 0.40f
+                ? SupportStandoffMeters
+                : DelayStandoffMeters,
             _ => !situation.HasCoverBehind && situation.BypassRisk01 > JockeyBypassRisk
                 ? DelayStandoffMeters
                 : PressStandoffMeters
         };
 
         bool ownBoxDanger = situation.Danger01 >= 0.80f;
-        if (situation.Evidence.Touchline01 >= 0.55f ||
-            (situation.Turnover != TurnoverResponse.Retreat &&
-             (situation.Evidence.Touchline01 >= 0.40f || (ownBoxDanger && situation.HasCoverBehind))))
+        bool insideOwnBox = situation.Danger01 >= 0.83f;
+        if (situation.Turnover == TurnoverResponse.Retreat)
         {
-            standoff = MathF.Min(standoff, 1.55f);
+            if (insideOwnBox)
+                standoff = MathF.Min(standoff, 1.85f);
+            if (situation.Evidence.Touchline01 >= 0.55f)
+                standoff = MathF.Min(standoff, situation.HasCoverBehind ? 1.05f : 1.35f);
+        }
+        else
+        {
+            if (ownBoxDanger && situation.HasCoverBehind)
+                standoff = MathF.Min(standoff, PressStandoffMeters);
+            if (insideOwnBox)
+                standoff = MathF.Min(standoff, 0.95f);
+
+            if (situation.Evidence.Touchline01 >= 0.55f)
+                standoff = MathF.Min(standoff, situation.HasCoverBehind ? 1.05f : 1.35f);
+            else if (situation.Evidence.Touchline01 >= 0.40f)
+                standoff = MathF.Min(standoff, 1.55f);
         }
 
         return standoff;
@@ -1233,10 +1275,14 @@ public static class PressPolicy
             return false;
 
         Vector2 ballXZ = new(obs.PerceivedBallPosition.X, obs.PerceivedBallPosition.Z);
-        if (Vector2.Distance(selfXZ, ballXZ) <= obs.SelfAttributes.ReachRadius * 1.65f)
+        float closeRangeExit = situation.HasCoverBehind
+            ? MathF.Max(obs.SelfAttributes.ReachRadius * 2.25f, 1.75f)
+            : obs.SelfAttributes.ReachRadius * 1.90f;
+        float distToCarrier = Vector2.Distance(selfXZ, situation.CarrierXZ);
+        if (Vector2.Distance(selfXZ, ballXZ) <= closeRangeExit || distToCarrier <= closeRangeExit)
             return false;
 
-        return Vector2.Distance(selfXZ, situation.CarrierXZ) <= 8.5f;
+        return distToCarrier <= 8.5f;
     }
 
     /// <summary>
@@ -1254,7 +1300,14 @@ public static class PressPolicy
     {
         float containStandoff = situation.HasCoverBehind ? 1.95f : 2.55f;
         Vector2 goalSide = GoalSideXZ(situation.CarrierXZ, obs, pitch);
-        Vector2 lead = situation.CarrierVelocityXZ * 0.35f;
+        // Dampen lateral velocity mirroring modestly so a body feint's sideways sell does not pull
+        // the defender wildly off line, while keeping genuine 1v1 winger feints playable.
+        Vector2 lateralAxis = new(-goalSide.Y, goalSide.X);
+        float goalWardSpeed = Vector2.Dot(situation.CarrierVelocityXZ, goalSide);
+        float lateralSpeed = Vector2.Dot(situation.CarrierVelocityXZ, lateralAxis);
+        Vector2 dampedCarrierVel = goalSide * goalWardSpeed + lateralAxis * (lateralSpeed * 0.78f);
+
+        Vector2 lead = dampedCarrierVel * 0.35f;
         Vector2 insideBias = MathF.Abs(situation.CarrierXZ.Y) >= 10.0f
             ? new Vector2(0f, -MathF.Sign(situation.CarrierXZ.Y) * 0.55f)
             : Vector2.Zero;
@@ -1262,7 +1315,7 @@ public static class PressPolicy
             situation.CarrierXZ + lead + goalSide * containStandoff + insideBias, pitch);
 
         Vector2 positionError = containPointXZ - selfXZ;
-        Vector2 desiredVel = situation.CarrierVelocityXZ + positionError * 2.4f;
+        Vector2 desiredVel = dampedCarrierVel + positionError * 2.4f;
         float desiredSpeed = desiredVel.Length();
         ReachKinematics kinematics = ReachKinematics.FromObservation(obs);
         float jogCap = TimeToReachModel.SpeedCap(kinematics, sprint: false);

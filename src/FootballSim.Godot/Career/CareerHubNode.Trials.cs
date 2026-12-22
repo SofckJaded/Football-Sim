@@ -198,7 +198,8 @@ public partial class CareerHubNode
         {
             TrialVerdict verdict = _session.ResolveTrialMatchViaQuickSim(TrialMatchHalfSeconds);
             _lastMatchSummary = $"{verdict.Headline} — {verdict.Explanation}";
-            _lastEvent = null;
+            GameSession.LastCareerMatchSummary = _lastMatchSummary;
+            _lastEvent = _session.PeekPendingEvent();
             _notice = verdict.OfferEarned
                 ? "Trial passed! Check your Inbox to review the contract offer."
                 : "Trial unsuccessful. Check your Inbox for the coaching report.";

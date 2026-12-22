@@ -136,21 +136,32 @@ public partial class MatchDebugLabels : Control
             float baseY = label.AnchorBelow ? anchor.Y + 4f : anchor.Y - boxH;
             var baseRect = new Rect2(anchor.X - boxW * 0.5f, baseY, boxW, boxH);
 
-            // Compact 5-slot local offset search so colliding tags step slightly aside rather than
-            // building tall vertical stacks in midfield.
+            // Compact 2-ring local offset search (cardinal + diagonal) with minimum-overlap fallback
+            // so clustered role/action tags fan out cleanly rather than stacking directly on top of
+            // each other at kickoff or in crowded box piles.
             Rect2 rect = ClampRect(baseRect, viewport);
             if (Overlaps(rect))
             {
                 float stepY = boxH + 3f;
-                float stepX = boxW * 0.55f + 6f;
+                float stepX = boxW * 0.58f + 6f;
                 ReadOnlySpan<Vector2> offsets =
                 [
                     new Vector2(0f, stepY),
                     new Vector2(0f, -stepY),
                     new Vector2(stepX, 0f),
-                    new Vector2(-stepX, 0f)
+                    new Vector2(-stepX, 0f),
+                    new Vector2(stepX, stepY),
+                    new Vector2(-stepX, stepY),
+                    new Vector2(stepX, -stepY),
+                    new Vector2(-stepX, -stepY),
+                    new Vector2(0f, stepY * 2f),
+                    new Vector2(0f, -stepY * 2f),
+                    new Vector2(stepX * 1.65f, 0f),
+                    new Vector2(-stepX * 1.65f, 0f)
                 ];
 
+                Rect2 bestFallback = rect;
+                float bestOverlapArea = ComputeOverlapArea(rect);
                 for (int i = 0; i < offsets.Length; i++)
                 {
                     Rect2 candidate = ClampRect(
@@ -158,9 +169,20 @@ public partial class MatchDebugLabels : Control
                     if (!Overlaps(candidate))
                     {
                         rect = candidate;
+                        bestOverlapArea = 0f;
                         break;
                     }
+
+                    float overlapArea = ComputeOverlapArea(candidate);
+                    if (overlapArea < bestOverlapArea)
+                    {
+                        bestOverlapArea = overlapArea;
+                        bestFallback = candidate;
+                    }
                 }
+
+                if (bestOverlapArea > 0f)
+                    rect = bestFallback;
             }
 
             _placed.Add(rect);
@@ -227,5 +249,18 @@ public partial class MatchDebugLabels : Control
         }
 
         return false;
+    }
+
+    private float ComputeOverlapArea(Rect2 rect)
+    {
+        float total = 0f;
+        for (int index = 0; index < _placed.Count; index++)
+        {
+            Rect2 inter = _placed[index].Intersection(rect);
+            if (inter.Size.X > 0f && inter.Size.Y > 0f)
+                total += inter.Size.X * inter.Size.Y;
+        }
+
+        return total;
     }
 }

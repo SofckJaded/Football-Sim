@@ -96,7 +96,26 @@ public sealed class DefensePhase6Tests
         Assert.True(controller.LastShot.IsOnTarget, controller.LastShot.Describe());
         Assert.True(controller.LastShot.CanSave, controller.LastShot.Describe());
         Assert.Equal(GoalkeeperState.Saving, controller.State);
-        Assert.True(cmd.RequestKeeperDive, "angled saveable shot must trigger a dive request");
+        // At ~11.3 m out (14 m/s, ~0.75 s to intercept), a 0.55 s dive would expire before arrival,
+        // so the keeper tracks the intercept on foot first instead of diving prematurely.
+        Assert.False(cmd.RequestKeeperDive, "angled 14 m/s shot ~0.75 s out must track on foot before diving");
+
+        // Once the same 45 deg 14 m/s shot closes into the dive launch window (~0.40 s to intercept),
+        // the keeper launches the dive.
+        Vector3 closerOrigin = shotOrigin + dir * 4.5f;
+        var closerBall = new BallState
+        {
+            Position = closerOrigin,
+            PreviousPosition = closerOrigin - dir * (14f / 60f),
+            Velocity = dir * 14f,
+            LastTouchedByTeam = TeamId.Away,
+            LastTouchedByPlayerId = 209
+        };
+        FootballerCommand diveCmd = controller.Decide(ObserveKeeper(keeper, closerBall), 1f / 60f);
+
+        Assert.True(controller.LastShot.CanSave, controller.LastShot.Describe());
+        Assert.Equal(GoalkeeperState.Saving, controller.State);
+        Assert.True(diveCmd.RequestKeeperDive, "angled saveable shot inside the dive window must trigger a dive request");
     }
 
     [Fact]

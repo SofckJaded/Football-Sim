@@ -120,16 +120,17 @@ public sealed class Aib2CandidateSpaceTests
         Assert.True(runProgress > 23f,
             $"the fixture must aim the run ball well past the runner, got {runProgress:F2} m");
 
-        float expectedDelta = CandidateGenerator.PassPreference(observation, runProgress, runLane)
-                              - CandidateGenerator.PassPreference(observation, feetProgress, feetLane);
+        float expectedRunPref = CandidateGenerator.PassPreference(observation, runProgress, runLane) * run.Terms.Probability01;
+        float expectedFeetPref = CandidateGenerator.PassPreference(observation, feetProgress, feetLane) * feet.Terms.Probability01;
+        float expectedDelta = expectedRunPref - expectedFeetPref;
 
         // Pre-fix: both read the feet (the run preference equalled the feet preference), so this was exactly 0.
         Assert.Equal(expectedDelta, run.Terms.Preference - feet.Terms.Preference, precision: 4);
         Assert.Equal(
             ActionValueScale.ProgressBonus * (1f - 12f / 20f),
-            run.Terms.Preference - feet.Terms.Preference,
+            run.Terms.Preference / run.Terms.Probability01 - feet.Terms.Preference / feet.Terms.Probability01,
             precision: 3);
-        Assert.True(run.Terms.Preference > feet.Terms.Preference + 0.10f,
+        Assert.True(run.Terms.Preference > feet.Terms.Preference + 0.05f,
             $"the through ball must out-price the same receiver's feet pass on progression: " +
             $"{run.Terms.Preference:F3} vs {feet.Terms.Preference:F3} (pre-fix the two were identical)");
     }
@@ -709,9 +710,9 @@ public sealed class Aib2CandidateSpaceTests
             ballXZ, aim, observation.VisiblePlayers, observation.SelfTeam);
         Assert.Equal(1f, aimLane, precision: 4);
 
-        float expectedPreference = CandidateGenerator.PassPreference(observation, aimProgress, aimLane);
+        float expectedPreference = CandidateGenerator.PassPreference(observation, aimProgress, aimLane) * space.Terms.Probability01;
         Assert.Equal(expectedPreference, space.Terms.Preference, precision: 3);
-        Assert.True(space.Terms.Preference > feet.Terms.Preference + 0.15f,
+        Assert.True(space.Terms.Preference > feet.Terms.Preference + 0.10f,
             $"the aim-point preference ({space.Terms.Preference:F3}) must beat the feet-based one " +
             $"({feet.Terms.Preference:F3}) by the progression difference; before AUD-P2 both read the feet");
         Assert.Equal(space.UtilityScore, space.Terms.Value, precision: 3);

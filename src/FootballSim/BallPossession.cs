@@ -211,9 +211,9 @@ public sealed class BallResponderElection
 {
     private const float RetainMarginSeconds = 0.35f;
     private const float TrapRetainMarginSeconds = 0.45f;
-    private const float BeatenDefenderPenaltySeconds = 0.55f;
+    private const float BeatenDefenderPenaltySeconds = 0.65f;
     private const float BeatenBallSideThresholdMeters = 0.6f;
-    private const float GoalSideHandoffRangeMeters = 6.0f;
+    private const float GoalSideHandoffRangeMeters = 6.5f;
 
     /// <summary>Ball pace below which the ball is treated as a stationary point to run at.</summary>
     private const float MovingBallSpeed = 0.75f;
@@ -267,7 +267,9 @@ public sealed class BallResponderElection
         TeamFormation? formation)
     {
         // The team that controls the ball needs support shape, not a chaser.
-        if (possession.IsControlledBy(team))
+        // Law 12: when a goalkeeper holds the ball in his hands, neither team elects a ball chaser —
+        // opponents must respect the keeper's release instead of sprinting into him and spamming tackles.
+        if (possession.IsControlledBy(team) || possession.State == BallControlState.KeeperHeld)
             return null;
 
         // A pass in flight: the planned receiver goes for it. A human receiver is left alone —
@@ -422,11 +424,18 @@ public sealed class BallResponderElection
                     out bool incumbentIsLeashedBackLine);
 
                 bool waiveForGoalSideHandoff = false;
-                if (defendingCarrier && incumbentBallSide && !bestIsLeashedBackLine && bestPlayer is not null)
+                if (defendingCarrier && incumbentBallSide && bestPlayer is not null)
                 {
                     Vector2 bestXZ = new(bestPlayer.Position.X, bestPlayer.Position.Z);
-                    waiveForGoalSideHandoff = Vector2.Dot(bestXZ - carrierXZ, toOwnGoal) > 0f &&
-                                              Vector2.Distance(bestXZ, carrierXZ) <= GoalSideHandoffRangeMeters;
+                    float bestDistToCarrier = Vector2.Distance(bestXZ, carrierXZ);
+                    bool bestCanTakeHandoff = !bestIsLeashedBackLine ||
+                                              (bestPlayer.Role == TacticalRole.CenterBack &&
+                                               !hasGoalSideNonCb &&
+                                               carrierXZ.X * attackDirX <= -14.0f &&
+                                               bestDistToCarrier <= 6.5f);
+                    waiveForGoalSideHandoff = bestCanTakeHandoff &&
+                                              Vector2.Dot(bestXZ - carrierXZ, toOwnGoal) > 0f &&
+                                              bestDistToCarrier <= GoalSideHandoffRangeMeters;
                 }
 
                 bool waiveForBackLineReturn = applyLineLeash &&
@@ -487,12 +496,15 @@ public sealed class BallResponderElection
         {
             // Waive leash on breakaways (no non-CB within 18 m), inside CB's own line zone or own box,
             // when carrier dribbles right into CB's feet with no non-CB within 5 m, or when every nearby
-            // non-CB was beaten ball-side and the goal-side CB is closing inside 5.5 m near his line or deep own half.
+            // non-CB was beaten ball-side and the goal-side CB is the one defender who can close down a
+            // deep-half breakaway or 1v1 before the box.
             bool cbGoalSide = Vector2.Dot(playerXZ - contestXZ, contestToGoal) > 0f;
             if (!hasNonCbWithinPressRange ||
                 insideOwnPenaltyBox ||
                 (ballProj <= lineCeiling + 3.0f && ballProj <= -14.0f) ||
                 (distToCarrier <= 3.0f && !hasNonCbWithin5m) ||
+                (!hasGoalSideNonCb && cbGoalSide && distToCarrier <= 6.5f && ballProj <= -14.0f) ||
+                (!hasGoalSideNonCb && cbGoalSide && distToCarrier <= 11.0f && ballProj <= -18.0f) ||
                 (!hasGoalSideNonCb && cbGoalSide && distToCarrier <= 5.5f &&
                  (ballProj <= lineCeiling + 4.5f || ballProj <= -22.0f)) ||
                 (!hasGoalSideNonCb && distToCarrier <= 5.0f && aheadOfAnchor <= 5.0f))

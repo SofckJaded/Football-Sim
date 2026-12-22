@@ -298,6 +298,18 @@ public static class GoalkeeperDecisionModel
     /// <summary>How long before the goal line a shot stops being a dive and becomes "too late", in seconds.</summary>
     public const float ShotHorizonSeconds = 1.15f;
 
+    /// <summary>
+    /// Planar offset beyond standing reach at which a shot save transitions from footwork to a dive, in metres.
+    /// </summary>
+    public const float DiveMinLateralOffsetMeters = 0.85f;
+
+    /// <summary>
+    /// Safety lead added to ballistic dive travel time when deciding whether to launch now, in seconds.
+    /// Absorbs the 1/15 s trajectory sampling step and lets glove reach extend before contact while capping
+    /// overshoot well inside diving contact reach.
+    /// </summary>
+    public const float DiveLaunchLeadMarginSeconds = 0.12f;
+
     /// <summary>How far outside the posts a ball still counts as a shot on target, in metres.</summary>
     public const float GoalMouthSlackMeters = 0.6f;
 
@@ -655,6 +667,33 @@ public static class GoalkeeperDecisionModel
             requestingTackle: false,
             receivingOrDribbling: true);
         return launch + reach;
+    }
+
+    /// <summary>
+    /// Whether the keeper should launch the ballistic dive <b>on this tick</b> rather than stepping/shuffling
+    /// across on his feet first.
+    ///
+    /// A dive lasts only <see cref="BallContactRules.KeeperDiveSeconds"/> (0.55 s) at a fixed ballistic launch
+    /// speed. Launching earlier than the dive can stay airborne (or far earlier than needed for a short lateral
+    /// offset) puts the keeper on the grass or sliding past the ball before it arrives. Before this window opens,
+    /// the keeper tracks the interception point on his feet in <c>GoalkeeperState.Saving</c>.
+    /// </summary>
+    public static bool ShouldLaunchDive(
+        in FootballerObservation obs,
+        in GoalkeeperShot shot,
+        float lateralOffsetMeters)
+    {
+        if (!shot.IsOnTarget || !shot.CanSave) return false;
+        if (!float.IsFinite(lateralOffsetMeters) || lateralOffsetMeters <= DiveMinLateralOffsetMeters) return false;
+        if (!float.IsFinite(shot.InterceptSeconds) || shot.InterceptSeconds < 0f) return false;
+
+        float travelSeconds = BallContactRules.KeeperDiveTimeForDistance(
+            obs.SelfAttributes.GoalkeepingReflex01,
+            lateralOffsetMeters);
+        float launchWindowSeconds = MathF.Min(
+            BallContactRules.KeeperDiveSeconds,
+            travelSeconds + DiveLaunchLeadMarginSeconds);
+        return shot.InterceptSeconds <= launchWindowSeconds;
     }
 
     /// <summary>

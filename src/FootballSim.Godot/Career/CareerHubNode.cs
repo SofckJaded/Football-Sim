@@ -79,8 +79,44 @@ public partial class CareerHubNode : Control
 
         _session = career;
         _divisionTier = Math.Clamp(_session.HumanClub?.Tier ?? 6, 1, 6);
+        _lastEvent = ResolveInitialEvent();
+        ApplyEventTabRouting(_lastEvent, autosaveOnRollover: false);
         BuildShell();
         Refresh();
+    }
+
+    private CareerAdvanceResult? ResolveInitialEvent()
+    {
+        CareerAdvanceResult? carried = GameSession.LastCareerAdvanceEvent;
+        GameSession.LastCareerAdvanceEvent = null;
+
+        if (carried is not null && carried.Date == _session.Date &&
+            carried.Kind is CareerEventKind.SeasonRolledOver or CareerEventKind.CareerOver or CareerEventKind.NeedsClub)
+        {
+            return carried;
+        }
+
+        return _session.PeekPendingEvent()
+            ?? (carried is not null && carried.Date == _session.Date ? carried : null);
+    }
+
+    private void ApplyEventTabRouting(CareerAdvanceResult? ev, bool autosaveOnRollover)
+    {
+        if (ev is null) return;
+
+        if (ev.Kind == CareerEventKind.InboxAction && ev.Message is { } message)
+        {
+            _selectedMessageId = message.Id;
+            _tab = Tab.Inbox;
+        }
+        else if (ev.Kind == CareerEventKind.SeasonRolledOver)
+        {
+            if (autosaveOnRollover) Autosave();
+        }
+        else if (ev.Kind is CareerEventKind.HumanMatchday or CareerEventKind.TrialMatchday)
+        {
+            _tab = Tab.Overview;
+        }
     }
 
     public override void _ExitTree()
@@ -468,9 +504,11 @@ public partial class CareerHubNode : Control
 
     private void BuildMatchdayHeroCard(VBoxContainer parent)
     {
-        bool hasFixture = _session.HumanFixturesThisWeek().Count > 0 &&
+        bool isPostMatch = _session.HasUnfinishedMatchday;
+        bool hasFixture = !isPostMatch &&
+                          _session.HumanFixturesThisWeek().Count > 0 &&
                           _session.HumanPlayer.IsAvailableForSelection;
-        bool awaitingMatch = _lastEvent?.Kind == CareerEventKind.HumanMatchday;
+        bool awaitingMatch = !isPostMatch && _lastEvent?.Kind == CareerEventKind.HumanMatchday;
         WorldFixture? next = _session.NextFixture();
 
         var hero = new LiquidGlassPanel
@@ -502,9 +540,22 @@ public partial class CareerHubNode : Control
         var topRow = CareerUi.Row(stack, separation: 8);
         topRow.Alignment = BoxContainer.AlignmentMode.Begin;
 
-        var kicker = new Label { Text = awaitingMatch ? "MATCHDAY READY" : "NEXT FIXTURE" };
+        var kicker = new Label
+        {
+            Text = awaitingMatch
+                ? "MATCHDAY READY"
+                : isPostMatch
+                    ? "POST-MATCH RECOVERY"
+                    : "NEXT FIXTURE"
+        };
         UiTheme.ApplyDisplayFont(kicker, 14);
-        kicker.AddThemeColorOverride("font_color", awaitingMatch ? UiPalette.AccentPrimary : UiPalette.TextSecondary);
+        kicker.AddThemeColorOverride(
+            "font_color",
+            awaitingMatch
+                ? UiPalette.AccentPrimary
+                : isPostMatch
+                    ? UiPalette.AccentGold
+                    : UiPalette.TextSecondary);
         topRow.AddChild(kicker);
 
         topRow.AddChild(new Control { SizeFlagsHorizontal = SizeFlags.ExpandFill });
@@ -512,7 +563,7 @@ public partial class CareerHubNode : Control
         if (next is not null)
         {
             topRow.AddChild(CareerUi.MakePill(
-                $"WEEK {next.Week}",
+                isPostMatch ? $"NEXT: WEEK {next.Week}" : $"WEEK {next.Week}",
                 UiPalette.TextPrimary,
                 UiPalette.SurfacePressed,
                 UiPalette.BorderStrong,
@@ -612,6 +663,7 @@ public partial class CareerHubNode : Control
             AdvanceWeek,
             awaitingMatch && hasFixture ? CareerButtonStyle.Secondary : CareerButtonStyle.Primary,
             iconName: "calendar",
+            enabled: !(awaitingMatch && hasFixture),
             minHeight: 42f);
 
         CareerUi.MakeButton(
@@ -632,11 +684,13 @@ public partial class CareerHubNode : Control
             enabled: awaitingMatch && hasFixture,
             minHeight: 42f);
 
-        string helperText = hasFixture && !awaitingMatch
-            ? "Advance the calendar until the clock stops on your matchday, then Play or Sim."
+        string helperText = isPostMatch
+            ? "Matchday complete — check your stats, condition, or training focus, then Advance Week to train, recover, and move to the next fixture."
             : awaitingMatch
                 ? "Play Match launches the 3D match engine; Sim Match resolves the fixture immediately."
-                : string.Empty;
+                : hasFixture
+                    ? "Advance the calendar until the clock stops on your matchday, then Play or Sim."
+                    : "Advance the calendar to train, recover condition, and move toward your next event.";
         if (!string.IsNullOrEmpty(helperText))
         {
             CareerUi.BodyText(stack, helperText, 12, UiPalette.TextMuted);
@@ -788,17 +842,25 @@ public partial class CareerHubNode : Control
         }
     }
 
-    private string DescribeLastEvent() => _lastEvent switch
+    private string DescribeLastEvent()
     {
-        { Kind: CareerEventKind.HumanMatchday } result => $"Your matchday: {result.Fixture}.",
-        { Kind: CareerEventKind.TrialMatchday } result => $"Trial scrimmage scheduled at {result.TrialClubName}.",
-        { Kind: CareerEventKind.InboxAction } result => $"An inbox message needs an answer: {result.Message?.Subject}.",
-        { Kind: CareerEventKind.NeedsClub } => "You are unattached: train solo, check the Free Agent Board, or advance.",
-        { Kind: CareerEventKind.SeasonRolledOver } result =>
-            $"Season {result.SeasonSummary?.Season} is complete — the world has rolled over into Season {_session.Season}.",
-        { Kind: CareerEventKind.CareerOver } => "Your career is over.",
-        _ => "Ready. Advance the calendar when you are."
-    };
+        if (_session.HasUnfinishedMatchday)
+        {
+            return "Matchday complete — adjust your training focus or check your inbox, then click Advance Week to train and recover.";
+        }
+
+        return _lastEvent switch
+        {
+            { Kind: CareerEventKind.HumanMatchday } result => $"Your matchday: {result.Fixture}.",
+            { Kind: CareerEventKind.TrialMatchday } result => $"Trial scrimmage scheduled at {result.TrialClubName}.",
+            { Kind: CareerEventKind.InboxAction } result => $"An inbox message needs an answer: {result.Message?.Subject}.",
+            { Kind: CareerEventKind.NeedsClub } => "You are unattached: train solo, check the Free Agent Board, or advance.",
+            { Kind: CareerEventKind.SeasonRolledOver } result =>
+                $"Season {result.SeasonSummary?.Season} is complete — the world has rolled over into Season {_session.Season}.",
+            { Kind: CareerEventKind.CareerOver } => "Your career is over.",
+            _ => "Ready. Advance the calendar when you are."
+        };
+    }
 
     // ---------------------------------------------------------------------------------------------
     // Tab 2: My Player & Career History.
@@ -1639,20 +1701,7 @@ public partial class CareerHubNode : Control
         {
             _lastEvent = _session.AdvanceToNextEventOrMatchday();
             _notice = string.Empty;
-            if (_lastEvent.Kind == CareerEventKind.InboxAction && _lastEvent.Message is { } message)
-            {
-                _selectedMessageId = message.Id;
-                _tab = Tab.Inbox;
-            }
-            else if (_lastEvent.Kind == CareerEventKind.SeasonRolledOver)
-            {
-                Autosave();
-            }
-            else if (_lastEvent.Kind is CareerEventKind.HumanMatchday or CareerEventKind.TrialMatchday)
-            {
-                _tab = Tab.Overview;
-            }
-
+            ApplyEventTabRouting(_lastEvent, autosaveOnRollover: true);
             Refresh();
         }
         catch (Exception exception) when (exception is InvalidOperationException or ArgumentException)
@@ -1670,7 +1719,9 @@ public partial class CareerHubNode : Control
             _lastMatchSummary = results.Count == 0
                 ? string.Empty
                 : "Simulated: " + string.Join(" | ", results.Select(result => result.ToString()));
-            _lastEvent = _session.AdvanceToNextEventOrMatchday();
+            GameSession.LastCareerMatchSummary = _lastMatchSummary;
+            _session.ApplyMatchdayResults();
+            _lastEvent = null;
             _tab = Tab.Overview;
             Autosave();
             Refresh();
@@ -1843,7 +1894,7 @@ public partial class CareerHubNode : Control
         _notice = answered
             ? (accept ? "Offer accepted." : "Offer declined.")
             : "That offer can no longer be answered.";
-        if (answered) _lastEvent = null;
+        if (answered) _lastEvent = _session.PeekPendingEvent();
         Autosave();
         Refresh();
     }

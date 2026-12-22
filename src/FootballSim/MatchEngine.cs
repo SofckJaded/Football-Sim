@@ -469,6 +469,7 @@ public sealed class MatchSimulationEngine
                     attributes = WithPreferredFoot(attributes, foot);
                 }
 
+                float initStamina = Math.Clamp(spec?.InitialStamina01 ?? 1.0f, 0.05f, 1.0f);
                 var player = new FootballerState
                 {
                     Id = playerId,
@@ -478,7 +479,8 @@ public sealed class MatchSimulationEngine
                     Archetype = archetype,
                     Attributes = attributes,
                     Tendencies = spec?.Tendencies ?? PlayerTendencyProfile.For(role, archetype),
-                    Stamina01 = spec?.InitialStamina01 ?? 1.0f
+                    Stamina01 = initStamina,
+                    MaxStamina01 = initStamina
                 };
 
                 // Audit F22: the squad is public state, so its attributes are validated once here
@@ -568,6 +570,7 @@ public sealed class MatchSimulationEngine
                 Velocity = spec.Velocity,
                 FacingXZ = spec.FacingXZ,
                 Stamina01 = spec.Stamina01,
+                MaxStamina01 = Math.Clamp(spec.Stamina01, 0.05f, 1.0f),
                 TacticalAnchor = spec.Position,
                 IsSubstitutedOrInjured = !spec.IsActiveOnPitch,
 
@@ -760,10 +763,16 @@ public sealed class MatchSimulationEngine
         {
             BallContactAttempt attempt = attempts[i];
             if (attempt.Executed || !attempt.WantedContact) continue;
-            if (_controllers.TryGetValue(attempt.PlayerId, out IFootballerController? controller) &&
-                controller is HumanInputController human)
+            if (_controllers.TryGetValue(attempt.PlayerId, out IFootballerController? controller))
             {
-                human.AcknowledgeContactAttempt(attempt);
+                if (controller is HumanInputController human)
+                {
+                    human.AcknowledgeContactAttempt(attempt);
+                }
+                else if (controller is TacticalUtilityAiController ai)
+                {
+                    ai.AcknowledgeContactAttempt(attempt);
+                }
             }
         }
     }
@@ -1312,6 +1321,10 @@ public sealed class MatchSimulationEngine
     private void StepTransitionJogLocomotion(float dt, in RestartExecutionContext restartCtx)
     {
         int? humanId = LockedHumanController?.LockedPlayerId;
+        float homeDirX = _rulesEngine.GetHomeAttackDirectionX();
+        RestartKind activeRestart = _rulesEngine.ActiveRestart;
+        TeamId restartTeam = _rulesEngine.RestartTeam;
+        Vector3 restartSpot = _rulesEngine.RestartSpot;
 
         for (int i = 0; i < _players.Count; i++)
         {
@@ -1322,23 +1335,75 @@ public sealed class MatchSimulationEngine
             if (humanId == p.Id && LockedHumanController is not null)
             {
                 p.LastCommand = LockedHumanController.DecideStoppageJog(
-                    p, _rulesEngine.SubPhase, _rulesEngine.ActiveRestart, _rulesEngine.RestartTeam,
-                    _rulesEngine.RestartSpot, _rulesEngine.CanSkipCurrentStoppage,
+                    p, _rulesEngine.SubPhase, activeRestart, restartTeam,
+                    restartSpot, _rulesEngine.CanSkipCurrentStoppage,
                     _rulesEngine.DesignatedSetPieceTakerId == p.Id, dt);
                 continue;
             }
 
             if (_rulesEngine.TryGetStoppageAnchor(p.Id, out Vector3 anchor))
             {
-                Vector2 toAnchor = new(anchor.X - p.Position.X, anchor.Z - p.Position.Z);
-                float dist = toAnchor.Length();
                 bool isTaker = _rulesEngine.DesignatedSetPieceTakerId == p.Id;
+                bool isOpponent = p.Team != restartTeam;
+                bool encroaching = isOpponent &&
+                                   !isTaker &&
+                                   MatchRulesEngine.IsPlayerEncroaching(
+                                       p, activeRestart, restartTeam, restartSpot,
+                                       _rulesEngine.DesignatedSetPieceTakerId, homeDirX, _pitch);
+
+                Vector2 steerTargetXZ = new(anchor.X, anchor.Z);
+                if (encroaching)
+                {
+                    // Push encroaching opponents straight out of the illegal zone (9.15 m circle on
+                    // free kicks/corners, or penalty area on goal kicks) at sprint speed so they never
+                    // linger 2-4 m from the ball or cut across the 6-yard box during setup.
+                    Vector3 legalExit = MatchRulesEngine.ClampToLegalStoppagePosition(
+                        p.Position, p.Team, p.Role, p.Id,
+                        activeRestart, restartTeam, restartSpot,
+                        _rulesEngine.DesignatedSetPieceTakerId, homeDirX, _pitch);
+                    if (activeRestart == RestartKind.GoalKick)
+                    {
+                        steerTargetXZ = new Vector2(legalExit.X, legalExit.Z);
+                    }
+                    else
+                    {
+                        Vector2 exitDir = SimMath.SafeNormalize(
+                            new Vector2(legalExit.X - p.Position.X, legalExit.Z - p.Position.Z),
+                            new Vector2(anchor.X - p.Position.X, anchor.Z - p.Position.Z));
+                        Vector2 anchorDir = SimMath.SafeNormalize(
+                            new Vector2(anchor.X - p.Position.X, anchor.Z - p.Position.Z),
+                            exitDir);
+                        Vector2 blend = SimMath.SafeNormalize(exitDir * 0.72f + anchorDir * 0.28f, exitDir);
+                        steerTargetXZ = new Vector2(p.Position.X + blend.X * 6.0f, p.Position.Z + blend.Y * 6.0f);
+                    }
+                }
+                else if (isOpponent && activeRestart == RestartKind.GoalKick)
+                {
+                    // Prevent an opponent outside the box from cutting through the 6-yard/penalty box
+                    // when their anchor lies across the opposite side of the restarting goal area.
+                    float restartOwnGoalX = restartTeam == TeamId.Home
+                        ? -homeDirX * _pitch.HalfLength
+                        : homeDirX * _pitch.HalfLength;
+                    float outwardSign = restartOwnGoalX >= 0f ? -1f : 1f;
+                    float boxFrontX = restartOwnGoalX + outwardSign * (_pitch.PenaltyAreaLength + 1.0f);
+                    float halfBoxW = _pitch.PenaltyAreaWidth * 0.5f + 0.8f;
+                    float midX = 0.5f * (p.Position.X + anchor.X);
+                    float midZ = 0.5f * (p.Position.Z + anchor.Z);
+                    if (MathF.Abs(midX - restartOwnGoalX) < _pitch.PenaltyAreaLength + 0.5f &&
+                        MathF.Abs(midZ) < halfBoxW)
+                    {
+                        steerTargetXZ = new Vector2(boxFrontX, anchor.Z);
+                    }
+                }
+
+                Vector2 toTarget = new(steerTargetXZ.X - p.Position.X, steerTargetXZ.Y - p.Position.Z);
+                float dist = toTarget.Length();
 
                 if (dist > 0.25f)
                 {
-                    Vector2 moveDir = toAnchor / dist;
-                    float throttle = dist > 2.0f ? 1.0f : Math.Clamp(dist / 2.0f, 0.30f, 1.0f);
-                    bool sprint = (isTaker && dist > 3.0f) || dist > 8.0f;
+                    Vector2 moveDir = toTarget / dist;
+                    float throttle = encroaching || dist > 2.0f ? 1.0f : Math.Clamp(dist / 2.0f, 0.30f, 1.0f);
+                    bool sprint = encroaching || (isTaker && dist > 3.0f) || dist > 8.0f;
                     p.LastCommand = new FootballerCommand(
                         moveDir * throttle, moveDir, sprint, false, false, false, false, Vector3.Zero,
                         KickIntentType.None, Vector3.Zero, 0f, 0f);
@@ -1348,7 +1413,7 @@ public sealed class MatchSimulationEngine
                     Vector2 facing = isTaker
                         ? _rulesEngine.TakerSetupFacingXZ
                         : SimMath.SafeNormalize(
-                            new Vector2(_rulesEngine.RestartSpot.X - p.Position.X, _rulesEngine.RestartSpot.Z - p.Position.Z),
+                            new Vector2(restartSpot.X - p.Position.X, restartSpot.Z - p.Position.Z),
                             p.FacingXZ);
                     p.LastCommand = new FootballerCommand(
                         Vector2.Zero, facing, false, false, false, false, false, Vector3.Zero,
@@ -1424,7 +1489,7 @@ public sealed class MatchSimulationEngine
             outgoing.Velocity = Vector3.Zero;
             outgoing.ControlQuality01 = 0f;
             _inactivePlayerIds.Add(outgoing.Id);
-            PlayerStats.MarkSubstitutedOut(outgoing.Id, outgoing.Stamina01, matchMinute);
+            PlayerStats.MarkSubstitutedOut(outgoing.Id, outgoing.MaxStamina01, matchMinute);
 
             if (_controllers.TryGetValue(outgoing.Id, out IFootballerController? outgoingCtrl) &&
                 outgoingCtrl is IAiStateResettable outgoingReset)
@@ -1459,7 +1524,8 @@ public sealed class MatchSimulationEngine
                 Velocity = Vector3.Zero,
                 FacingXZ = outgoing.FacingXZ,
                 TacticalAnchor = outgoing.TacticalAnchor,
-                Stamina01 = Math.Clamp(spec.InitialStamina01, 0.05f, 1.0f)
+                Stamina01 = Math.Clamp(spec.InitialStamina01, 0.05f, 1.0f),
+                MaxStamina01 = Math.Clamp(spec.InitialStamina01, 0.05f, 1.0f)
             };
 
             _players.Add(incoming);

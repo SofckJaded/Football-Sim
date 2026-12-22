@@ -412,7 +412,8 @@ public sealed partial class FootballerExecutionSystem
                         exposurePenalty = 0.14f;
                 }
 
-                float closeControlBonus = controlledCarrier.LastCommand.DribbleIntent.Kind == DribbleKind.CloseControl &&
+                float closeControlBonus = controlledCarrier.FeintPhase == DribbleFeintPhase.None &&
+                                          controlledCarrier.LastCommand.DribbleIntent.Kind == DribbleKind.CloseControl &&
                                           !controlledCarrier.LastCommand.ShieldBall
                     ? 0.10f
                     : 0f;
@@ -457,17 +458,28 @@ public sealed partial class FootballerExecutionSystem
                 if (margin < -0.06f)
                 {
                     // Outcome 3: Missed Lunge — carrier keeps control cleanly; tackler pays a 0.38 s lunge recovery.
+                    // Evaluate fouls both for rear-clipping lunges and for decisively beaten late side/body lunges
+                    // where the tackler misses the ball at speed inside body-contact distance.
                     float tacklerSpeed = bestChallenger.Velocity.Length();
-                    if (facingApproachDot < -0.35f &&
-                        effectiveApproachDot < 0f &&
-                        tacklerSpeed > 5.5f &&
-                        Vector3.Distance(bestChallenger.Position, controlledCarrier.Position) < 1.35f)
+                    float bodyDist = Vector3.Distance(bestChallenger.Position, controlledCarrier.Position);
+                    bool rearClipLunge = facingApproachDot < -0.35f &&
+                                         effectiveApproachDot < 0f &&
+                                         tacklerSpeed > 4.2f;
+                    bool lateBeatenLunge = margin < -0.14f &&
+                                           effectiveApproachDot < 0.35f &&
+                                           tacklerSpeed > 3.8f;
+                    if (bodyDist < 1.35f && (rearClipLunge || lateBeatenLunge))
                     {
                         float tackleTechniqueScale = 1.20f - 0.25f * bestChallenger.Attributes.Tackling01;
-                        float severity = (tacklerSpeed / 8.5f)
-                                         * (1.05f - bestChallenger.ControlQuality01)
-                                         * tackleTechniqueScale
-                                         * rearClipSeverityScale;
+                        float severity = rearClipLunge
+                            ? (tacklerSpeed / 8.0f)
+                              * (1.05f - bestChallenger.ControlQuality01)
+                              * tackleTechniqueScale
+                              * rearClipSeverityScale
+                            : (tacklerSpeed / 7.2f)
+                              * (1.0f - bestChallenger.ControlQuality01 * 0.60f)
+                              * tackleTechniqueScale
+                              * (0.95f + Math.Clamp(-margin, 0f, 0.35f));
                         if (onTackleContactCallback?.Invoke(bestChallenger.Id, controlledCarrier.Id, controlledCarrier.Position, severity) == true)
                         {
                             ResolveProvisionalAttempts(ContactRejectionReason.RestartTriggered);
@@ -572,9 +584,19 @@ public sealed partial class FootballerExecutionSystem
         Vector2 tackleDir = SimMath.SafeNormalize(ballXZ - tacklerXZ, tackler.FacingXZ);
         Vector2 lateral = new(-tackleDir.Y, tackleDir.X);
         float sideSign = rng.NextFloat() < 0.5f ? -1f : 1f;
+        // Near touchlines/bylines, a contested lateral spill naturally tends outward when the tackle
+        // already pushes across the ball toward the boundary, producing organic throw-ins and corners.
+        bool nearTouchline = _pitch.HalfWidth - MathF.Abs(ballXZ.Y) <= 5.0f;
+        if (nearTouchline && MathF.Abs(lateral.Y) > 0.35f)
+        {
+            float outwardZ = ballXZ.Y >= 0f ? 1f : -1f;
+            float outwardLateralSign = lateral.Y * outwardZ >= 0f ? 1f : -1f;
+            if (rng.NextFloat() < 0.65f)
+                sideSign = outwardLateralSign;
+        }
         Vector2 spillDir = SimMath.SafeNormalize(tackleDir * 0.45f + lateral * (sideSign * 0.89f), lateral);
 
-        float spillSpeed = rng.NextRange(2.2f, 3.8f);
+        float spillSpeed = rng.NextRange(3.2f, 5.4f);
         float spillY = rng.NextRange(0.20f, 0.55f);
         ball.Velocity = new Vector3(spillDir.X * spillSpeed, spillY, spillDir.Y * spillSpeed);
         ball.AngularVelocity = new Vector3(spillDir.Y * 5f, 0f, -spillDir.X * 5f);
@@ -635,12 +657,18 @@ public sealed partial class FootballerExecutionSystem
         Vector2 awayFromOwnGoal = SimMath.SafeNormalize(ballXZ - ownGoalXZ, new Vector2(defDirX, 0f));
         Vector2 offBody = SimMath.SafeNormalize(ballXZ - playerXZ, player.FacingXZ);
         float lateralSign = ballXZ.Y >= 0f ? 1f : -1f;
-        Vector2 deflectDir = SimMath.SafeNormalize(
-            awayFromOwnGoal * 0.60f + offBody * 0.45f + new Vector2(0f, lateralSign * 0.35f),
-            awayFromOwnGoal);
+        bool glancingWideBlock = MathF.Abs(ballXZ.Y) > 3.5f &&
+                                 MathF.Abs(ballXZ.X - ownGoalXZ.X) <= _pitch.PenaltyAreaLength;
+        Vector2 deflectDir = glancingWideBlock
+            ? SimMath.SafeNormalize(
+                awayFromOwnGoal * 0.25f + offBody * 0.40f + new Vector2(-defDirX * 0.30f, lateralSign * 0.72f),
+                new Vector2(0f, lateralSign))
+            : SimMath.SafeNormalize(
+                awayFromOwnGoal * 0.60f + offBody * 0.45f + new Vector2(0f, lateralSign * 0.35f),
+                awayFromOwnGoal);
 
         float incomingSpeed = new Vector2(ball.Velocity.X, ball.Velocity.Z).Length();
-        float deflectSpeed = Math.Clamp(incomingSpeed * 0.32f, 3.5f, 9.5f);
+        float deflectSpeed = Math.Clamp(incomingSpeed * (glancingWideBlock ? 0.38f : 0.32f), 3.5f, glancingWideBlock ? 11.5f : 9.5f);
         float deflectY = Math.Clamp(ball.Velocity.Y * 0.25f, 0.5f, 3.5f);
 
         ball.Velocity = new Vector3(deflectDir.X * deflectSpeed, deflectY, deflectDir.Y * deflectSpeed);

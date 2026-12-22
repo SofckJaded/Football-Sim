@@ -264,7 +264,9 @@ public sealed class RunCandidateGenerator
         // The adopted run survives only while it is still a legal, live intention under this duty.
         if (_intent is RunIntent claimed) _intent = ApplyClaim(claimed, obsRef, tick);
 
-        if (_intent is RunIntent live && !IsIntentValid(live, obsRef, offsideLineProjX, tick))
+        if (_intent is RunIntent live &&
+            !IsIntentValid(live, obsRef, offsideLineProjX, tick, _pitch.HalfLength, _pitch.PenaltyAreaLength,
+                receivingBall: IsClaimLive(obsRef, tick) || OffsideTactics.IsReleased(obsRef)))
             _intent = null;
 
         // A5.3: once a team-mate has played the ball into the region, the frozen path is the only run on
@@ -626,9 +628,13 @@ public sealed class RunCandidateGenerator
                 meet = new Vector2(attackDirX * runProj, side * BoxLaneMeters);
                 meetRadius = BoxMeetRadiusMeters;
 
-                // A late arrival is timed, not chased: hold at the edge of the box until the window opens.
+                // A late arrival is timed, not chased: hold at the edge of the box until the window opens —
+                // unless the carrier is already in the crossing zone (or a striker is attacking a final-third
+                // ball), where pausing outside the box wastes the delivery window.
+                bool immediateBoxAttack = carrierProj >= halfLength - 22f ||
+                                          (obs.SelfRole == TacticalRole.Striker && carrierProj >= 24f);
                 float holdProj = MathF.Min(maxAttackingProj, halfLength - BoxHoldFromGoalMeters);
-                if (holdProj > selfProj + MinRunGainMeters)
+                if (!immediateBoxAttack && holdProj > selfProj + MinRunGainMeters)
                 {
                     holdXZ = new Vector2(attackDirX * holdProj, side * BoxLaneMeters);
                     holdUntilTick = tick + LateArrivalHoldTicks;
@@ -808,7 +814,10 @@ public sealed class RunCandidateGenerator
         in RunIntent intent,
         in FootballerObservation obs,
         float offsideLineProjX,
-        int tick)
+        int tick,
+        float pitchHalfLength,
+        float penaltyAreaLength,
+        bool receivingBall)
     {
         if (obs.PossessingTeam != obs.SelfTeam) return false;
         if (intent.Duty != obs.TacticalJob) return false;
@@ -822,7 +831,39 @@ public sealed class RunCandidateGenerator
         if (OffsideTactics.IsReleased(obs)) return true;
 
         float meetProj = intent.Path.MeetXZ.X * obs.AttackingDirectionX;
-        return meetProj <= offsideLineProjX - OnsideMarginMeters + OnsideToleranceMeters;
+        if (meetProj > offsideLineProjX - OnsideMarginMeters + OnsideToleranceMeters)
+            return false;
+
+        // ai92: once a runner has already arrived at a completed forward-run MeetXZ without a pass
+        // claimed or released to him, do not hold him frozen at 0 m/s through ArrivalGraceTicks when
+        // open space or a box arrival still lies ahead (prevents forwards standing still outside the box).
+        if (!receivingBall &&
+            !intent.Path.IsHolding(tick) &&
+            tick >= intent.AdoptedTick + 18 &&
+            intent.Kind is RunKind.InBehind or RunKind.Overlap or RunKind.Underlap
+                or RunKind.LateBoxArrival or RunKind.BlindSideArrival)
+        {
+            Vector2 selfXZ = new(obs.SelfPosition.X, obs.SelfPosition.Z);
+            if (Vector2.Distance(selfXZ, intent.Path.MeetXZ) <= 1.5f)
+            {
+                float selfProj = selfXZ.X * obs.AttackingDirectionX;
+                float ballProj = obs.PerceivedBallPosition.X * obs.AttackingDirectionX;
+                float boxEdgeProj = pitchHalfLength - penaltyAreaLength;
+                bool outsideBoxInFinalThird = ballProj >= FinalThirdProjX && selfProj < boxEdgeProj;
+                bool moreSpaceAhead = offsideLineProjX - OnsideMarginMeters > selfProj + MinRunGainMeters + 1.5f;
+                if (intent.Kind is RunKind.InBehind or RunKind.Overlap or RunKind.Underlap)
+                {
+                    if (outsideBoxInFinalThird || moreSpaceAhead)
+                        return false;
+                }
+                else if (outsideBoxInFinalThird && moreSpaceAhead)
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /// <summary>

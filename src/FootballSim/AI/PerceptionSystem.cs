@@ -435,6 +435,7 @@ public sealed class PerceptionSystem
             Trap = trap,
             Routine = restartRoutine,
             Stamina01 = self.Stamina01,
+            MaxStamina01 = self.MaxStamina01,
             AvailableToKick = self.AvailableToKick,
             ControlQuality01 = self.ControlQuality01,
             SelfBalance01 = self.Balance01,

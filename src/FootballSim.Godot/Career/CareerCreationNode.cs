@@ -853,6 +853,8 @@ public partial class CareerCreationNode : Control
             CareerSession session = CareerSession.StartNewCareer(config);
             GameSession.ActiveCareer = session;
             GameSession.PendingCareerMatch = null;
+            GameSession.LastCareerMatchSummary = string.Empty;
+            GameSession.LastCareerAdvanceEvent = null;
             CareerSaveFiles.TryAutosave(session, out _);
             GetTree().ChangeSceneToFile(GameSession.CareerHubScene);
         }

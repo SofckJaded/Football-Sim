@@ -79,6 +79,8 @@ public sealed class FootballerObservation
     public AI.RestartRoutineContext Routine { get; init; } = AI.RestartRoutineContext.None;
 
     public required float Stamina01 { get; init; }
+    /// <summary>Long-term match stamina ceiling (0..1); defaults to 1 for callers that do not set it.</summary>
+    public float MaxStamina01 { get; init; } = 1f;
     public required bool AvailableToKick { get; init; }
     public required float ControlQuality01 { get; init; }
 

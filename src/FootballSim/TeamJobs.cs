@@ -579,6 +579,11 @@ public sealed partial class TeamJobCoordinator : IAiStateResettable
         bool humanPressing = !inPossession &&
                              PressPolicy.IsHumanActivelyPressing(players, team, humanPlayerId, possession, ballXZ);
         int? effectiveCoverPresserId = humanPressing ? humanPlayerId : responderId;
+        int? opponentCarrierId = !inPossession &&
+                                 possession.State == BallControlState.Controlled &&
+                                 possession.PossessionTeam != team
+            ? possession.ControllingPlayerId
+            : null;
 
         DefensiveLineBand previousBand = _lineBands.TryGetValue(team, out DefensiveLineBand existingBand)
             ? existingBand
@@ -720,22 +725,40 @@ public sealed partial class TeamJobCoordinator : IAiStateResettable
                         if (threatInScope)
                         {
                             bool keepMarker = true;
+                            // Never hold a second man-marker on the controlled ball carrier while another
+                            // defender is already pressing him (except tiny 2-opponent synthetic fixtures).
+                            if (opponentCarrierId is int carrierOppId &&
+                                markedId == carrierOppId &&
+                                effectiveCoverPresserId is int activePresserId &&
+                                activePresserId != player.Id &&
+                                opponents.Opponents.Count >= 3)
+                            {
+                                keepMarker = false;
+                            }
                             float markerSlotZ = formation.TryGetWorldAnchor(player.Id, attackDirX, out Vector3 markerWorldSlot)
                                 ? markerWorldSlot.Z
                                 : AnchorOf(player).Z;
-                            if (!RoleDefensiveContract.CanHoldJob(
+                            if (keepMarker && !RoleDefensiveContract.CanHoldJob(
                                     player.Role, TacticalJob.Marker, threat.PositionXZ, markerSlotZ, band, attackDirX, _pitch.HalfLength))
                             {
                                 keepMarker = false;
                             }
-                            else if (player.Role is not (TacticalRole.CenterBack or TacticalRole.FullBack) &&
+                            else if (keepMarker &&
+                                     player.Role == TacticalRole.Winger &&
+                                     threatGoalDistKeep > DefensiveLineModel.OffsideLineOwnBoxEmergencyMeters &&
+                                     MathF.Abs(threat.PositionXZ.Y - markerSlotZ) > 18.0f)
+                            {
+                                keepMarker = false;
+                            }
+                            else if (keepMarker &&
+                                     player.Role is not (TacticalRole.CenterBack or TacticalRole.FullBack) &&
                                      threatGoalDistKeep > DefensiveLineModel.OffsideLineOwnBoxEmergencyMeters &&
                                      Vector2.Distance(new Vector2(player.Position.X, player.Position.Z), threat.PositionXZ) >
                                      RoleDefensiveContract.MaxMarkerHoldSeparation(player.Role))
                             {
                                 keepMarker = false;
                             }
-                            else if (player.Role is TacticalRole.CenterBack or TacticalRole.FullBack)
+                            else if (keepMarker && player.Role is TacticalRole.CenterBack or TacticalRole.FullBack)
                             {
                                 float threatGoalDist = threatGoalDistKeep;
                                 if (threatGoalDist > DefensiveLineModel.OffsideLineOwnBoxEmergencyMeters)
@@ -762,7 +785,7 @@ public sealed partial class TeamJobCoordinator : IAiStateResettable
                             if (keepMarker)
                             {
                                 Vector3 freshMarkerAnchor = MarkerAnchorFor(
-                                    threat.PositionXZ, ownGoalXZ, attackDirX, profile, player, band, ballXZ);
+                                    threat.PositionXZ, threat.VelocityXZ, ownGoalXZ, attackDirX, profile, player, band, ballXZ);
                                 counts[existing.Job] = counts.GetValueOrDefault(existing.Job) + 1;
                                 taken.Add(player.Id);
                                 RefreshKeptAnchor(player.Id, existing, freshMarkerAnchor);
@@ -1080,7 +1103,8 @@ public sealed partial class TeamJobCoordinator : IAiStateResettable
                 }, baseScore: 0.05f);
 
             // A6.3: how many opponents this profile marks man-for-man is a style decision, not a constant.
-            AssignMarkers(team, players, available, counts, taken, opponents, ballXZ, ownGoalXZ, attackDirX, tick, formation, profile, band, trapScreenId);
+            AssignMarkers(team, players, available, counts, taken, opponents, ballXZ, ownGoalXZ, attackDirX, tick,
+                formation, profile, band, trapScreenId, opponentCarrierId, hasActivePresser: effectiveCoverPresserId.HasValue);
 
             // A6.3: the remaining defenders hold one shared depth band — the whole line steps together,
             // each man in his own lane, with the ball-side and far-side exceptions the band allows.

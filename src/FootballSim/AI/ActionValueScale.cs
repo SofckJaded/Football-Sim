@@ -245,6 +245,36 @@ public static class ActionValueScale
     /// </remarks>
     public const float CarryAdvancePathArrivalSeconds = 0.60f;
 
+    /// <summary>
+    /// ai93: maximum preference for carrying forward into an open runway outside
+    /// <see cref="ShotRangeMeters"/>, where <see cref="CarryAdvanceValue"/> is zero and the 4.5 m carry probe
+    /// otherwise earns only ~0.08 of <see cref="ProgressBonus"/> against passes that look 15–25 m ahead.
+    /// Multiplied by <c>(1 - shotRangeRamp01)</c> so it hands off smoothly to <see cref="CarryAdvanceValue"/>
+    /// inside shooting range without double-counting or moving the 16.5–17 m shot/carry crossover.
+    /// </summary>
+    public const float CarryOpenRunwayPreferenceMax = 0.26f;
+
+    /// <summary>
+    /// ai93: additional bounded drive preference when carrying forward into open space in the attacking half
+    /// with a clear outfield lane straight toward goal (breakaway / 1v1 run-in outside shooting range).
+    /// </summary>
+    public const float CarryOpenRunwayBreakawayBonus = 0.12f;
+
+    /// <summary>Clear forward grass distance at which open-runway drive preference begins ramping in, in metres.</summary>
+    public const float CarryOpenRunwayMinMeters = 7.0f;
+
+    /// <summary>Clear forward grass distance at which open-runway drive preference saturates, in metres.</summary>
+    public const float CarryOpenRunwayHorizonMeters = 18.0f;
+
+    /// <summary>Half-width of the forward runway corridor checked for outfield blockers, in metres.</summary>
+    public const float CarryOpenRunwayHalfWidthMeters = 2.4f;
+
+    /// <summary>Attacking-half projection at which open-runway drive preference begins ramping in, in metres.</summary>
+    public const float CarryOpenRunwayAttackingRampStartMeters = 5.0f;
+
+    /// <summary>Attacking-half projection at which open-runway drive preference reaches full strength, in metres.</summary>
+    public const float CarryOpenRunwayAttackingRampEndMeters = 12.0f;
+
     // ---------------------------------------------------------------------------------------------
     // A9.6a — the contact risk a carry has always ignored (rendered-review finding 1).
     //

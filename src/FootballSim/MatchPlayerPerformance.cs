@@ -330,7 +330,7 @@ public sealed class MatchPlayerPerformanceTracker
             if (row is null) continue;
             if (row.MinuteExited.HasValue) continue;
 
-            row.EndingStamina01 = player.Stamina01;
+            row.EndingStamina01 = player.MaxStamina01;
             row.MinutesPlayed = MathF.Max(0f, minutes - row.MinuteEntered);
         }
     }

@@ -308,16 +308,16 @@ public static class ClubKitGenerator
         ClubKitRecipe homeGk = SelectGoalkeeperKit(
             homeClubId,
             homeName,
-            homeOutfield.JerseyPrimary,
-            awayOutfield.JerseyPrimary,
+            homeOutfield,
+            awayOutfield,
             avoidIndex: -1,
             out int homeGkIdx);
 
         ClubKitRecipe awayGk = SelectGoalkeeperKit(
             awayClubId,
             awayName,
-            homeOutfield.JerseyPrimary,
-            awayOutfield.JerseyPrimary,
+            homeOutfield,
+            awayOutfield,
             avoidIndex: homeGkIdx,
             out _);
 
@@ -407,16 +407,21 @@ public static class ClubKitGenerator
     private static ClubKitRecipe SelectGoalkeeperKit(
         int clubId,
         string name,
-        KitRgb homePrimary,
-        KitRgb awayPrimary,
+        ClubKitRecipe homeOutfield,
+        ClubKitRecipe awayOutfield,
         int avoidIndex,
         out int chosenIndex)
     {
+        KitRgb homePrimary = homeOutfield.JerseyPrimary;
+        KitRgb awayPrimary = awayOutfield.JerseyPrimary;
+        bool homeHasVisibleSecondary = homeOutfield.Pattern != KitPattern.Solid;
+        bool awayHasVisibleSecondary = awayOutfield.Pattern != KitPattern.Solid;
+
         ulong h = SplitMix64(HashClubIdentity(clubId, name) ^ 0x474B_4B49_5453_0001UL);
         int start = (int)(h % (ulong)KeeperPalette.Length);
 
         int bestIdx = -1;
-        float bestMinContrast = -1f;
+        float bestScore = float.NegativeInfinity;
 
         for (int offset = 0; offset < KeeperPalette.Length; offset++)
         {
@@ -429,31 +434,60 @@ public static class ClubKitGenerator
             float cTurf = candidate.ContrastRatio(PitchTurf);
             float minC = MathF.Min(cHome, MathF.Min(cAway, cTurf));
 
-            if (minC >= MinKeeperContrast &&
-                !IsCloseHueClash(candidate, homePrimary) &&
-                !IsCloseHueClash(candidate, awayPrimary) &&
-                !IsCloseHueClash(candidate, PitchTurf))
+            bool primaryClash = IsKeeperColorClash(candidate, homePrimary) ||
+                                IsKeeperColorClash(candidate, awayPrimary);
+            bool secondaryClash = (homeHasVisibleSecondary && IsKeeperColorClash(candidate, homeOutfield.JerseySecondary)) ||
+                                  (awayHasVisibleSecondary && IsKeeperColorClash(candidate, awayOutfield.JerseySecondary));
+            bool turfClash = IsCloseHueClash(candidate, PitchTurf);
+
+            if (minC >= MinKeeperContrast && !primaryClash && !secondaryClash && !turfClash)
             {
                 chosenIndex = idx;
                 return BuildKeeperRecipe(clubId, name, KeeperPalette[idx]);
             }
 
-            // Penalize candidates that share a colour family with either team or turf during fallback.
-            float score = minC;
-            if (IsCloseHueClash(candidate, homePrimary) || IsCloseHueClash(candidate, awayPrimary))
-                score -= 1.2f;
-            if (IsCloseHueClash(candidate, PitchTurf))
-                score -= 0.6f;
+            // Rank fallback candidates: strictly prioritize zero primary outfield clashes first, then
+            // secondary outfield separation, turf visibility, and luminance/perceptual distance.
+            float minPerceptual = MathF.Min(
+                KitRgb.PerceptualDistance01(candidate, homePrimary),
+                KitRgb.PerceptualDistance01(candidate, awayPrimary));
+            float score = minC + minPerceptual * 2.5f;
+            if (primaryClash) score -= 4.0f;
+            if (secondaryClash) score -= 1.0f;
+            if (turfClash) score -= 0.8f;
 
-            if (score > bestMinContrast)
+            if (score > bestScore)
             {
-                bestMinContrast = score;
+                bestScore = score;
                 bestIdx = idx;
             }
         }
 
         chosenIndex = bestIdx >= 0 ? bestIdx : 0;
         return BuildKeeperRecipe(clubId, name, KeeperPalette[chosenIndex]);
+    }
+
+    /// <summary>
+    /// Stricter colour-family clash check for goalkeeper kits against outfield kits (e.g. prevents
+    /// Amber-Gold or Signal Orange GK strips from pairing with orange/yellow outfield kits).
+    /// </summary>
+    public static bool IsKeeperColorClash(KitRgb keeper, KitRgb outfield)
+    {
+        float contrast = keeper.ContrastRatio(outfield);
+        float perceptual = KitRgb.PerceptualDistance01(keeper, outfield);
+        if (perceptual < 0.30f && contrast < 2.6f)
+            return true;
+
+        keeper.ToHueSaturation(out _, out float satK);
+        outfield.ToHueSaturation(out _, out float satO);
+        if (satK < 0.25f || satO < 0.25f)
+            return contrast < 2.2f;
+
+        float hueDist = KitRgb.HueDistanceDegrees(keeper, outfield);
+        if (hueDist < 52f && contrast < 3.5f)
+            return true;
+
+        return perceptual < 0.24f;
     }
 
     private static bool IsCloseHueClash(KitRgb a, KitRgb b)

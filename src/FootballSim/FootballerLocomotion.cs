@@ -238,16 +238,49 @@ public sealed partial class FootballerExecutionSystem
     {
         var cmd = p.LastCommand;
 
+        // FIFA-style two-tier stamina model:
+        // - Stamina01 is short-term sprint energy (0..MaxStamina01) that drains briskly while sprinting
+        //   and recovers smoothly when resting/walking, strictly capped at MaxStamina01.
+        // - MaxStamina01 is the long-term match fatigue ceiling (initialized from pre-match condition)
+        //   that permanently erodes under sprint/high-speed load and never recovers mid-match.
+        float capFloor = MathF.Min(0.10f, p.MaxStamina01);
         bool sprinting = cmd.Sprint && cmd.DesiredMoveDirectionXZ.LengthSquared() > 0.05f && p.TackleRecoveryTimer <= 0f;
         if (sprinting)
         {
-            p.Stamina01 = MathF.Max(0.15f, p.Stamina01 - (0.0031f / p.Attributes.StaminaCapacity) * dt);
+            float cap = p.Attributes.StaminaCapacity;
+            float sprintDrain = 0.0167f / (cap * cap);
+            p.Stamina01 = MathF.Max(0.0f, p.Stamina01 - sprintDrain * dt);
+
+            float maxSq = p.MaxStamina01 * p.MaxStamina01;
+            float capTaper = 0.01f + 0.99f * maxSq * maxSq * p.MaxStamina01;
+            float maxSprintDrain = (0.0042f * capTaper) / cap;
+            p.MaxStamina01 = MathF.Max(capFloor, p.MaxStamina01 - maxSprintDrain * dt);
+            if (p.Stamina01 > p.MaxStamina01)
+                p.Stamina01 = p.MaxStamina01;
         }
         else
         {
             float horizSpeedSq = p.Velocity.X * p.Velocity.X + p.Velocity.Z * p.Velocity.Z;
-            float recoverRate = horizSpeedSq <= 2.25f ? 0.0072f : 0.0052f;
-            p.Stamina01 = MathF.Min(1.0f, p.Stamina01 + recoverRate * dt);
+            if (horizSpeedSq > 16.0f)
+            {
+                // Sustained fast non-sprint running (> 4.0 m/s) applies light permanent fatigue while fresh
+                // (> 68% cap) and modest short-term catch-breath recovery.
+                if (p.MaxStamina01 > 0.68f)
+                {
+                    float maxJogDrain = (0.00045f * p.MaxStamina01) / p.Attributes.StaminaCapacity;
+                    p.MaxStamina01 = MathF.Max(capFloor, p.MaxStamina01 - maxJogDrain * dt);
+                }
+
+                float slowRecover = 0.032f * p.Attributes.StaminaCapacity;
+                p.Stamina01 = MathF.Min(p.MaxStamina01, p.Stamina01 + slowRecover * dt);
+            }
+            else
+            {
+                // Walking, standing, or light jogging recovers short-term energy back up to MaxStamina01
+                // — never above the permanent match stamina ceiling.
+                float recoverRate = (horizSpeedSq <= 2.25f ? 0.085f : 0.055f) * p.Attributes.StaminaCapacity;
+                p.Stamina01 = MathF.Min(p.MaxStamina01, p.Stamina01 + recoverRate * dt);
+            }
         }
 
         Vector2 toBallXZ = new(ball.Position.X - p.Position.X, ball.Position.Z - p.Position.Z);
@@ -329,8 +362,11 @@ public sealed partial class FootballerExecutionSystem
             moveInput = p.FeintExitDirXZ;
         }
 
-        float fatigueFactor = 0.68f + 0.32f * p.Stamina01;
-        float baseMaxSpeed = sprinting || p.FeintPhase == DribbleFeintPhase.Exit || p.KnockOnBurstTimer > 0f
+        // FIFA two-tier fatigue: sprinting speed tracks short-term Stamina01 (so hitting 0% kills
+        // sprint burst until you catch your breath), while non-sprint jogging tracks long-term MaxStamina01.
+        bool burstSpeed = sprinting || p.FeintPhase == DribbleFeintPhase.Exit || p.KnockOnBurstTimer > 0f;
+        float fatigueFactor = 0.68f + 0.32f * (burstSpeed ? p.Stamina01 : p.MaxStamina01);
+        float baseMaxSpeed = burstSpeed
             ? p.Attributes.MaxSprintSpeed * fatigueFactor
             : p.Attributes.MaxSprintSpeed * 0.75f * fatigueFactor;
 
@@ -497,6 +533,13 @@ public sealed partial class FootballerExecutionSystem
             float nextSpeed = MathF.Max(0f, diveSpeed - BallContactRules.KeeperDiveDeceleration * dt);
             currentVelXZ = diveSpeed > 1e-4f ? (diveVel / diveSpeed) * nextSpeed : Vector2.Zero;
         }
+        else if (p.Role == TacticalRole.Goalkeeper && p.IsDiving)
+        {
+            // Dive just finished (or was cleared on a catch): exit diving cleanly and enforce a brief
+            // get-up cooldown so the keeper cannot chain a second airborne dive directly from the turf.
+            p.IsDiving = false;
+            p.DribbleTouchTimer = BallContactRules.KeeperDiveRecoverySeconds;
+        }
         else if (p.Role == TacticalRole.Goalkeeper && cmd.RequestKeeperDive && p.DribbleTouchTimer <= 0f)
         {
             Vector2 diveXZ = new(cmd.KeeperDiveDirection.X, cmd.KeeperDiveDirection.Z);
@@ -605,7 +648,8 @@ public sealed partial class FootballerExecutionSystem
                     ? 0.22f
                     : (0.30f - 0.06f * agilityNorm);
                 p.PendingDribbleMoveTouch = true;
-                p.Stamina01 = MathF.Max(0.15f, p.Stamina01 - 0.015f);
+                p.Stamina01 = MathF.Max(0.0f, p.Stamina01 - 0.018f);
+                p.MaxStamina01 = MathF.Max(MathF.Min(0.10f, p.MaxStamina01), p.MaxStamina01 - 0.003f);
             }
             else if (p.FeintPhase == DribbleFeintPhase.Exit && p.FeintPhaseTimer <= 0f)
             {
@@ -690,7 +734,8 @@ public sealed partial class FootballerExecutionSystem
                 p.KnockOnBurstTimer = BallContactRules.KnockOnBurstSeconds;
                 p.DribbleMoveCooldownTimer = BallContactRules.DribbleMoveCooldownSeconds;
                 p.PendingDribbleMoveTouch = true;
-                p.Stamina01 = MathF.Max(0.15f, p.Stamina01 - 0.015f);
+                p.Stamina01 = MathF.Max(0.0f, p.Stamina01 - 0.018f);
+                p.MaxStamina01 = MathF.Max(MathF.Min(0.10f, p.MaxStamina01), p.MaxStamina01 - 0.003f);
                 break;
             }
         }
@@ -722,58 +767,66 @@ public sealed partial class FootballerExecutionSystem
     {
         float minDist = FootballerState.CapsuleRadius * 2.0f;
         int count = players.Count;
-        for (int i = 0; i < count; i++)
+        // Two deterministic relaxation passes keep crowded box/touchline piles cleanly separated
+        // instead of pushing player B straight into player C on a single pass.
+        for (int pass = 0; pass < 2; pass++)
         {
-            var a = players[i];
-            if (!a.IsActiveOnPitch) continue;
-            for (int j = i + 1; j < count; j++)
+            for (int i = 0; i < count; i++)
             {
-                var b = players[j];
-                if (!b.IsActiveOnPitch) continue;
-
-                // Audit F22: an airborne player whose body clears the other's head is not a
-                // horizontal contact. Position.Y is the feet height, so the gap is the vertical
-                // separation of the two standing bodies (a real jump still collides).
-                if (MathF.Abs(a.Position.Y - b.Position.Y) >= MathF.Max(a.Attributes.HeightMeters, b.Attributes.HeightMeters)) continue;
-
-                Vector2 diff = new(b.Position.X - a.Position.X, b.Position.Z - a.Position.Z);
-                float dist = diff.Length();
-
-                // Audit F22: exactly coincident centres were skipped, so two players could stand on
-                // the same spot forever. Separate them along their relative motion when there is any,
-                // otherwise along a fixed pitch axis, so the outcome is deterministic.
-                Vector2 normal;
-                if (dist > 1e-5f)
+                var a = players[i];
+                if (!a.IsActiveOnPitch) continue;
+                for (int j = i + 1; j < count; j++)
                 {
-                    normal = diff / dist;
-                }
-                else
-                {
-                    Vector2 relativeMotion = new(b.Velocity.X - a.Velocity.X, b.Velocity.Z - a.Velocity.Z);
-                    normal = relativeMotion.LengthSquared() > 0.0025f
-                        ? Vector2.Normalize(relativeMotion)
-                        : new Vector2(1f, 0f);
-                    dist = 0f;
-                }
+                    var b = players[j];
+                    if (!b.IsActiveOnPitch) continue;
 
-                if (dist >= minDist) continue;
+                    // Audit F22: an airborne player whose body clears the other's head is not a
+                    // horizontal contact. Position.Y is the feet height, so the gap is the vertical
+                    // separation of the two standing bodies (a real jump still collides).
+                    if (MathF.Abs(a.Position.Y - b.Position.Y) >= MathF.Max(a.Attributes.HeightMeters, b.Attributes.HeightMeters)) continue;
 
-                float overlap = minDist - dist;
-                float totalStrength = a.Attributes.Strength01 + b.Attributes.Strength01;
-                // Degenerate attributes must not divide by zero and poison both positions with NaNs.
-                float shareA = totalStrength > 1e-4f ? b.Attributes.Strength01 / totalStrength : 0.5f;
-                float shareB = totalStrength > 1e-4f ? a.Attributes.Strength01 / totalStrength : 0.5f;
+                    Vector2 diff = new(b.Position.X - a.Position.X, b.Position.Z - a.Position.Z);
+                    float dist = diff.Length();
 
-                a.Position -= new Vector3(normal.X * overlap * shareA, 0f, normal.Y * overlap * shareA);
-                b.Position += new Vector3(normal.X * overlap * shareB, 0f, normal.Y * overlap * shareB);
+                    // Audit F22: exactly coincident centres were skipped, so two players could stand on
+                    // the same spot forever. Separate them along their relative motion when there is any,
+                    // otherwise along a fixed pitch axis, so the outcome is deterministic.
+                    Vector2 normal;
+                    if (dist > 1e-5f)
+                    {
+                        normal = diff / dist;
+                    }
+                    else
+                    {
+                        Vector2 relativeMotion = new(b.Velocity.X - a.Velocity.X, b.Velocity.Z - a.Velocity.Z);
+                        normal = relativeMotion.LengthSquared() > 0.0025f
+                            ? Vector2.Normalize(relativeMotion)
+                            : new Vector2(1f, 0f);
+                        dist = 0f;
+                    }
 
-                Vector2 relV = new(b.Velocity.X - a.Velocity.X, b.Velocity.Z - a.Velocity.Z);
-                float vn = Vector2.Dot(relV, normal);
-                if (vn < 0f)
-                {
-                    Vector2 impulse = normal * (vn * 0.45f);
-                    a.Velocity += new Vector3(impulse.X * shareA, 0f, impulse.Y * shareA);
-                    b.Velocity -= new Vector3(impulse.X * shareB, 0f, impulse.Y * shareB);
+                    if (dist >= minDist) continue;
+
+                    float overlap = minDist - dist;
+                    float totalStrength = a.Attributes.Strength01 + b.Attributes.Strength01;
+                    // Degenerate attributes must not divide by zero and poison both positions with NaNs.
+                    float shareA = totalStrength > 1e-4f ? b.Attributes.Strength01 / totalStrength : 0.5f;
+                    float shareB = totalStrength > 1e-4f ? a.Attributes.Strength01 / totalStrength : 0.5f;
+
+                    a.Position -= new Vector3(normal.X * overlap * shareA, 0f, normal.Y * overlap * shareA);
+                    b.Position += new Vector3(normal.X * overlap * shareB, 0f, normal.Y * overlap * shareB);
+
+                    if (pass == 0)
+                    {
+                        Vector2 relV = new(b.Velocity.X - a.Velocity.X, b.Velocity.Z - a.Velocity.Z);
+                        float vn = Vector2.Dot(relV, normal);
+                        if (vn < 0f)
+                        {
+                            Vector2 impulse = normal * (vn * 0.45f);
+                            a.Velocity += new Vector3(impulse.X * shareA, 0f, impulse.Y * shareA);
+                            b.Velocity -= new Vector3(impulse.X * shareB, 0f, impulse.Y * shareB);
+                        }
+                    }
                 }
             }
         }

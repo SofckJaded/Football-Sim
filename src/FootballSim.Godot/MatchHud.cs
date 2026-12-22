@@ -86,6 +86,7 @@ public partial class MatchHud : Control
     private MatchPeriod _period = MatchPeriod.FirstHalf;
     private StoppageSubPhase _stoppageSubPhase = StoppageSubPhase.None;
     private RestartKind _activeRestart = RestartKind.None;
+    private bool _activeRestartIsOffside;
     private bool _canSkipStoppage;
     private bool _canTakeSetPiece;
     private bool _isHumanSetPieceTaker;
@@ -243,6 +244,7 @@ public partial class MatchHud : Control
         _period = rules.Period;
         _stoppageSubPhase = rules.SubPhase;
         _activeRestart = rules.ActiveRestart;
+        _activeRestartIsOffside = rules.ActiveRestartIsOffside;
         _restartTeam = rules.RestartTeam;
         _scoringTeam = rules.LastGoalScoringTeam;
         _canSkipStoppage = rules.IsInteractiveSkipReady;
@@ -351,7 +353,8 @@ public partial class MatchHud : Control
                 ResolvePlayerDisplayName(active),
                 DescribePositionCode(active),
                 activeTag,
-                active.Stamina01);
+                active.Stamina01,
+                active.MaxStamina01);
         }
 
         _hasFocusCard = focus is not null;
@@ -366,7 +369,8 @@ public partial class MatchHud : Control
                 ResolvePlayerDisplayName(focus),
                 DescribePositionCode(focus),
                 focusTag,
-                focus.Stamina01);
+                focus.Stamina01,
+                focus.MaxStamina01);
         }
 
         PopulateStoppagePromptItems();
@@ -684,11 +688,24 @@ public partial class MatchHud : Control
             DrawTextRight(_bodyTabular, PercentStrings[staminaPct], new Vector2(innerRight, midRowY), tagFont, staminaColor);
         }
 
-        // Row 3: Sleek 4.5px stamina bar.
+        // Row 3: Sleek 4.5px FIFA-style two-tier stamina bar:
+        // dark track = permanently lost fatigue, translucent white = recoverable headroom up to MaxStamina01,
+        // active color = current short-term sprint energy (Stamina01).
+        float maxStamina01 = Mathf.Clamp(view.MaxStamina01, stamina01, 1f);
         float barH = MathF.Max(3f, MathF.Round(4.5f * scale));
         float barY = card.End.Y - MathF.Round(6f * scale) - barH;
         Rect2 barRect = new(innerLeft, barY, innerWidth, barH);
         DrawStyleBox(_trackStyle, barRect);
+
+        float maxFillW = MathF.Round(innerWidth * maxStamina01);
+        if (maxFillW >= 1f)
+        {
+            _fillStyle.BgColor = new Color(0.85f, 0.89f, 0.94f, 0.30f);
+            Rect2 maxRect = mirror
+                ? new Rect2(barRect.End.X - maxFillW, barRect.Position.Y, maxFillW, barH)
+                : new Rect2(barRect.Position.X, barRect.Position.Y, maxFillW, barH);
+            DrawStyleBox(_fillStyle, maxRect);
+        }
 
         float staminaFillW = MathF.Round(innerWidth * stamina01);
         if (staminaFillW >= 1f)
@@ -846,7 +863,7 @@ public partial class MatchHud : Control
             RestartKind.CornerKick => "CORNER KICK",
             RestartKind.ThrowIn => "THROW-IN",
             RestartKind.FreeKick => "FREE KICK",
-            RestartKind.IndirectFreeKick => "INDIRECT FREE KICK",
+            RestartKind.IndirectFreeKick => _activeRestartIsOffside ? "OFFSIDE · INDIRECT FREE KICK" : "INDIRECT FREE KICK",
             RestartKind.PenaltyKick => "PENALTY KICK",
             RestartKind.GoalKick => "GOAL KICK",
             RestartKind.Kickoff => "KICK-OFF",
@@ -1206,5 +1223,6 @@ public partial class MatchHud : Control
         string DisplayName,
         string PositionCode,
         string Tag,
-        float Stamina01);
+        float Stamina01,
+        float MaxStamina01);
 }

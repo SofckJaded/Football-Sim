@@ -345,8 +345,8 @@ public sealed class A9IndividualAblationTests
     [Fact]
     public void SweepOff_LeavesSavesClaimsAndSupportDepthUntouched()
     {
-        // 1. A reachable shot on target is dived for, at the same interception point.
-        BallState shot = ShotFrom(new Vector3(-40f, 0.11f, -2f), new Vector3(-20f, 0f, 2f));
+        // 1. A reachable shot on target inside the dive launch window is dived for, at the same interception point.
+        BallState shot = ShotFrom(new Vector3(-42f, 0.11f, -2.8f), new Vector3(-20f, 0f, 2f));
         FootballerObservation shotObservation =
             Observe(Keeper(new Vector3(-50f, 0f, 0f)), shot, TeamId.Away);
         var onSaveKeeper = new GoalkeeperController(Pitch);

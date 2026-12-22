@@ -475,9 +475,10 @@ public sealed partial class TeamJobCoordinator
         Math.Clamp(point.Y, -_pitch.HalfWidth + 3f, _pitch.HalfWidth - 3f));
 
     /// <summary>
-    /// Phase 2 (D2): keeps line defenders aligned with the live shifted lateral lane and tucks the
-    /// weak-side full-back inside the far post when defending in our own half/third, while pulling
-    /// CBs toward the central corridor when the ball is wide.
+    /// Phase 2 (D2) / ai91: keeps line defenders aligned with the live shifted lateral lane and tucks the
+    /// weak-side full-back inside the far post while pulling CBs toward the ball-side / central corridor
+    /// whenever defending a wide ball (both in our own half and mid-block / opponent half up to +25 m,
+    /// so the back four stays compact instead of remaining stretched across the full width).
     /// </summary>
     private float DefensiveLineZ(
         FootballerState player,
@@ -489,14 +490,15 @@ public sealed partial class TeamJobCoordinator
         float ballProj = ballXZ.X * attackDirX;
         bool inOwnHalf = ballProj <= 0f;
         bool inOwnThird = ballProj <= -(_pitch.HalfLength / 3f);
+        bool inCompactZone = ballProj <= 25.0f;
         bool hasNominalSlot = formation.TryGet(player.Id, out NominalSlot slot);
         float worldSlotNormZ = hasNominalSlot ? slot.NormZ * attackDirX : anchorZ;
-        if (inOwnHalf &&
+        if (inCompactZone &&
             player.Role == TacticalRole.FullBack &&
             MathF.Abs(ballXZ.Y) >= 8f &&
             worldSlotNormZ * ballXZ.Y < 0f)
         {
-            float maxZ = inOwnThird ? 11.5f : 15.0f;
+            float maxZ = inOwnThird ? 11.5f : (inOwnHalf ? 15.0f : 16.5f);
             if (hasNominalSlot && MathF.Abs(worldSlotNormZ) > 0.05f)
             {
                 return worldSlotNormZ > 0f
@@ -506,17 +508,21 @@ public sealed partial class TeamJobCoordinator
             return Math.Clamp(anchorZ, -maxZ, maxZ);
         }
 
-        if (inOwnHalf &&
+        if (inCompactZone &&
             player.Role == TacticalRole.CenterBack &&
-            MathF.Abs(ballXZ.Y) >= 14.0f)
+            MathF.Abs(ballXZ.Y) >= 12.0f)
         {
             bool isBallSideCb = worldSlotNormZ * ballXZ.Y >= 0f;
             if (isBallSideCb)
-                return Math.Clamp(anchorZ, -10.0f, 10.0f);
+            {
+                float maxBallSideCbZ = inOwnHalf ? 10.0f : 12.0f;
+                return Math.Clamp(anchorZ, -maxBallSideCbZ, maxBallSideCbZ);
+            }
 
+            float farLimit = inOwnHalf ? 6.0f : 8.0f;
             return ballXZ.Y > 0f
-                ? Math.Clamp(anchorZ, -6.0f, 4.0f)
-                : Math.Clamp(anchorZ, -4.0f, 6.0f);
+                ? Math.Clamp(anchorZ, -farLimit, 4.0f)
+                : Math.Clamp(anchorZ, -4.0f, farLimit);
         }
 
         return anchorZ;

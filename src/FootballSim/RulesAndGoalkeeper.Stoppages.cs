@@ -19,10 +19,10 @@ public sealed partial class MatchRulesEngine
     private const float CornerJogCeilingSeconds = 5.5f;
     private const float DirectFreeKickAftermathSeconds = 0.75f;
     private const float DirectFreeKickJogCeilingSeconds = 5.0f;
-    private const float DeepFreeKickAftermathSeconds = 0.50f;
-    private const float DeepFreeKickJogCeilingSeconds = 3.0f;
-    private const float GoalKickAftermathSeconds = 0.75f;
-    private const float GoalKickJogCeilingSeconds = 4.5f;
+    private const float DeepFreeKickAftermathSeconds = 0.45f;
+    private const float DeepFreeKickJogCeilingSeconds = 2.6f;
+    private const float GoalKickAftermathSeconds = 0.45f;
+    private const float GoalKickJogCeilingSeconds = 2.6f;
     private const float PenaltyAftermathSeconds = 1.0f;
     private const float PenaltyJogCeilingSeconds = 5.0f;
 
@@ -240,6 +240,8 @@ public sealed partial class MatchRulesEngine
         Phase = MatchPhase.GoalScored;
         LastGoalScorerId = scorerId;
         LastGoalScoringTeam = scoringTeam;
+        ActiveRestartIsOffside = false;
+        AccumulateStoppageTime(1.60f);
         ClearDoubleTouchRestriction();
         CommittedRunUpCommand = null;
 
@@ -270,6 +272,7 @@ public sealed partial class MatchRulesEngine
         RestartTeam = TeamId.Away;
         LastGoalScorerId = null;
         LastGoalScoringTeam = null;
+        ActiveRestartIsOffside = false;
         ClearDoubleTouchRestriction();
         CommittedRunUpCommand = null;
 
@@ -335,7 +338,7 @@ public sealed partial class MatchRulesEngine
     private void EnterTransitionJog(IReadOnlyList<FootballerState> players, BallState ball)
     {
         if (Phase == MatchPhase.HalfTime)
-            Period = MatchPeriod.SecondHalf;
+            TransitionToSecondHalfPeriod();
 
         if (_pendingKickoffFromGoalOrHalfTime)
         {
@@ -358,7 +361,7 @@ public sealed partial class MatchRulesEngine
     private void EnterReadyOrganically(IReadOnlyList<FootballerState> players, BallState ball)
     {
         if (Phase == MatchPhase.HalfTime)
-            Period = MatchPeriod.SecondHalf;
+            TransitionToSecondHalfPeriod();
 
         _pendingKickoffFromGoalOrHalfTime = false;
         Phase = Period == MatchPeriod.SecondHalf ? MatchPhase.SecondHalf : MatchPhase.FirstHalf;
@@ -385,7 +388,7 @@ public sealed partial class MatchRulesEngine
     private void CutToReady(IReadOnlyList<FootballerState> players, BallState ball, bool incrementCutCount)
     {
         if (Phase == MatchPhase.HalfTime)
-            Period = MatchPeriod.SecondHalf;
+            TransitionToSecondHalfPeriod();
 
         if (_pendingKickoffFromGoalOrHalfTime)
         {
@@ -548,6 +551,14 @@ public sealed partial class MatchRulesEngine
             // GKs are settled, and zero opponents are encroaching, enter Ready organically so
             // throw-in receivers can keep darting into their pockets without a timeout cut.
             return true;
+        }
+
+        if (ActiveRestart == RestartKind.GoalKick && SubPhaseTimer >= 0.70f)
+        {
+            // Faster organic goal-kick setup: once the GK taker is set, zero opponents are inside the
+            // penalty area, and at least 60% of players have reached their marks, enter Ready without
+            // waiting for distant opposite-end runners to finish jogging.
+            return activeCount == 0 || (float)arrivedCount / activeCount >= 0.60f;
         }
 
         return activeCount == 0 || (float)arrivedCount / activeCount >= EarlyArrivalFraction;
@@ -803,8 +814,8 @@ public sealed partial class MatchRulesEngine
             case RestartKind.IndirectFreeKick:
             {
                 if (!isOpponent) return position;
-                // IFAB Laws 13 & 17: opponents must remain at least 9.15 m from the ball.
-                const float minDist = 9.20f;
+                // IFAB Laws 13 & 17: opponents must remain at least 9.15 m from the ball (9.25 m buffer).
+                const float minDist = 9.25f;
                 PushOutsideCircle(ref x, ref z, restartSpot.X, restartSpot.Z, minDist, pitch);
                 return new Vector3(x, position.Y, z);
             }

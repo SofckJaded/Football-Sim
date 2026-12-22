@@ -551,7 +551,7 @@ public sealed class AibCandidateScoringTests
             lane, pass.Terms.Probability01);
 
         Assert.True(lineBreak > 0.05f, $"the fixture must earn a real line-breaking preference, got {lineBreak:F3}");
-        Assert.Equal(basePreference + lineBreak, pass.Terms.Preference, precision: 3);
+        Assert.Equal((basePreference + lineBreak) * pass.Terms.Probability01, pass.Terms.Preference, precision: 3);
     }
 
     // ---------------------------------------------------------------------------------------------

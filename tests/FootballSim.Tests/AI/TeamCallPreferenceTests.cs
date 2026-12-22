@@ -75,10 +75,11 @@ public sealed class TeamCallPreferenceTests
             $"the man-on fixture must offer a clean pass lane for the call to raise (lane {lane:F2})");
         Assert.True(HasPassTo(control, MateId), "the quiet picture must offer the ground pass to #9");
 
+        UtilityCandidate controlPass = FindCandidate(control, $"Pass({KickIntentType.GroundPass})To#{MateId}");
+        UtilityCandidate treatedPass = FindCandidate(treated, $"Pass({KickIntentType.GroundPass})To#{MateId}");
         Assert.Equal(
-            ActionValueScale.CallBouncePassBonus,
-            UtilityOf(treated, $"Pass({KickIntentType.GroundPass})To#{MateId}") -
-            UtilityOf(control, $"Pass({KickIntentType.GroundPass})To#{MateId}"),
+            ActionValueScale.CallBouncePassBonus * controlPass.Terms.Probability01,
+            treatedPass.UtilityScore - controlPass.UtilityScore,
             precision: 4);
 
         Assert.Equal(
@@ -133,9 +134,11 @@ public sealed class TeamCallPreferenceTests
         CandidateGenerator control = Generate(quiet);
         CandidateGenerator treated = Generate(told);
 
+        UtilityCandidate controlSwitch = FindPassCandidate(control, SecondMateId);
+        UtilityCandidate treatedSwitch = FindPassCandidate(treated, SecondMateId);
         Assert.Equal(
-            ActionValueScale.CallSwitchPassBonus,
-            PassUtility(treated, SecondMateId) - PassUtility(control, SecondMateId),
+            ActionValueScale.CallSwitchPassBonus * controlSwitch.Terms.Probability01,
+            treatedSwitch.UtilityScore - controlSwitch.UtilityScore,
             precision: 4);
         Assert.Equal(0f, PassUtility(treated, MateId) - PassUtility(control, MateId), precision: 4);
     }
@@ -421,17 +424,31 @@ public sealed class TeamCallPreferenceTests
         throw new Xunit.Sdk.XunitException($"no candidate '{actionName}' was offered");
     }
 
-    private static float PassUtility(CandidateGenerator generator, int receiverId)
+    private static UtilityCandidate FindCandidate(CandidateGenerator generator, string actionName)
+    {
+        for (int i = 0; i < generator.CandidateCount; i++)
+        {
+            if (string.Equals(generator.Candidates[i].ActionName, actionName, StringComparison.Ordinal))
+                return generator.Candidates[i];
+        }
+
+        throw new Xunit.Sdk.XunitException($"no candidate '{actionName}' was offered");
+    }
+
+    private static UtilityCandidate FindPassCandidate(CandidateGenerator generator, int receiverId)
     {
         for (int i = 0; i < generator.CandidateCount; i++)
         {
             UtilityCandidate candidate = generator.Candidates[i];
             if (candidate.Key.Kind == CandidateKind.Pass && candidate.Key.TargetPlayerId == receiverId)
-                return candidate.UtilityScore;
+                return candidate;
         }
 
         throw new Xunit.Sdk.XunitException($"no pass to #{receiverId} was offered");
     }
+
+    private static float PassUtility(CandidateGenerator generator, int receiverId) =>
+        FindPassCandidate(generator, receiverId).UtilityScore;
 
     private static bool HasPassTo(CandidateGenerator generator, int receiverId)
     {

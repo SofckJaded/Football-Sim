@@ -511,7 +511,7 @@ public partial class CareerHubNode
         _notice = signed
             ? "Contract signed! Welcome to your new terms."
             : "That offer could not be signed.";
-        if (signed) _lastEvent = null;
+        if (signed) _lastEvent = _session.PeekPendingEvent();
         Autosave();
         Refresh();
     }
@@ -527,7 +527,7 @@ public partial class CareerHubNode
             {
                 CloseNegotiationModal();
                 _notice = "Club accepted your counter-offer — contract signed!";
-                _lastEvent = null;
+                _lastEvent = _session.PeekPendingEvent();
                 Autosave();
                 Refresh();
                 return;
@@ -536,7 +536,7 @@ public partial class CareerHubNode
             if (result.Status == NegotiationStatus.Collapsed)
             {
                 _negotiationFeedback = "Talks collapsed — the club withdrew their offer for this window.";
-                _lastEvent = null;
+                _lastEvent = _session.PeekPendingEvent();
                 Autosave();
                 RebuildNegotiationModal();
                 return;
@@ -564,7 +564,7 @@ public partial class CareerHubNode
         _session.WalkAwayFromNegotiation(messageId);
         CloseNegotiationModal();
         _notice = "You walked away from negotiations.";
-        _lastEvent = null;
+        _lastEvent = _session.PeekPendingEvent();
         Autosave();
         Refresh();
     }

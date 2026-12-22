@@ -52,6 +52,7 @@ public sealed partial class OnPitchPlayerIndicatorOverlay : Control
     private string _humanName = string.Empty;
     private string _humanPosCode = string.Empty;
     private float _humanStamina01 = 1f;
+    private float _humanMaxStamina01 = 1f;
     private bool _humanCharging;
     private float _humanPower01;
     private string _humanModifier = string.Empty;
@@ -164,6 +165,7 @@ public sealed partial class OnPitchPlayerIndicatorOverlay : Control
             _humanName = ResolveName(humanPlayer);
             _humanPosCode = DescribePositionCode(humanPlayer);
             _humanStamina01 = Math.Clamp(humanPlayer.Stamina01, 0f, 1f);
+            _humanMaxStamina01 = Math.Clamp(humanPlayer.MaxStamina01, _humanStamina01, 1f);
             _humanCharging = humanController is { ChargingIntent: not KickIntentType.None };
             _humanPower01 = _humanCharging && humanController is not null
                 ? Math.Clamp(humanController.ChargedPower01, 0f, 1f)
@@ -252,11 +254,16 @@ public sealed partial class OnPitchPlayerIndicatorOverlay : Control
 
         float cursorTopY = tip.Y - triH - MathF.Round(3f * scale);
 
-        // Subtle overhead stamina micro-bar right above the triangle.
+        // Subtle overhead FIFA-style two-tier stamina micro-bar right above the triangle.
         float stamW = MathF.Round(30f * scale);
         float stamH = MathF.Max(2f, MathF.Round(2.5f * scale));
         Rect2 stamTrack = new(MathF.Round(tip.X - stamW * 0.5f), MathF.Round(cursorTopY - stamH), stamW, stamH);
         DrawRect(stamTrack, TrackFill);
+        float stamMaxW = MathF.Round(stamW * _humanMaxStamina01);
+        if (stamMaxW >= 1f)
+        {
+            DrawRect(new Rect2(stamTrack.Position.X, stamTrack.Position.Y, stamMaxW, stamH), new Color(0.85f, 0.89f, 0.94f, 0.32f));
+        }
         Color stamColor = _humanStamina01 > 0.60f
             ? UiPalette.SemanticGood
             : _humanStamina01 > 0.30f

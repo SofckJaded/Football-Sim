@@ -440,17 +440,15 @@ public sealed partial class CandidateGenerator
             }
         }
 
-        // AIB-02e: an ordinary ball to feet has to clear the raised ordinary floor — except where the corridor
-        // is genuinely clean. The raise is the pass-side counterpart of AIB-02a: it exists for the ball into
-        // traffic, and a corridor with nobody in it is not that ball. A clean-lane pass whose completion is
-        // discounted at the arrival end (receiver control plus a defender's forecast arrival) keeps the
-        // delivery floor: the reception value already prices that contest, and applying the traffic floor to
-        // it silently deleted A8.3's ordinary wide crossfield pass, which the regression pins as a ball that
-        // exists with or without the switch recognition. A promised/announced arrival is a delivery anyway.
+        // AIB-02e / ai94: promised runs keep MinViableDeliveryCompletion01 (0.30); unpromised ground passes
+        // through a genuinely clean corridor use the tighter MinViableCleanCorridorCompletion01 (0.40) floor
+        // (or minCompletion01 when already lower under heavy pressure) instead of dropping all the way to 0.30.
         bool cleanCorridor = terms.LaneClearance01 >= LaneCongestionRatio01;
-        float completionFloor = option.Promise.IsPresent || cleanCorridor
+        float completionFloor = option.Promise.IsPresent
             ? MinViableDeliveryCompletion01
-            : minCompletion01;
+            : cleanCorridor
+                ? MathF.Min(minCompletion01, MinViableCleanCorridorCompletion01)
+                : minCompletion01;
         if (!option.HumanCaller && terms.CompletionProbability01 < completionFloor)
         {
             lowCompletion = true;
@@ -519,7 +517,6 @@ public sealed partial class CandidateGenerator
         float loss = ActionValueScale.LossCost(obs.PerceivedBallPosition.X * obs.AttackingDirectionX);
 
         float preference = PassPreference(obs, progressMeters, terms.LaneClearance01);
-        if (option.HumanCaller) preference += HumanCallPassBonus;
 
         // A7.2: a call moves the preference of the action it is about, exactly once.
         // - "man on"  → the bounce / first-time return is the ball out of the pressure;
@@ -531,7 +528,7 @@ public sealed partial class CandidateGenerator
         {
             if (CarrierUnderDoublePress && option.ProgressFromTarget && progressMeters > 0f)
                 preference += ActionValueScale.CallEscapePassBonus;
-            else if (!IsLongBackwardLaunch(obs, progressMeters, targetXZ) &&
+            else if (!IsLongNonBouncePass(obs, progressMeters, targetXZ) &&
                      !(progressMeters < 0f && IsInOpponentPenaltyArea(obs) && HasViableShotCandidate(0f)))
                 preference += ActionValueScale.CallBouncePassBonus;
         }
@@ -626,22 +623,30 @@ public sealed partial class CandidateGenerator
             preference += contBonus;
         }
 
+        // ai94: scale positive tactical bonuses by completion probability so stacked progress, line-break,
+        // switch, and combination bonuses cannot carry a low-percentage (<50%) pass over a safe recycle.
+        // Negative penalties (backward territory, crowded lane) stay unscaled; human call bonus is added after.
+        if (preference > 0f)
+            preference *= terms.CompletionProbability01;
+        if (option.HumanCaller)
+            preference += HumanCallPassBonus;
+
         valueTerms = new ValueTerms(
             terms.CompletionProbability01, reception.Value, loss, preference);
         return valueTerms.Value;
     }
 
     /// <summary>
-    /// AIB-06a: true when a pass loses ground and travels further than
-    /// <see cref="ActionValueScale.CallBouncePassMaxMeters"/>, i.e. it is a long backward launch rather
-    /// than the short first-time return a man-on call is about.
+    /// AIB-06a / ai93: true when a pass is too long to be a short first-time bounce out of pressure — either a
+    /// long backward launch or a long (&gt; <see cref="ActionValueScale.CallBouncePassMaxMeters"/>) lateral/wide
+    /// pass with little forward gain (&lt; 6 m).
     /// </summary>
-    private static bool IsLongBackwardLaunch(
+    private static bool IsLongNonBouncePass(
         in FootballerObservation obs,
         float forwardMeters,
         Vector2 targetXZ)
     {
-        if (forwardMeters >= 0f) return false;
+        if (forwardMeters >= 6f) return false;
         Vector2 ballXZ = new(obs.PerceivedBallPosition.X, obs.PerceivedBallPosition.Z);
         return Vector2.Distance(ballXZ, targetXZ) > ActionValueScale.CallBouncePassMaxMeters;
     }
@@ -976,8 +981,16 @@ public sealed partial class CandidateGenerator
         float effectiveLoftLane = terms.LaneBlocked
             ? lane
             : 1f - PassSuccessModel.LaneWeight * (1f - lane);
-        float preference = PassPreference(obs, forwardMeters, effectiveLoftLane)
-                           + ApplySwitchPreferences(obs, mate, terms.LandingXZ, terms.CompletionProbability01);
+        Vector2 selfXZ = new(obs.SelfPosition.X, obs.SelfPosition.Z);
+        float nearestOppDist = NearestOpponent(obs, selfXZ, out _);
+        bool unforcedLongDiagonalWithOpenCarry = distance >= 26f &&
+                                                 MathF.Abs(targetXZ.Y - ballXZ.Y) >= 15f &&
+                                                 nearestOppDist > 3.5f &&
+                                                 HasOpenForwardCarryCorridor(obs, selfXZ);
+        float switchPref = unforcedLongDiagonalWithOpenCarry
+            ? -0.25f
+            : ApplySwitchPreferences(obs, mate, terms.LandingXZ, terms.CompletionProbability01);
+        float preference = PassPreference(obs, forwardMeters, effectiveLoftLane) + switchPref;
         ValueTerms valueTerms = new(
             terms.CompletionProbability01, reception.Value, loss, preference);
         float score = valueTerms.Value;

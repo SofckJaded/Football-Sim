@@ -200,8 +200,8 @@ public sealed class SwitchScenarioTests
     /// so an on/off comparison differs only in the configuration.
     /// </summary>
     private static FootballerObservation CarrierPicture(
-        float markerX = 13f,
-        float markerZ = 26f,
+        float markerX = 14f,
+        float markerZ = 27f,
         float presserX = 2.2f,
         float security01 = 0.72f,
         float nearMateX = 2f,

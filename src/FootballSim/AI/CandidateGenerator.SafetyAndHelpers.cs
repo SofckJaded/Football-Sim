@@ -53,9 +53,13 @@ public sealed partial class CandidateGenerator
             ? new Vector2(
                 Math.Clamp(selfXZ.X + obs.AttackingDirectionX * 18f, -_pitch.HalfLength + 4f, _pitch.HalfLength - 4f),
                 Math.Clamp(selfXZ.Y - lateral * 2.0f, -_pitch.HalfWidth + 4.5f, _pitch.HalfWidth - 4.5f))
-            : new Vector2(
-                Math.Clamp(selfXZ.X + obs.AttackingDirectionX * 25f, -_pitch.HalfLength + 2f, _pitch.HalfLength - 2f),
-                Math.Clamp(selfXZ.Y + lateral * 10f, -_pitch.HalfWidth + 1.5f, _pitch.HalfWidth - 1.5f));
+            : ownBoxEmergency
+                ? new Vector2(
+                    Math.Clamp(selfXZ.X + obs.AttackingDirectionX * 22f, -_pitch.HalfLength + 2f, _pitch.HalfLength - 2f),
+                    lateral * (_pitch.HalfWidth + 3.0f))
+                : new Vector2(
+                    Math.Clamp(selfXZ.X + obs.AttackingDirectionX * 25f, -_pitch.HalfLength + 2f, _pitch.HalfLength - 2f),
+                    Math.Clamp(selfXZ.Y + lateral * 10f, -_pitch.HalfWidth + 1.5f, _pitch.HalfWidth - 1.5f));
         KickIntentType kickType = boxedInEscape ? KickIntentType.LoftedPass : KickIntentType.Clearance;
         float kickPower = boxedInEscape ? 0.45f : 0.85f;
         Vector2 direction = SimMath.SafeNormalize(aimTarget - selfXZ, new Vector2(obs.AttackingDirectionX, 0f));
@@ -728,6 +732,14 @@ public sealed partial class CandidateGenerator
         float goalwardWeight = CarryGoalwardWeight * Math.Clamp(
             (myProjX - CarryGoalwardRampFromProjX) / (CarryGoalwardRampToProjX - CarryGoalwardRampFromProjX),
             0f, 1f);
+        // ai91: on a clean 1v1 / breakaway (no outfield defender blocking the lane to goal in the
+        // attacking half), reward driving straight at goal strongly so wide attackers cut into the
+        // shooting lane instead of drifting outward toward the touchline.
+        if (myProjX > 15f &&
+            EvaluateLaneClearance(selfXZ, goalXZ, obs.VisiblePlayers, obs.SelfTeam, excludeGoalkeeper: true) >= 0.75f)
+        {
+            goalwardWeight += 0.22f;
+        }
         score += goalwardWeight * Math.Clamp(Vector2.Dot(dir, toGoal), -1f, 1f);
 
         // AIB-04a: in the final third a wide carrier cuts inside. The term ramps with how wide he already is,

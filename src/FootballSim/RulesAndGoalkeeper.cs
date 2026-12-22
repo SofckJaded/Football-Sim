@@ -236,8 +236,10 @@ public sealed class GoalkeeperController : IFootballerController
         Vector2 ballVelXZ = new(obs.PerceivedBallVelocity.X, obs.PerceivedBallVelocity.Z);
         float radialClosingSpeed = Vector2.Dot(ballVelXZ, toGoalDir);
         float ballSpeedXZ = ballVelXZ.Length();
-        bool shotThreateningGoal = radialClosingSpeed > 8.5f ||
-                                   (distBallToGoal <= 22f && ballSpeedXZ > 10.0f);
+        bool ballControlledByPlayer = obs.BallControlState is BallControlState.Controlled or BallControlState.KeeperHeld;
+        bool shotThreateningGoal = !ballControlledByPlayer &&
+                                   (radialClosingSpeed > 8.5f ||
+                                    (distBallToGoal <= 22f && ballSpeedXZ > 10.0f));
         bool nearOwnGoal =
             MathF.Abs(ballXZ.X - ownGoalX) <= GoalkeeperDecisionModel.TrajectoryBuildRangeMeters;
         bool trajectoryReady = false;
@@ -270,18 +272,23 @@ public sealed class GoalkeeperController : IFootballerController
                 float lateralOffset = diveXZ.Length();
                 if (lateralOffset > 1e-4f) diveXZ /= lateralOffset;
 
-                // The dive request has to describe the capability the model just priced. The old
-                // 2.6 m upper bound was a second, tighter reach owned only by the command: a shot
-                // the keeper reported as saveable at 2.6-4.3 m set State=Saving and said
-                // "GK:DiveSave" while asking for no dive, which normal locomotion cannot cover in
-                // the available flight time.
-                bool dive = lateralOffset > 0.85f;
+                // The dive request must match both the model's reach AND the ballistic dive's own timing
+                // window: launching earlier than the 0.55 s dive can stay airborne (or far earlier than
+                // needed for a short lateral offset) drops the keeper onto the turf or slides him past the
+                // shot before the ball arrives. Before that window opens, track the intercept on foot in
+                // Saving (pre-dive coil) so the launch arrives cleanly with the ball.
+                bool dive = GoalkeeperDecisionModel.ShouldLaunchDive(obs, shot, lateralOffset);
                 State = GoalkeeperState.Saving;
                 _debugSummary = dive
                     ? $"GK:DiveSave(z={interceptPoint.Z:F1}m,{shot.InterceptSeconds:F2}s)"
                     : $"GK:Save(z={interceptPoint.Z:F1}m,{shot.InterceptSeconds:F2}s)";
+                Vector2 faceDir = SimMath.SafeNormalize(ballXZ - selfXZ, new Vector2(obs.AttackingDirectionX, 0f));
+                Vector2 moveDir = lateralOffset > 0.15f
+                    ? diveXZ * Math.Clamp(lateralOffset / GoalkeeperDecisionModel.DiveMinLateralOffsetMeters, 0.35f, 1.0f)
+                    : Vector2.Zero;
                 return new FootballerCommand(
-                    diveXZ, new Vector2(obs.AttackingDirectionX, 0f), true, false, false, false,
+                    moveDir, faceDir, lateralOffset > GoalkeeperDecisionModel.DiveMinLateralOffsetMeters,
+                    false, false, false,
                     dive, diveVec,
                     KickIntentType.None, Vector3.UnitX, 0f, 0f);
             }
@@ -630,15 +637,20 @@ public sealed class GoalkeeperController : IFootballerController
                 ballXZ, mate.PlayerId, mateXZ, mateVelocityXZ, MaxReceivableSpeed);
 
             // Audit F03/F12: a distribution that would run through the keeper's own goal mouth is never a
-            // safe outlet, however well it is priced.
-            if (plan.Feasible && !AimCrossesOwnGoal(ballXZ, plan.AimDirectionXZ, ownGoalX))
+            // safe outlet, however well it is priced. When off the goal line in open play, also refuse
+            // backward ground passes aimed toward own goal so scatter or a pressing striker cannot turn
+            // a release into a point-blank conceded goal.
+            bool backwardGroundOffLine = !goalKick &&
+                                         MathF.Abs(ballXZ.X - ownGoalX) > 4.0f &&
+                                         plan.AimDirectionXZ.X * obs.AttackingDirectionX < -0.15f;
+            if (plan.Feasible && !backwardGroundOffLine && !AimCrossesOwnGoal(ballXZ, plan.AimDirectionXZ, ownGoalX))
             {
                 float lane = TacticalUtilityAiController.EvaluateLaneClearance(
                     ballXZ, plan.TargetXZ, obs.VisiblePlayers, obs.SelfTeam);
                 PassSuccessTerms terms = _passSuccess.Estimate(obs, mate, plan, lane);
-                // Stage SP4: on a goal kick, strictly reject a blocked ground lane so the keeper
-                // never rolls the restart straight into a pressing striker.
-                if (goalKick && terms.LaneBlocked)
+                // Reject blocked ground lanes or an opponent standing directly inside the keeper's
+                // immediate release cone so the keeper never rolls the ball straight into a striker.
+                if (terms.LaneBlocked || HasOpponentInImmediateReleaseCone(obs, ballXZ, plan.AimDirectionXZ))
                     continue;
                 float reception = _receptionValue.Evaluate(
                     obs, mate.PlayerId, plan.TargetXZ, terms.DefenderPressure01).Value;
@@ -742,6 +754,25 @@ public sealed class GoalkeeperController : IFootballerController
             KickIntentType.LoftedPass, new Vector3(wideAim.X, 0f, wideAim.Y), 0.72f, 0f);
     }
 
+    private static bool HasOpponentInImmediateReleaseCone(
+        in FootballerObservation obs,
+        Vector2 ballXZ,
+        Vector2 aimDirXZ)
+    {
+        for (int i = 0; i < obs.VisiblePlayers.Count; i++)
+        {
+            PerceivedEntity opp = obs.VisiblePlayers[i];
+            if (opp.Team == obs.SelfTeam) continue;
+            Vector2 toOpp = new(opp.EstimatedPosition.X - ballXZ.X, opp.EstimatedPosition.Z - ballXZ.Y);
+            float distSq = toOpp.LengthSquared();
+            if (distSq > 2.8f * 2.8f) continue;
+            if (distSq <= 1.35f * 1.35f) return true;
+            float dist = MathF.Sqrt(distSq);
+            if (Vector2.Dot(toOpp / dist, aimDirXZ) > 0.25f) return true;
+        }
+        return false;
+    }
+
     /// <summary>
     /// True when a kick from <paramref name="fromXZ"/> along <paramref name="aimDirXZ"/> would cross
     /// the goalkeeper's own goal line inside (or just beside) the goal mouth.
@@ -754,7 +785,7 @@ public sealed class GoalkeeperController : IFootballerController
         float distanceToGoalLine = MathF.Abs(ownGoalX - fromXZ.X);
         float timeToGoalLine = distanceToGoalLine / MathF.Max(0.05f, MathF.Abs(aimDirXZ.X));
         float zAtGoalLine = fromXZ.Y + aimDirXZ.Y * timeToGoalLine;
-        return MathF.Abs(zAtGoalLine) <= _pitch.HalfGoalWidth + 0.6f;
+        return MathF.Abs(zAtGoalLine) <= _pitch.HalfGoalWidth + 1.5f;
     }
 }
 
@@ -912,6 +943,24 @@ public sealed partial class MatchRulesEngine
     public RestartKind ActiveRestart { get; private set; } = RestartKind.None;
 
     /// <summary>
+    /// True when the currently armed <see cref="RestartKind.IndirectFreeKick"/> was awarded for an
+    /// offside offence, allowing presentation layers to display an explicit OFFSIDE banner.
+    /// </summary>
+    public bool ActiveRestartIsOffside { get; private set; }
+
+    /// <summary>
+    /// Accumulated stoppage time (in raw simulation seconds) for the current half. Applied only on
+    /// match-length halves (&gt;= 60 s) so accelerated broadcast clocks display realistic added time
+    /// without shifting short unit-test halves.
+    /// </summary>
+    public float AddedHalfTimeSeconds { get; private set; }
+
+    private const float DynamicStoppageMinHalfSeconds = 60f;
+    private const float NeutralWhistleMaxExtensionSeconds = 3.5f;
+    private float _firstHalfRegulationSeconds;
+    private bool _firstHalfHadStoppageTime;
+
+    /// <summary>
     /// The restart stamped onto the most recent restart's first contact (audit F14). Diagnostic only:
     /// it proves what the match engine actually handed to the rules engine, while
     /// <see cref="ActiveRestart"/> is the live value.
@@ -949,6 +998,7 @@ public sealed partial class MatchRulesEngine
 
         RestartKind origin = ActiveRestart;
         ActiveRestart = RestartKind.None;
+        ActiveRestartIsOffside = false;
 
         // The first contact is only the restart's own play when it belongs to the team that was
         // awarded the restart. An opponent who intercepts the first touch is playing the ball in
@@ -985,6 +1035,10 @@ public sealed partial class MatchRulesEngine
         Phase = MatchPhase.FirstHalf;
         Period = MatchPeriod.FirstHalf;
         MatchClockSeconds = 0f;
+        AddedHalfTimeSeconds = 0f;
+        _firstHalfRegulationSeconds = 0f;
+        _firstHalfHadStoppageTime = false;
+        ActiveRestartIsOffside = false;
         RestartTeam = TeamId.Home;
         DesignatedSetPieceTakerId = null;
         _restartAwaitingKick = false;
@@ -1025,6 +1079,10 @@ public sealed partial class MatchRulesEngine
         DesignatedSetPieceTakerId = null;
         _restartAwaitingKick = false;
         ActiveRestart = RestartKind.None;
+        ActiveRestartIsOffside = false;
+        AddedHalfTimeSeconds = 0f;
+        _firstHalfRegulationSeconds = 0f;
+        _firstHalfHadStoppageTime = false;
         LastStampedRestartOrigin = RestartKind.None;
         SubPhase = StoppageSubPhase.None;
         SubPhaseTimer = 0f;
@@ -1100,23 +1158,35 @@ public sealed partial class MatchRulesEngine
                 _restartAwaitingKick = false;
                 DesignatedSetPieceTakerId = null;
                 ActiveRestart = RestartKind.None;
+                ActiveRestartIsOffside = false;
             }
         }
 
         MatchClockSeconds += dt;
         float homeDirX = GetHomeAttackDirectionX();
 
-        if (Phase == MatchPhase.FirstHalf && MatchClockSeconds >= halfDurationSeconds)
+        if (Phase == MatchPhase.FirstHalf)
         {
-            BeginHalfTimeAftermath();
-            Events.Add(new MatchRuleEvent(MatchClockSeconds, "HalfTime", TeamId.Away, null, Vector3.Zero, $"HT {HomeScore}-{AwayScore}"));
-            return;
+            float effectiveFirstHalfEnd = ResolveHalfEndClockSeconds(halfDurationSeconds, isSecondHalf: false, ball);
+            if (MatchClockSeconds >= effectiveFirstHalfEnd)
+            {
+                _firstHalfRegulationSeconds = halfDurationSeconds;
+                _firstHalfHadStoppageTime = halfDurationSeconds >= DynamicStoppageMinHalfSeconds &&
+                                            MatchClockSeconds > halfDurationSeconds + 0.01f;
+                BeginHalfTimeAftermath();
+                Events.Add(new MatchRuleEvent(MatchClockSeconds, "HalfTime", TeamId.Away, null, Vector3.Zero, $"HT {HomeScore}-{AwayScore}"));
+                return;
+            }
         }
-        if (Phase == MatchPhase.SecondHalf && MatchClockSeconds >= halfDurationSeconds * 2.0f)
+        if (Phase == MatchPhase.SecondHalf)
         {
-            Phase = MatchPhase.FullTime;
-            Events.Add(new MatchRuleEvent(MatchClockSeconds, "FullTime", TeamId.Home, null, Vector3.Zero, $"FT {HomeScore}-{AwayScore}"));
-            return;
+            float effectiveSecondHalfEnd = ResolveHalfEndClockSeconds(halfDurationSeconds, isSecondHalf: true, ball);
+            if (MatchClockSeconds >= effectiveSecondHalfEnd)
+            {
+                Phase = MatchPhase.FullTime;
+                Events.Add(new MatchRuleEvent(MatchClockSeconds, "FullTime", TeamId.Home, null, Vector3.Zero, $"FT {HomeScore}-{AwayScore}"));
+                return;
+            }
         }
 
         if (contactEvents is { Count: > 0 } && ProcessContactEvents(contactEvents, players, ball, homeDirX, contactGeometry))
@@ -1350,10 +1420,12 @@ public sealed partial class MatchRulesEngine
         if (inPenaltyBox)
         {
             float penSpotX = tacklerOwnGoalX + (tacklerOwnGoalX < 0 ? _pitch.PenaltySpotDistance : -_pitch.PenaltySpotDistance);
+            AccumulateStoppageTime(0.90f);
             TriggerSetPiece(MatchPhase.PenaltyKick, victim.Team, new Vector3(penSpotX, _ballRadius, 0f), players, ball, "Penalty Kick", RestartKind.PenaltyKick);
         }
         else
         {
+            AccumulateStoppageTime(0.65f);
             TriggerSetPiece(MatchPhase.FreeKick, victim.Team, new Vector3(contactLocation.X, _ballRadius, contactLocation.Z), players, ball, "Free Kick", RestartKind.FreeKick);
         }
 
@@ -1421,7 +1493,7 @@ public sealed partial class MatchRulesEngine
                     : contact.BallPosition;
                 TriggerSetPiece(MatchPhase.FreeKick, defendingTeam,
                     new Vector3(offenceSpot.X, _ballRadius, offenceSpot.Z), players, ball,
-                    $"Offside against Player #{contact.PlayerId}", RestartKind.IndirectFreeKick);
+                    $"Offside against Player #{contact.PlayerId}", RestartKind.IndirectFreeKick, isOffside: true);
                 return true;
             }
 
@@ -1576,12 +1648,22 @@ public sealed partial class MatchRulesEngine
         IReadOnlyList<FootballerState> players,
         BallState ball,
         string reason,
-        RestartKind restartKind)
+        RestartKind restartKind,
+        bool isOffside = false)
     {
         Phase = restartPhase;
         RestartTeam = awardedTeam;
         RestartSpot = spot;
         _playersInOffsidePositionAtLastPass.Clear();
+        AccumulateStoppageTime(restartKind switch
+        {
+            RestartKind.PenaltyKick => 1.10f,
+            RestartKind.CornerKick => 0.45f,
+            RestartKind.FreeKick or RestartKind.IndirectFreeKick => 0.45f,
+            RestartKind.GoalKick => 0.35f,
+            RestartKind.ThrowIn => 0.30f,
+            _ => 0f
+        });
 
         // Audit F13: a restart is an atomic state transition. Anything the previous passage of
         // play left behind (stale toucher, stale offside state, ball history, recovery timers,
@@ -1599,6 +1681,7 @@ public sealed partial class MatchRulesEngine
         // Audit F14: carry the restart's Law 11 semantics until its first touch is played. A corner
         // kick that never happens (the phase is replaced again) must not leave an exemption behind.
         ActiveRestart = restartKind;
+        ActiveRestartIsOffside = isOffside && restartKind == RestartKind.IndirectFreeKick;
         LastStampedRestartOrigin = RestartKind.None;
 
         FootballerState? taker = SetPieceTakerSelector.SelectTaker(
@@ -1701,6 +1784,7 @@ public sealed partial class MatchRulesEngine
             _restartAwaitingKick = false;
             DesignatedSetPieceTakerId = null;
             ActiveRestart = RestartKind.None;
+            ActiveRestartIsOffside = false;
             SubPhase = StoppageSubPhase.None;
             CommittedRunUpCommand = null;
             return;
@@ -1717,6 +1801,7 @@ public sealed partial class MatchRulesEngine
                 _restartAwaitingKick = false;
                 DesignatedSetPieceTakerId = null;
                 ActiveRestart = RestartKind.None;
+                ActiveRestartIsOffside = false;
                 SubPhase = StoppageSubPhase.None;
                 SubPhaseTimer = 0f;
                 SubPhaseMaxDuration = 0f;
@@ -1733,6 +1818,7 @@ public sealed partial class MatchRulesEngine
         _restartAwaitingKick = false;
         DesignatedSetPieceTakerId = null;
         ActiveRestart = RestartKind.None;
+        ActiveRestartIsOffside = false;
         SubPhase = StoppageSubPhase.None;
         CommittedRunUpCommand = null;
     }
@@ -1747,7 +1833,7 @@ public sealed partial class MatchRulesEngine
     private void ResumePlayFromRestart(IReadOnlyList<FootballerState> players, BallState ball)
     {
         if (Phase == MatchPhase.HalfTime)
-            Period = MatchPeriod.SecondHalf;
+            TransitionToSecondHalfPeriod();
 
         if (Phase is MatchPhase.HalfTime or MatchPhase.GoalScored)
         {
@@ -1798,6 +1884,7 @@ public sealed partial class MatchRulesEngine
         // Audit F14: the kickoff is the restart in play until its first touch. It is NOT an offside
         // exemption (a player can be offside from a kickoff), so it is informational only.
         ActiveRestart = RestartKind.Kickoff;
+        ActiveRestartIsOffside = false;
         LastStampedRestartOrigin = RestartKind.None;
         SubPhase = StoppageSubPhase.Ready;
         SubPhaseTimer = 0f;
@@ -1819,5 +1906,67 @@ public sealed partial class MatchRulesEngine
                 ? TakerSetupFacingXZ
                 : new Vector2(-sideDir, 0f);
         }
+    }
+
+    private void AccumulateStoppageTime(float seconds)
+    {
+        if (seconds <= 0f) return;
+        AddedHalfTimeSeconds += seconds;
+    }
+
+    private void TransitionToSecondHalfPeriod()
+    {
+        Period = MatchPeriod.SecondHalf;
+        AddedHalfTimeSeconds = 0f;
+        if (_firstHalfHadStoppageTime && _firstHalfRegulationSeconds >= DynamicStoppageMinHalfSeconds)
+        {
+            // Normalize second-half kickoff clock to the regulation half boundary so MatchDisplayClock
+            // opens the second half cleanly at 45:00 rather than carrying first-half added time over.
+            MatchClockSeconds = _firstHalfRegulationSeconds;
+        }
+        _firstHalfHadStoppageTime = false;
+    }
+
+    private float ResolveHalfEndClockSeconds(float halfDurationSeconds, bool isSecondHalf, BallState ball)
+    {
+        float regulationEnd = isSecondHalf ? halfDurationSeconds * 2.0f : halfDurationSeconds;
+        if (halfDurationSeconds < DynamicStoppageMinHalfSeconds)
+            return regulationEnd;
+
+        float minAdded = MathF.Min(halfDurationSeconds * 0.022f, 5.5f); // ~1' broadcast minimum on 4-min half
+        float maxAdded = MathF.Min(halfDurationSeconds * 0.075f, 18.0f);
+        float targetAdded = Math.Clamp(MathF.Max(AddedHalfTimeSeconds, minAdded), minAdded, maxAdded);
+        float baseEnd = regulationEnd + targetAdded;
+
+        if (MatchClockSeconds < baseEnd)
+            return baseEnd;
+
+        // Neutral-phase whistle guard: never blow mid-shot or during an imminent box attack;
+        // wait briefly until play clears the final 20 m or the hard extension cap expires.
+        bool activeDanger = IsBallInAttackingDangerForWhistle(ball);
+        if (activeDanger && MatchClockSeconds < baseEnd + NeutralWhistleMaxExtensionSeconds)
+            return baseEnd + NeutralWhistleMaxExtensionSeconds;
+
+        return baseEnd;
+    }
+
+    private bool IsBallInAttackingDangerForWhistle(BallState ball)
+    {
+        if (ActiveRestart is RestartKind.PenaltyKick or RestartKind.CornerKick)
+            return true;
+
+        float distToNearestGoalLine = _pitch.HalfLength - MathF.Abs(ball.Position.X);
+        if (distToNearestGoalLine <= 20.0f && MathF.Abs(ball.Position.Z) <= _pitch.PenaltyAreaWidth * 0.55f)
+            return true;
+
+        // Live shot travelling toward either goal mouth.
+        if (KickIntents.IsShot(ball.LastPlay.Intent))
+        {
+            float vx = ball.Velocity.X;
+            if (MathF.Abs(vx) > 6.0f && (ball.Position.X * vx > 0f || distToNearestGoalLine <= 30.0f))
+                return true;
+        }
+
+        return false;
     }
 }

@@ -424,6 +424,8 @@ public partial class CareerEntryNode : Control
         _errorMessage = string.Empty;
         GameSession.ActiveCareer = session;
         GameSession.PendingCareerMatch = null;
+        GameSession.LastCareerMatchSummary = string.Empty;
+        GameSession.LastCareerAdvanceEvent = null;
         GetTree().ChangeSceneToFile(GameSession.CareerHubScene);
     }
 

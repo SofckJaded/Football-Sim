@@ -28,7 +28,14 @@ public sealed class FootballerState
     public Vector3 PreviousPosition { get; set; }
     public Vector3 Velocity { get; set; }
     public Vector2 FacingXZ { get; set; } = new(1f, 0f);
+    /// <summary>Current short-term stamina / sprint energy (0..MaxStamina01).</summary>
     public float Stamina01 { get; set; } = 1.0f;
+
+    /// <summary>
+    /// Long-term match stamina ceiling (0..1, FIFA-style). Permanently erodes as the player sprints
+    /// and works during the match; short-term <see cref="Stamina01"/> can never recover above this cap.
+    /// </summary>
+    public float MaxStamina01 { get; set; } = 1.0f;
     public float Balance01 { get; set; } = 1.0f;
     public float ControlQuality01 { get; set; } = 0.0f;
     public float KickRecoveryTimer { get; set; } = 0.0f;

@@ -43,7 +43,16 @@ public static class BroadcastCamera
     /// <summary>Follows the ball (match framing) for one frame of <paramref name="deltaSeconds"/>.</summary>
     public static void Follow(Camera3D camera, System.Numerics.Vector3 ballPosition, float zoomHeight, float deltaSeconds)
     {
-        Vector3 focus = new(ballPosition.X * 0.72f, 0f, ballPosition.Z * 0.60f);
+        // Keep midfield motion smooth while clamping maximum framing lag relative to the ball so wide
+        // touchline runs and byline box actions always stay comfortably inside viewport margins.
+        float rawFocusX = ballPosition.X * 0.78f;
+        float rawFocusZ = ballPosition.Z * 0.68f;
+        float clampedX = Mathf.Clamp(rawFocusX, ballPosition.X - 9.5f, ballPosition.X + 9.5f);
+        float clampedZ = Mathf.Clamp(rawFocusZ, ballPosition.Z - 7.5f, ballPosition.Z + 7.5f);
+        Vector3 focus = new(
+            Mathf.Clamp(clampedX, -44.0f, 44.0f),
+            0f,
+            Mathf.Clamp(clampedZ, -26.0f, 26.0f));
         SmoothTowards(camera, focus, zoomHeight, DistanceBehind, CameraSmoothing.MatchHalfLifeSeconds, deltaSeconds);
     }
 

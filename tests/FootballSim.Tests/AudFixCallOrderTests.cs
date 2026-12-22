@@ -567,14 +567,76 @@ public sealed class AudFixCallOrderTests
     /// contact changes moves the shipped 11v11 match to (659/841 possession ticks, 238/465 controlled ticks,
     /// 5/7 attempted, 4/7 completed passes, 3/0 published/continued combinations). The AUD-13c property is
     /// still pinned by the zero-delay tests above.</para>
+    /// <para><b>Phase 5 (set pieces, stamina curve, tackle fouls/spills, stoppage time &amp; 2-pass capsule separation) re-capture:</b>
+    /// goal-side 9.25 m deep free-kick clearance and encroachment sprint-out during <c>TransitionJog</c>,
+    /// rebalanced freshness-scaled sprint drain / moderated recovery stamina curve, late beaten standing-tackle
+    /// foul evaluation and touchline/wide-block spill pacing, emergency touchline clearances, dynamic stoppage
+    /// time with neutral-phase whistle, and 2-pass capsule separation move the shipped 11v11 match to
+    /// (1025/361 possession ticks, 467/75 controlled ticks, 8/4 attempted, 7/3 completed passes, 5/1
+    /// published/continued combinations). The AUD-13c property is still pinned by the zero-delay tests above.</para>
+    /// <para><b>ai91 (defence positioning, 1v1 breakaway carry &amp; GK hold/release safety) re-capture:</b>
+    /// compact weak-side full-back/CB shifting past halfway, goal-side cover anchor when the presser is
+    /// beaten, CB breakaway leash waiver when non-CBs are beaten, 1v1 breakaway carry sprinting without
+    /// trailing-defender <c>TakeOnDefender</c> or <c>ShieldBall</c> slowdowns, and Law 12 respect plus
+    /// unobstructed/punt GK release move the shipped 11v11 match to (792/420 possession ticks, 328/124
+    /// controlled ticks, 10/4 attempted, 9/3 completed passes, 8/1 published/continued combinations).
+    /// The AUD-13c property is still pinned by the zero-delay tests above.</para>
+    /// <para><b>ai92 (anti-swarming defence, active striker box runs, open-carry vs diagonal, 2v1 dribble guard &amp; high-line CB handover) re-capture:</b>
+    /// excluding already-pressed carriers from duplicate man-marking, keeping covered support in shape instead
+    /// of swarming Delay, keeping wingers out of central striker marking, retiring arrived midfield runs and
+    /// peeling around goal-side markers, discounting unforced long diagonals when open forward grass exists,
+    /// pricing 2v1 + exit-lane cover on take-ons, aligning high-line CB handover zones/depth, and tightening
+    /// the striker defending offset move the shipped 11v11 match to (1120/380 possession ticks, 496/113
+    /// controlled ticks, 14/6 attempted, 13/5 completed passes, 10/3 published/continued combinations). The
+    /// AUD-13c property is still pinned by the zero-delay tests above.</para>
+    /// <para><b>ai93 (attacking-half open-runway carry drive, trailing-chaser corridor contest, switch/ManOn guard) re-capture:</b>
+    /// adding bounded open-forward-runway preference outside <see cref="ActionValueScale.ShotRangeMeters"/> in the
+    /// attacking half (5..12 m ramp), attenuating prolonged solo-carry taper on clear open runways, relaxing the
+    /// trailing-chaser exit-corridor space gate (0.65 -&gt; 0.45) so retreating defenders 10 m ahead do not force
+    /// full trailing contact risk, suppressing <see cref="SwitchRecognition"/> when no front/abreast presser blocks
+    /// an open forward lane, and scoping <see cref="ActionValueScale.CallBouncePassBonus"/> off long (&gt; 14 m)
+    /// lateral passes move the shipped 11v11 match to (928/572 possession ticks, 385/278 controlled ticks, 12/4
+    /// attempted, 11/4 completed passes, 7/3 published/continued combinations). The AUD-13c property is still pinned
+    /// by the zero-delay tests above.</para>
+    /// <para><b>ai94 (pass arrival race ramp, clean-corridor floor, reception control penalty &amp; completion-scaled pass bonuses) re-capture:</b>
+    /// tightening <see cref="PassSuccessModel.DecisiveRaceMarginSeconds"/> / <see cref="PassSuccessModel.DecisiveRaceRampSeconds"/>
+    /// to 0.10 s / 0.10 s (0 s to −0.10 s ramp so a clean lane cannot rescue a lost race), raising the unpromised
+    /// clean-corridor floor to <see cref="CandidateGenerator.MinViableCleanCorridorCompletion01"/> (0.40) while keeping
+    /// 0.30 for promised runs, adding ball arrival speed, scouted first-touch skill, and reception pressure to the
+    /// control penalty (cap raised 0.18 -&gt; 0.30), and scaling positive tactical pass preference by completion
+    /// probability move the shipped 11v11 match to (1412/88 possession ticks, 733/45 controlled ticks, 12/1 attempted,
+    /// 12/0 completed passes, 6/3 published/continued combinations). The AUD-13c property is still pinned by the
+    /// zero-delay tests above.</para>
+    /// <para><b>ai95 (timed GK dive launch window, controlled-dribble shot guard &amp; post-dive get-up cooldown) re-capture:</b>
+    /// gating goalkeeper dive launches on <see cref="GoalkeeperDecisionModel.ShouldLaunchDive"/> (bounded by
+    /// <see cref="BallContactRules.KeeperDiveSeconds"/> and reflex-scaled ballistic dive travel time), excluding
+    /// <see cref="BallControlState.Controlled"/> dribbles from the in-flight shot gate, and enforcing
+    /// <see cref="BallContactRules.KeeperDiveRecoverySeconds"/> after a dive ends slightly shift late-tick
+    /// keeper/ball coordinates while preserving all analytics, call and combination totals
+    /// (1412/88 possession ticks, 733/45 controlled ticks, 12/1 attempted, 12/0 completed passes,
+    /// 6/3 published/continued combinations). The AUD-13c property is still pinned by the zero-delay tests above.</para>
+    /// <para><b>FIFA two-tier stamina re-capture:</b> splitting <see cref="FootballerState.Stamina01"/> (short-term
+    /// sprint energy) from <see cref="FootballerState.MaxStamina01"/> (permanent match fatigue ceiling) legitimately
+    /// changes sprint-speed fatigue over the 1500-tick passage. The AUD-13c property is still pinned by the
+    /// zero-delay tests above.</para>
+    /// <para><b>ai96 (defensive press standoff, containment handoff, Running Jockey, goal-side cover engagement,
+    /// tackle-duel non-stacking &amp; pre-duel cooldown refund) re-capture:</b> shrinking <see cref="PressPolicy.PressStandoffFor"/>
+    /// inside own-box danger / covered <c>DelayRecover</c> / touchline squeezes, widening <see cref="PressPolicy.ShouldContainCarrier"/>
+    /// close-range handoff with dampened lateral feint velocity mirroring, switching goal-ward jockeying to
+    /// Running Jockey, letting directly attacked <see cref="TacticalJob.CoverDefender"/> close with <c>SupportPress</c> /
+    /// <c>WantsTackle</c>, adding the <c>BallPossession</c> goal-side CB direct-confrontation waiver, guarding
+    /// <c>closeControlBonus</c> against <c>FeintPhase.Exit</c> stacking, gating <c>ShouldCommitTackle</c> Trigger 3
+    /// on facing/availability, and capping refunded tackle cooldown on pre-duel rejections move the shipped 11v11
+    /// match to (904/596 possession ticks, 485/412 controlled ticks, 6/3 attempted, 6/3 completed passes, 3/0
+    /// published/continued combinations). The AUD-13c property is still pinned by the zero-delay tests above.</para>
     /// </summary>
     private const string ExpectedDefaultScenarioFingerprint =
-        "tick=1500|ball=-14.347424,11.4762335|players=1:-48.69337,1.2461106;2:-28.869596,18.412321;" +
-        "3:-28.046455,-4.8423824;4:-32.70615,6.878491;5:-27.76899,5.1379223;6:-19.831905,15.672486;" +
-        "7:-21.410677,15.730125;8:-17.919035,-5.0917645;9:-5.6199474,8.021159;10:-20.359535,-4.095491;" +
-        "11:-22.698954,-20.619452;12:36.84763,2.8243191;13:-0.10155461,-10.45771;14:12.345055,20.065998;" +
-        "15:4.043837,-6.4219666;16:2.013074,13.54635;17:1.1905941,1.794221;18:-23.195728,-22.975922;" +
-        "19:-21.298811,-2.7524366;20:-28.851297,6.1640635;21:-13.447407,11.004812;22:-19.855268,17.504719;|" +
-        "analytics=659,841,238,465,5,7,4,7,0,0,0,0|calls=194,4268,185,0|" +
-        "combinations=3,0,0,0,1,0,1";
+        "tick=1500|ball=-9.864914,-14.2510605|players=1:-41.561523,-2.8877444;2:-20.263676,23.991184;" +
+        "3:-16.287264,-17.044392;4:-21.500402,5.5283446;5:-21.307665,-9.611868;6:-21.253876,-4.239506;" +
+        "7:7.7111893,15.839981;8:-12.28979,5.2078705;9:3.4900446,-9.147942;10:-13.637802,-2.7995646;" +
+        "11:-9.3726635,-11.632548;12:48.985317,-0.9502221;13:16.3276,-14.79389;14:15.07287,5.3590403;" +
+        "15:16.182049,-11.457169;16:15.476549,-2.7997432;17:-4.1999164,-4.939779;18:-7.9893317,-11.169921;" +
+        "19:-1.0675013,-7.587126;20:-12.223424,-1.2491611;21:0.30001843,3.265708;22:-11.698451,0.8025722;|" +
+        "analytics=904,596,485,412,6,3,6,3,0,0,0,0|calls=170,4701,157,0|" +
+        "combinations=3,0,0,0,2,0,0";
 }

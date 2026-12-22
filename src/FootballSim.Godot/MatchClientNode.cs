@@ -77,6 +77,8 @@ public partial class MatchClientNode : Node3D
     private readonly HumanControlReader _controls = new();
     private MeshInstance3D _humanAimArrow = null!;
     private int _inspectedPlayerId = 9;
+    private int _lastActivePlayerId = -1;
+    private int _lastFocusPlayerId = -1;
     private int? _humanPlayerId;
     private float _halfDurationSeconds = MatchSetupOptions.DefaultHalfDurationSeconds;
     private float _ballRadius = BallGeometry.DefaultRadius;
@@ -126,6 +128,18 @@ public partial class MatchClientNode : Node3D
 
     /// <summary>True while "sim to full time" is fast-forwarding the engine tick-by-tick.</summary>
     private bool _careerFastForward;
+
+    /// <summary>Full-screen loading/progress overlay shown while fast-forwarding a career match to full time.</summary>
+    private Control? _simProgressOverlay;
+    private ProgressBar? _simProgressBar;
+    private Label? _simProgressPercentLabel;
+
+    /// <summary>
+    /// Brief presentation hold at 00:00 before tick 1 so the player sees the kickoff formation at the
+    /// centre spot instead of loading into live play with the ball already kicked to their feet.
+    /// </summary>
+    private float _preKickoffHoldSeconds;
+    private bool _skipFirstProcessDelta = true;
 
     /// <summary>Stage C5: AI substitution director driving both teams' benches during career matches.</summary>
     private MatchSubstitutionDirector? _substitutionDirector;
@@ -285,6 +299,14 @@ public partial class MatchClientNode : Node3D
                 new Vector3(_engine.Ball.Position.X * 0.72f, 0f, _engine.Ball.Position.Z * 0.60f),
                 CameraZoomHeight);
         }
+        else if (!GameSession.DevBootQuickMatch &&
+                 !GameSession.DevBootCareerMatch &&
+                 _engine.CurrentTick == 0 &&
+                 _engine.Rules.ActiveRestart == RestartKind.Kickoff)
+        {
+            _preKickoffHoldSeconds = 1.25f;
+            BroadcastCamera.SnapTo(_camera, Vector3.Zero, CameraZoomHeight);
+        }
         UpdateDebugStatus();
 
         if (_careerMatch is not null && _careerMatch.HumanStartsOnBench && !_humanWasActiveOnPitch &&
@@ -322,6 +344,44 @@ public partial class MatchClientNode : Node3D
         if (IsMatchPaused)
         {
             UpdatePresentation(frameDelta);
+            return;
+        }
+
+        // Discard the initial frame's scene-load delta hitch so tick 1 never fires during scene load.
+        if (_skipFirstProcessDelta)
+        {
+            _skipFirstProcessDelta = false;
+            SyncVisualTransforms(0f, 0f, 0f);
+            UpdatePresentation(0f);
+            return;
+        }
+
+        // Brief pre-kickoff hold at 00:00 so both teams visibly line up for kick-off before play begins.
+        if (_preKickoffHoldSeconds > 0f && !_careerFastForward)
+        {
+            _preKickoffHoldSeconds = MathF.Max(0f, _preKickoffHoldSeconds - MathF.Min(frameDelta, 0.05f));
+            SyncVisualTransforms(0f, frameDelta, 0f);
+            UpdatePresentation(frameDelta);
+            return;
+        }
+
+        // Fast-forwarding a career match to full time: keep the live pitch/HUD hidden behind the
+        // loading progress overlay and only advance the simulation ticks + progress bar.
+        if (_careerMatch is not null && _careerFastForward)
+        {
+            const int ticksPerFrame = 2_500;
+            for (int i = 0; i < ticksPerFrame && _engine.Rules.Phase != MatchPhase.FullTime; i++)
+            {
+                _engine.StepTick();
+                _substitutionDirector?.Evaluate(_engine);
+            }
+
+            UpdateSimProgressOverlay();
+
+            if (!_careerCommitted && _engine.Rules.Phase == MatchPhase.FullTime)
+            {
+                CommitCareerMatch();
+            }
             return;
         }
 
@@ -383,20 +443,6 @@ public partial class MatchClientNode : Node3D
         }
 
         int steps;
-        if (_careerMatch is not null && _careerFastForward)
-        {
-            // "Sim to full time": step the engine as fast as a frame allows (the same fixed ticks, just
-            // delivered in bigger batches) instead of waiting on the render clock.
-            steps = 0;
-            const int ticksPerFrame = 2_500;
-            for (int i = 0; i < ticksPerFrame && _engine.Rules.Phase != MatchPhase.FullTime; i++)
-            {
-                _engine.StepTick();
-                _substitutionDirector?.Evaluate(_engine);
-                steps++;
-            }
-        }
-        else
         {
             steps = _clock.Advance(delta, (float)timeScale);
             int actualSteps = 0;
@@ -455,8 +501,8 @@ public partial class MatchClientNode : Node3D
     {
         InputDeviceTracker.ProcessInput(@event);
 
-        // Active Pause / Post-Match overlays consume their own navigation & close inputs in _Input.
-        if (IsMatchPaused)
+        // Active Pause / Post-Match / Sim-Progress overlays consume their own inputs.
+        if (IsMatchPaused || _careerFastForward)
         {
             return;
         }
@@ -942,16 +988,80 @@ public partial class MatchClientNode : Node3D
         if (human is { IsSpectatorMode: false })
         {
             FootballerState? locked = FindPlayer(human.LockedPlayerId);
-            if (locked is { IsActiveOnPitch: true }) return locked;
+            if (locked is { IsActiveOnPitch: true })
+            {
+                _lastActivePlayerId = locked.Id;
+                return locked;
+            }
+        }
+
+        // Freeze active-card polling during goal celebration aftermath: keep the scorer (or last active
+        // player) locked on the HUD instead of flickering through nearby players after possession resets.
+        if (_engine.Rules.Phase == MatchPhase.GoalScored)
+        {
+            if (_engine.Rules.LastGoalScorerId is int scorerId &&
+                FindPlayer(scorerId) is { IsActiveOnPitch: true } scorer)
+            {
+                _lastActivePlayerId = scorer.Id;
+                return scorer;
+            }
+
+            if (_lastActivePlayerId >= 0 &&
+                FindPlayer(_lastActivePlayerId) is { IsActiveOnPitch: true } frozenActive)
+            {
+                return frozenActive;
+            }
         }
 
         if (_engine.Possession.ControllingPlayerId is int carrierId &&
             FindPlayer(carrierId) is { IsActiveOnPitch: true } carrier)
         {
+            _lastActivePlayerId = carrier.Id;
             return carrier;
         }
 
-        return NearestPlayer(_engine.Ball.Position, TeamId.Home) ?? _engine.Players[0];
+        if (_engine.Possession.State == BallControlState.InFlightPass &&
+            _engine.Possession.IntendedReceiverId is int receiverId &&
+            FindPlayer(receiverId) is { IsActiveOnPitch: true } receiver)
+        {
+            _lastActivePlayerId = receiver.Id;
+            return receiver;
+        }
+
+        if (_engine.Rules.ActiveRestart != RestartKind.None &&
+            _engine.Rules.DesignatedSetPieceTakerId is int takerId &&
+            FindPlayer(takerId) is { IsActiveOnPitch: true } taker)
+        {
+            _lastActivePlayerId = taker.Id;
+            return taker;
+        }
+
+        // Loose-ball stability: avoid snapping/flashing to Home #1 GK (Players[0]) when possession is
+        // momentarily null. Switch only if a live contender is right on the loose ball; otherwise retain
+        // the last valid active player (with POSSESSION cleared to ACTIVE).
+        FootballerState? nearestContender = NearestPlayerAnyTeam(_engine.Ball.Position);
+        if (nearestContender is not null)
+        {
+            float dx = nearestContender.Position.X - _engine.Ball.Position.X;
+            float dz = nearestContender.Position.Z - _engine.Ball.Position.Z;
+            if (dx * dx + dz * dz <= 4.5f * 4.5f)
+            {
+                _lastActivePlayerId = nearestContender.Id;
+                return nearestContender;
+            }
+        }
+
+        if (_lastActivePlayerId >= 0 &&
+            FindPlayer(_lastActivePlayerId) is { IsActiveOnPitch: true } previousActive)
+        {
+            return previousActive;
+        }
+
+        FootballerState fallback = nearestContender
+            ?? NearestOutfieldOrAnyPlayer(_engine.Ball.Position)
+            ?? _engine.Players[0];
+        _lastActivePlayerId = fallback.Id;
+        return fallback;
     }
 
     /// <summary>
@@ -961,14 +1071,53 @@ public partial class MatchClientNode : Node3D
     /// </summary>
     private FootballerState ResolveFocusPlayer(FootballerState active)
     {
+        if (_engine.Rules.Phase == MatchPhase.GoalScored &&
+            _lastFocusPlayerId >= 0 &&
+            _lastFocusPlayerId != active.Id &&
+            FindPlayer(_lastFocusPlayerId) is { IsActiveOnPitch: true } frozenFocus)
+        {
+            return frozenFocus;
+        }
+
         if (_engine.Possession.ControllingPlayerId is int carrierId && carrierId != active.Id &&
             FindPlayer(carrierId) is { IsActiveOnPitch: true } carrier)
         {
+            _lastFocusPlayerId = carrier.Id;
             return carrier;
         }
 
         TeamId otherTeam = active.Team == TeamId.Home ? TeamId.Away : TeamId.Home;
-        return NearestPlayer(active.Position, otherTeam) ?? active;
+        FootballerState focus = NearestPlayer(active.Position, otherTeam) ?? active;
+        _lastFocusPlayerId = focus.Id;
+        return focus;
+    }
+
+    private FootballerState? NearestOutfieldOrAnyPlayer(System.Numerics.Vector3 point)
+    {
+        FootballerState? bestOutfield = null;
+        float bestOutfieldDistSq = float.MaxValue;
+        FootballerState? bestAny = null;
+        float bestAnyDistSq = float.MaxValue;
+        IReadOnlyList<FootballerState> players = _engine.Players;
+        for (int i = 0; i < players.Count; i++)
+        {
+            FootballerState player = players[i];
+            if (!player.IsActiveOnPitch) continue;
+            float dx = player.Position.X - point.X;
+            float dz = player.Position.Z - point.Z;
+            float distSq = dx * dx + dz * dz;
+            if (distSq < bestAnyDistSq)
+            {
+                bestAnyDistSq = distSq;
+                bestAny = player;
+            }
+            if (player.Role != TacticalRole.Goalkeeper && distSq < bestOutfieldDistSq)
+            {
+                bestOutfieldDistSq = distSq;
+                bestOutfield = player;
+            }
+        }
+        return bestOutfield ?? bestAny;
     }
 
     private FootballerState? FindPlayer(int playerId)
@@ -1518,11 +1667,14 @@ public partial class MatchClientNode : Node3D
         if (_careerMatch is null || _careerSession is null || _careerCommitted) return;
 
         _careerFastForward = false;
+        HideSimProgressOverlay();
         _touchlineSpeedIndex = 0;
         _touchlineWatchingRemainder = false;
         DismissBenchUi();
         DismissSubOffOverlay();
         HideCareerPause();
+        SyncVisualTransforms(0f, 0f, 0f);
+        UpdatePresentation(0f);
 
         try
         {
@@ -1629,7 +1781,141 @@ public partial class MatchClientNode : Node3D
         DismissBenchUi();
         _postMatchOverlay.CloseSilent();
         _pauseOverlay.CloseSilent();
+        _preKickoffHoldSeconds = 0f;
         _careerFastForward = true;
+        ShowSimProgressOverlay();
+        UpdateSimProgressOverlay();
+    }
+
+    private void ShowSimProgressOverlay()
+    {
+        HideSimProgressOverlay();
+
+        var backdrop = new ColorRect
+        {
+            Color = UiPalette.BgCanvas,
+            MouseFilter = Control.MouseFilterEnum.Stop
+        };
+        backdrop.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+
+        var center = new CenterContainer
+        {
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        center.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        backdrop.AddChild(center);
+
+        var card = new LiquidGlassPanel
+        {
+            CustomMinimumSize = new Vector2(460f, 0f)
+        };
+        card.SetPadding(28, 28, 24, 24);
+        card.SetAccentTints(_clubIdentity.HomePrimary, _clubIdentity.AwayPrimary, washStrength: 0.14f, topStripePx: 3f);
+        center.AddChild(card);
+
+        var stack = new VBoxContainer();
+        stack.AddThemeConstantOverride("separation", 12);
+        card.AddContent(stack);
+
+        var eyebrow = new Label
+        {
+            Text = $"{_clubIdentity.HomeName.ToUpperInvariant()}  VS  {_clubIdentity.AwayName.ToUpperInvariant()}",
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        eyebrow.AddThemeFontOverride("font", UiTheme.BodySemiBold);
+        eyebrow.AddThemeFontSizeOverride("font_size", 12);
+        eyebrow.AddThemeColorOverride("font_color", UiPalette.TextSecondary);
+        stack.AddChild(eyebrow);
+
+        var heading = new Label
+        {
+            Text = "SIMULATING MATCH",
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        UiTheme.ApplyDisplayFont(heading, 24);
+        heading.AddThemeColorOverride("font_color", UiPalette.TextPrimary);
+        stack.AddChild(heading);
+
+        var bar = new ProgressBar
+        {
+            MinValue = 0.0,
+            MaxValue = 100.0,
+            Value = 0.0,
+            ShowPercentage = false,
+            CustomMinimumSize = new Vector2(0f, 12f),
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
+        };
+        var trackStyle = new StyleBoxFlat
+        {
+            BgColor = UiPalette.SurfacePressed,
+            CornerRadiusTopLeft = 6,
+            CornerRadiusTopRight = 6,
+            CornerRadiusBottomLeft = 6,
+            CornerRadiusBottomRight = 6
+        };
+        var fillStyle = new StyleBoxFlat
+        {
+            BgColor = UiPalette.AccentPrimary,
+            CornerRadiusTopLeft = 6,
+            CornerRadiusTopRight = 6,
+            CornerRadiusBottomLeft = 6,
+            CornerRadiusBottomRight = 6
+        };
+        bar.AddThemeStyleboxOverride("background", trackStyle);
+        bar.AddThemeStyleboxOverride("fill", fillStyle);
+        stack.AddChild(bar);
+
+        var footer = new HBoxContainer
+        {
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
+        };
+        stack.AddChild(footer);
+
+        var subLabel = new Label
+        {
+            Text = "Simulating to full time...",
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
+        };
+        subLabel.AddThemeFontOverride("font", UiTheme.BodyFont);
+        subLabel.AddThemeFontSizeOverride("font_size", 12);
+        subLabel.AddThemeColorOverride("font_color", UiPalette.TextMuted);
+        footer.AddChild(subLabel);
+
+        var pctLabel = new Label
+        {
+            Text = "0%",
+            HorizontalAlignment = HorizontalAlignment.Right
+        };
+        pctLabel.AddThemeFontOverride("font", UiTheme.BodyTabularFont);
+        pctLabel.AddThemeFontSizeOverride("font_size", 13);
+        pctLabel.AddThemeColorOverride("font_color", UiPalette.AccentPrimary);
+        footer.AddChild(pctLabel);
+
+        _simProgressOverlay = backdrop;
+        _simProgressBar = bar;
+        _simProgressPercentLabel = pctLabel;
+        _hudCanvas.AddChild(backdrop);
+    }
+
+    private void UpdateSimProgressOverlay()
+    {
+        if (_simProgressBar is null || _simProgressPercentLabel is null) return;
+
+        float totalSeconds = MathF.Max(1f, 2f * _halfDurationSeconds);
+        float pct = _engine.Rules.Phase == MatchPhase.FullTime
+            ? 100f
+            : Math.Clamp((_engine.Rules.MatchClockSeconds / totalSeconds) * 100f, 0f, 99f);
+        _simProgressBar.Value = pct;
+        _simProgressPercentLabel.Text = $"{MathF.Round(pct):0}%";
+    }
+
+    private void HideSimProgressOverlay()
+    {
+        if (_simProgressOverlay is null) return;
+        _simProgressOverlay.QueueFree();
+        _simProgressOverlay = null;
+        _simProgressBar = null;
+        _simProgressPercentLabel = null;
     }
 
     /// <summary>Opens the Stage U5 Quick Match Full-Time broadcast report.</summary>
@@ -1989,17 +2275,26 @@ public partial class MatchClientNode : Node3D
             {
                 // Leaving before full time: the match is abandoned, not half-applied.
                 _careerSession.DiscardLiveMatch();
+                GameSession.LastCareerAdvanceEvent = null;
             }
             else if (_careerMatch?.IsTrialMatch != true)
             {
                 try
                 {
-                    _careerSession.AdvanceToNextEventOrMatchday();
+                    // Phase 1: resolve this week's fixtures so the Hub opens in Post-Match Recovery
+                    // with updated stats/form and real post-whistle condition, ready for Advance Week.
+                    _careerSession.ApplyMatchdayResults();
+                    GameSession.LastCareerAdvanceEvent = null;
                 }
                 catch (InvalidOperationException exception)
                 {
-                    GD.PushError($"Career advance after the match failed: {exception.Message}");
+                    GameSession.LastCareerAdvanceEvent = null;
+                    GD.PushError($"Career matchday apply failed: {exception.Message}");
                 }
+            }
+            else
+            {
+                GameSession.LastCareerAdvanceEvent = null;
             }
 
             CareerSaveFiles.TryAutosave(_careerSession, out _);
@@ -2019,6 +2314,7 @@ public partial class MatchClientNode : Node3D
         if (_careerSession is not null)
         {
             if (!_careerCommitted) _careerSession.DiscardLiveMatch();
+            GameSession.LastCareerAdvanceEvent = null;
             CareerSaveFiles.TryAutosave(_careerSession, out _);
         }
 

@@ -347,11 +347,13 @@ public sealed class CombinationCoordinatorTests
                 toRegion) > 0.98f,
             "the continuation pass was not aimed at the contract's region");
 
-        // The continuation preference is the documented bounded bonus, scaled by the remaining promise.
-        float highPreference = promised.Terms.Preference;
-        float lowPreference = Candidate(low, InitiatorId, CandidateGenerator.RunPassTag).Terms.Preference;
+        // The continuation preference is the documented bounded bonus, scaled by the remaining promise
+        // and (ai94) by the candidate's completion probability.
+        UtilityCandidate lowPromised = Candidate(low, InitiatorId, CandidateGenerator.RunPassTag);
+        float highRaw = promised.Terms.Preference / promised.Terms.Probability01;
+        float lowRaw = lowPromised.Terms.Preference / lowPromised.Terms.Probability01;
         Assert.Equal(CandidateGenerator.CombinationContinuationBonus * 0.4f,
-            highPreference - lowPreference, 3);
+            highRaw - lowRaw, 3);
     }
 
     [Fact]
@@ -378,10 +380,10 @@ public sealed class CombinationCoordinatorTests
         control.GenerateOnBallCandidates(neutral, OppGoal(), OffsideLine);
         treated.GenerateOnBallCandidates(contracted, OppGoal(), OffsideLine);
 
-        float controlScore = PassScore(control, ThirdRunnerId, CandidateGenerator.RunPassTag);
-        float treatedScore = PassScore(treated, ThirdRunnerId, CandidateGenerator.RunPassTag);
-        float expected = CandidateGenerator.CombinationContinuationBonus * 0.8f;
-        Assert.Equal(controlScore + expected, treatedScore, 3);
+        UtilityCandidate controlCand = Candidate(control, ThirdRunnerId, CandidateGenerator.RunPassTag);
+        UtilityCandidate treatedCand = Candidate(treated, ThirdRunnerId, CandidateGenerator.RunPassTag);
+        float expected = CandidateGenerator.CombinationContinuationBonus * 0.8f * controlCand.Terms.Probability01;
+        Assert.Equal(controlCand.UtilityScore + expected, treatedCand.UtilityScore, 3);
         Assert.True(HasCandidate(treated, ThirdRunnerId, CandidateGenerator.RunPassTag));
         Assert.True(HasCandidate(control, ThirdRunnerId, CandidateGenerator.RunPassTag));
     }

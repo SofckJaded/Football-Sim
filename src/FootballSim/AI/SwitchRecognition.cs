@@ -253,9 +253,11 @@ public static class SwitchRecognition
         // A keeper's distribution is the keeper's own decision (A6.5b); the recognizer does not re-price it.
         if (obs.SelfRole == TacticalRole.Goalkeeper) return false;
 
-        // ai65: a central carrier clean through 1v1 on goal must not be pulled out to the touchline by a
-        // wide-switch bonus triggered by trailing chasers.
+        // ai65 / ai93: a carrier clean through toward goal or driving into a wide-open forward runway with no
+        // front/abreast presser is not trapped in a near-side overload and must not be pulled wide by a switch
+        // bonus triggered solely by a trailing chaser.
         if (IsCentralOneOnOneTowardGoal(obs, ballXZ, pitchHalfLength)) return false;
+        if (HasUnblockedForwardRunway(obs, pitchHalfLength)) return false;
 
         // Turnover cost: without a rest-defence picture the carrier cannot say what losing the ball costs,
         // and an unknown must not read as "safe". Below the allocator's own commitment threshold it is short.
@@ -304,6 +306,64 @@ public static class SwitchRecognition
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// ai93: true when no believed outfield opponent is pressing the carrier from in front or abreast
+    /// (<c>ahead &gt;= -0.5 m</c> within <see cref="TeamCallPlanner.SwitchCarrierPressureMeters"/>) AND at least
+    /// 10 m of clear grass lies ahead toward goal (within a ±2.6 m corridor). A carrier with only a trailing
+    /// chaser behind him and open grass straight ahead has no near-side overload to escape via a wide switch.
+    /// </summary>
+    private static bool HasUnblockedForwardRunway(
+        in FootballerObservation obs,
+        float pitchHalfLength)
+    {
+        Vector2 carrierXZ = new(obs.SelfPosition.X, obs.SelfPosition.Z);
+        float atkX = obs.AttackingDirectionX;
+        if (atkX == 0f) return false;
+
+        // Only suppress switches for an open forward drive in the attacking half with room before the goal line.
+        float carrierProj = carrierXZ.X * atkX;
+        if (carrierProj <= 0f || pitchHalfLength - carrierProj < 11f) return false;
+
+        Vector2 goalXZ = new(atkX * pitchHalfLength, 0f);
+        float pressureRadiusSq = TeamCallPlanner.SwitchCarrierPressureMeters * TeamCallPlanner.SwitchCarrierPressureMeters;
+        const float wideMinRunwayMeters = 15.0f;
+        const float corridorHalfWidth = 2.6f;
+
+        bool straightCorridorBlocked = false;
+        for (int index = 0; index < obs.VisiblePlayers.Count; index++)
+        {
+            PerceivedEntity entity = obs.VisiblePlayers[index];
+            if (entity.Team == obs.SelfTeam || entity.Role == TacticalRole.Goalkeeper) continue;
+
+            Vector2 rel = new(
+                entity.EstimatedPosition.X - carrierXZ.X,
+                entity.EstimatedPosition.Z - carrierXZ.Y);
+            float aheadAxis = rel.X * atkX;
+
+            // Any defender in front or abreast within the switch pressure radius is real near-side pressure.
+            if (aheadAxis >= -0.5f && rel.LengthSquared() <= pressureRadiusSq)
+                return false;
+
+            if (!straightCorridorBlocked &&
+                aheadAxis > 0f && aheadAxis < wideMinRunwayMeters &&
+                MathF.Abs(rel.Y) <= corridorHalfWidth)
+            {
+                straightCorridorBlocked = true;
+            }
+        }
+
+        // Central / half-space breakaway: require a clear outfield lane straight to goal (so a CB standing
+        // directly on the goal ray 12 m ahead still allows a wide switch).
+        if (MathF.Abs(carrierXZ.Y) <= 14f)
+        {
+            return CandidateGenerator.EvaluateLaneClearance(
+                carrierXZ, goalXZ, obs.VisiblePlayers, obs.SelfTeam, excludeGoalkeeper: true) >= 0.70f;
+        }
+
+        // Wide attacking channel: clear 15 m straight runway ahead with no front/abreast presser.
+        return !straightCorridorBlocked;
     }
 
     /// <summary>

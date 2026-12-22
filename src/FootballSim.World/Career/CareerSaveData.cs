@@ -13,8 +13,8 @@ namespace FootballSim.World.Career;
 /// </summary>
 public sealed class CareerSaveData
 {
-    /// <summary>Current career save schema version (bumped in Stage C4 for interactive contract negotiations &amp; lifetime earnings).</summary>
-    public const int CurrentSchemaVersion = 5;
+    /// <summary>Current career save schema version (v6 adds two-phase post-match week state).</summary>
+    public const int CurrentSchemaVersion = 6;
 
     /// <summary>A save schema version (the file-level version lives on the save manager; this one guards the
     /// career DTO's own shape as the plan's W4+ polish evolves it).</summary>
@@ -64,6 +64,30 @@ public sealed class CareerSaveData
 
     /// <summary>Runner red-card counter for the season summary.</summary>
     public int RunnerRedCardsThisSeason { get; set; }
+
+    /// <summary>True when the current week's fixtures were resolved and are awaiting weekly training/recovery.</summary>
+    public bool RunnerWeekFixturesResolved { get; set; }
+
+    /// <summary>League matches resolved in the unfinished week.</summary>
+    public int RunnerPendingLeagueMatches { get; set; }
+
+    /// <summary>Cup ties resolved in the unfinished week.</summary>
+    public int RunnerPendingCupTies { get; set; }
+
+    /// <summary>Normal-time goals scored in the unfinished week.</summary>
+    public int RunnerPendingGoals { get; set; }
+
+    /// <summary><see cref="CupRound"/> ordinals completed in the unfinished week.</summary>
+    public List<int> RunnerPendingRoundsCompleted { get; set; } = new();
+
+    /// <summary>Per-player weekly loads accumulated in the unfinished week.</summary>
+    public List<RunnerWeeklyLoadSave> RunnerPendingWeekLoads { get; set; } = new();
+
+    /// <summary>True when the human's club had a fixture in the unfinished week (for role-promise tracking).</summary>
+    public bool PendingWeekClubHadMatch { get; set; }
+
+    /// <summary>True when the human appeared in a fixture during the unfinished week.</summary>
+    public bool HumanAppearedThisWeek { get; set; }
 
     /// <summary>True once the ecosystem created the world's opening contracts.</summary>
     public bool EcosystemInitialized { get; set; }
@@ -147,6 +171,17 @@ public sealed class TrialCooldownSave
 {
     public int ClubId { get; set; }
     public int UntilAbsoluteWeek { get; set; }
+}
+
+/// <summary>Serializable per-player load entry for an in-progress post-match week (schema v6).</summary>
+public sealed class RunnerWeeklyLoadSave
+{
+    public int PlayerId { get; set; }
+    public int Minutes { get; set; }
+    public int Appearances { get; set; }
+    public float RatingSum { get; set; }
+    public float EndingCondition01 { get; set; }
+    public bool PlayedRetrainingPosition { get; set; }
 }
 
 /// <summary>Serializable form of <see cref="CareerConfig"/>.</summary>

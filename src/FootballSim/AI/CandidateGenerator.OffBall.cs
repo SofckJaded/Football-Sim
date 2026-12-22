@@ -25,8 +25,36 @@ public sealed partial class CandidateGenerator
         Vector2 anchorXZ = new(obs.TacticalAnchorPosition.X, obs.TacticalAnchorPosition.Z);
         Vector2 dirToBall = Vector2.Distance(selfXZ, ballXZ) > 1e-4f ? Vector2.Normalize(ballXZ - selfXZ) : new Vector2(obs.AttackingDirectionX, 0f);
 
+        // Law 12: when the opposing goalkeeper holds the ball in his hands, do not crowd or tackle him;
+        // back off outside his 4.5 m release space toward our own goal so he can legally distribute.
+        if (obs.BallControlState == BallControlState.KeeperHeld && obs.PossessingTeam != obs.SelfTeam)
+        {
+            float distToKeeperBall = Vector2.Distance(selfXZ, ballXZ);
+            if (distToKeeperBall < 4.5f)
+            {
+                Vector2 retreatDir = PressPolicy.GoalSideXZ(ballXZ, obs, _pitch);
+                Vector2 awayFromKeeper = selfXZ - ballXZ;
+                if (awayFromKeeper.LengthSquared() > 0.04f)
+                    retreatDir = SimMath.SafeNormalize(retreatDir * 0.65f + Vector2.Normalize(awayFromKeeper) * 0.35f, retreatDir);
+                Vector2 safePoint = new(
+                    Math.Clamp(ballXZ.X + retreatDir.X * 5.2f, -_pitch.HalfLength + 2f, _pitch.HalfLength - 2f),
+                    Math.Clamp(ballXZ.Y + retreatDir.Y * 5.2f, -_pitch.HalfWidth + 2f, _pitch.HalfWidth - 2f));
+                var respectCmd = new FootballerCommand(
+                    retreatDir, dirToBall, true, false, false, false, false, Vector3.Zero,
+                    KickIntentType.None, Vector3.UnitX, 0f, 0f);
+                _lastCandidates.Add(new UtilityCandidate("RespectKeeperHold", 1.10f, respectCmd)
+                {
+                    TargetXZ = new Vector3(safePoint.X, 0f, safePoint.Y),
+                    Key = new CandidateKey(CandidateKind.Shape, TargetTag: "gk_hold")
+                });
+                TrimToOffBallCap();
+                return;
+            }
+        }
+
         // 1. Primary Ball Responder: Receive Pass (if in possession) OR Sprint & Tackle Carrier (if defending)
-        if (isPrimaryBallResponder)
+        if (isPrimaryBallResponder &&
+            !(obs.BallControlState == BallControlState.KeeperHeld && obs.PossessingTeam != obs.SelfTeam))
         {
             float distToBallNow = Vector2.Distance(selfXZ, ballXZ);
 
@@ -131,15 +159,23 @@ public sealed partial class CandidateGenerator
                 // Audit F18 + ai67 + Batch 3.3: patience-gated standing tackle inside execution's 1.60x reach.
                 bool attemptTackle = _tackleCooldown <= 0f &&
                                      PressPolicy.ShouldCommitTackle(obs, press, selfXZ, ballXZ, distToBallNow, _pitch);
-                if (attemptTackle) _tackleCooldown = TackleCooldownSeconds;
 
+                float carrierSpeedNow = press.HasCarrier ? press.CarrierVelocityXZ.Length() : 0f;
+                float advancingSpeedNow = press.HasCarrier ? Vector2.Dot(press.CarrierVelocityXZ, ownGoalSide) : 0f;
                 bool jockeyStance = press.HasCarrier &&
                                     !attemptTackle &&
                                     distToBallNow <= 3.0f &&
                                     Vector2.Dot(selfXZ - press.CarrierXZ, ownGoalSide) > 0f &&
-                                    press.CarrierVelocityXZ.Length() < 4.5f;
+                                    carrierSpeedNow < 4.5f;
+                // Use Running Jockey (sprint + shield) when matching a goal-ward or diagonal drive
+                // (>= 2.2 m/s toward goal within ~49 deg), keeping 1v1 feint approaches and
+                // near-stationary standoffs in balanced static jockey.
+                bool runningJockey = jockeyStance &&
+                                     advancingSpeedNow >= 2.2f &&
+                                     advancingSpeedNow >= carrierSpeedNow * 0.65f;
+                bool pressSprint = !jockeyStance || runningJockey;
                 var pressCmd = new FootballerCommand(
-                    pressDir, dirToBall, !jockeyStance, jockeyStance,
+                    pressDir, dirToBall, pressSprint, jockeyStance,
                     attemptTackle, false, false, Vector3.Zero,
                     KickIntentType.None, Vector3.UnitX, 0f, 0f);
 
@@ -681,23 +717,28 @@ public sealed partial class CandidateGenerator
             if (!SimMath.IsFinite(candidate.TargetXZ)) continue;
 
             Vector2 targetXZ = candidate.TargetXZ;
-            bool attemptTackle = candidate.WantsTackle && _tackleCooldown <= 0f;
-            if (attemptTackle) _tackleCooldown = TackleCooldownSeconds;
+            bool attemptTackle = candidate.WantsTackle &&
+                                 _tackleCooldown <= 0f &&
+                                 obs.BallControlState != BallControlState.KeeperHeld;
 
             Vector2 moveDir;
             bool urgent;
+            float distance;
+            bool isContaining = false;
             if (candidate.Action == PressAction.Delay &&
                 situation.HasCarrier &&
                 PressPolicy.ShouldContainCarrier(obs, situation, selfXZ, _pitch))
             {
                 PressPolicy.ComputeContainment(
                     obs, situation, selfXZ, _pitch, out targetXZ, out moveDir, out urgent);
+                distance = Vector2.Distance(targetXZ, selfXZ);
+                isContaining = true;
                 attemptTackle = false;
             }
             else
             {
                 Vector2 toTarget = targetXZ - selfXZ;
-                float distance = toTarget.Length();
+                distance = toTarget.Length();
                 bool fullClose = candidate.Action is PressAction.SupportPress or PressAction.Track
                     or PressAction.Intercept or PressAction.BlockShot;
                 moveDir = fullClose
@@ -723,7 +764,7 @@ public sealed partial class CandidateGenerator
                                        TryGetVisibleEntity(obs, candidate.TargetPlayerId, out Vector2 shooterXZ, out _)
                 ? SimMath.SafeNormalize(shooterXZ - selfXZ, faceDir)
                 : faceDir;
-            bool useJockey = candidate.Action == PressAction.Delay && !urgent;
+            bool useJockey = candidate.Action == PressAction.Delay && (!urgent || (!isContaining && distance <= 3.0f));
             var command = new FootballerCommand(
                 moveDir, candidateFaceDir, urgent, useJockey, attemptTackle, false, false, Vector3.Zero,
                 KickIntentType.None, Vector3.UnitX, 0f, 0f);
@@ -872,9 +913,14 @@ public sealed partial class CandidateGenerator
             Vector2 targetXZ = path.TargetFor(selfXZ, obs.Tick);
             Vector2 toTarget = targetXZ - selfXZ;
             float distance = toTarget.Length();
-            Vector2 moveDir = distance > 0.4f
-                ? (toTarget / distance) * Math.Clamp(distance / 3.5f, 0.35f, 1.0f)
-                : Vector2.Zero;
+            Vector2 moveDir = Vector2.Zero;
+            if (distance > 0.4f)
+            {
+                Vector2 runDir = toTarget / distance;
+                if (distance > 2.0f && !path.IsHolding(obs.Tick))
+                    runDir = SteerAroundImmediateBlocker(obs, selfXZ, runDir);
+                moveDir = runDir * Math.Clamp(distance / 3.5f, 0.35f, 1.0f);
+            }
 
             // A forward run is a sprint from the first metre; a hold is a jog at most, and never while the
             // run is being timed into the box.
@@ -898,6 +944,60 @@ public sealed partial class CandidateGenerator
                 Key = RunTags.KeyOf(path.Kind)
             });
         }
+    }
+
+    /// <summary>
+    /// Belief-only local peel-off steering for off-ball runners: when a defender stands directly in
+    /// front of the runner along the straight line to the meeting point, curve around his shoulder
+    /// instead of colliding chest-first and stalling in place.
+    /// </summary>
+    private static Vector2 SteerAroundImmediateBlocker(
+        in FootballerObservation obs,
+        Vector2 selfXZ,
+        Vector2 runDir)
+    {
+        Vector2 right = new(-runDir.Y, runDir.X);
+        float closestAhead = float.MaxValue;
+        float blockerLateral = 0f;
+        bool found = false;
+
+        IReadOnlyList<PerceivedEntity> visible = obs.VisiblePlayers;
+        for (int i = 0; i < visible.Count; i++)
+        {
+            PerceivedEntity entity = visible[i];
+            if (entity.Team == obs.SelfTeam || entity.Role == TacticalRole.Goalkeeper) continue;
+
+            Vector2 rel = new(entity.EstimatedPosition.X - selfXZ.X, entity.EstimatedPosition.Z - selfXZ.Y);
+            float ahead = Vector2.Dot(rel, runDir);
+            if (ahead <= 0.1f || ahead > 2.6f) continue;
+
+            float lateral = Vector2.Dot(rel, right);
+            if (MathF.Abs(lateral) >= 1.05f) continue;
+
+            if (ahead < closestAhead)
+            {
+                closestAhead = ahead;
+                blockerLateral = lateral;
+                found = true;
+            }
+        }
+
+        if (!found) return runDir;
+
+        float peelSign;
+        if (MathF.Abs(blockerLateral) > 0.12f)
+        {
+            peelSign = blockerLateral > 0f ? -1f : 1f;
+        }
+        else
+        {
+            // Dead-center blocker: peel toward pitch center (or +right when already centered).
+            float centerDot = Vector2.Dot(new Vector2(0f, -selfXZ.Y), right);
+            peelSign = centerDot >= 0f ? 1f : -1f;
+        }
+
+        float urgency = Math.Clamp((2.6f - closestAhead) / 2.2f, 0.35f, 1.0f);
+        return SimMath.SafeNormalize(runDir + right * (peelSign * 0.75f * urgency), runDir);
     }
 
     /// <summary>

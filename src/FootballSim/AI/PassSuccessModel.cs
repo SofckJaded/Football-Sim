@@ -320,7 +320,7 @@ public sealed class PassSuccessModel
     /// (<see cref="Estimate"/> zeroes the lane/arrival blend), which closes the Case 2 hole where
     /// <c>defenderTerm == 0, lane == 1</c> priced exactly the 0.30 delivery floor and was admitted.
     /// </summary>
-    public const float DecisiveRaceMarginSeconds = 0.20f;
+    public const float DecisiveRaceMarginSeconds = 0.10f;
 
     /// <summary>
     /// The width, in seconds, of the ramp from "contested" to "decisively lost" so the pricing has no cliff
@@ -329,7 +329,7 @@ public sealed class PassSuccessModel
     /// additive pricing, because the attacker's body/shielding is exactly what the lane weight exists to
     /// recognise and deleting those balls is the "gun-shy" defect the brief forbids.
     /// </summary>
-    public const float DecisiveRaceRampSeconds = 0.05f;
+    public const float DecisiveRaceRampSeconds = 0.10f;
 
     /// <summary>Hard floor on the reported probability; a feasible pass is never exactly impossible.</summary>
     public const float MinCompletion01 = 0.02f;
@@ -366,7 +366,7 @@ public sealed class PassSuccessModel
     public const float MaxCompletion01 = 0.97f;
 
     /// <summary>Largest control penalty the receiver's speed, orientation and uncertainty can charge.</summary>
-    public const float MaxControlPenalty01 = 0.18f;
+    public const float MaxControlPenalty01 = 0.30f;
 
     /// <summary>How much an extra second of defender uncertainty costs in arrival time.</summary>
     public const float UncertaintyArrivalSecondsPerMeter = 0.05f;
@@ -734,8 +734,11 @@ public sealed class PassSuccessModel
         Vector2 receiverVelocityXZ = new(receiver.EstimatedVelocity.X, receiver.EstimatedVelocity.Z);
         float approachDot = ApproachAlignment(receiverXZ, target, receiverVelocityXZ);
 
+        float defenderPressure01 = Math.Clamp(1f - defenderTerm, 0f, 1f);
+        float ballArrivalSpeed = _planner.BallSpeedAtTime(plan.Power01, flight);
         float controlPenalty = ReceiverControlPenalty(
-            receiverReach.SpeedAtArrival, approachDot, receiver.PositionUncertaintyMeters);
+            receiverReach.SpeedAtArrival, approachDot, receiver.PositionUncertaintyMeters,
+            ballArrivalSpeed, receiver.Capability.FirstTouch01, defenderPressure01);
         float control = 1f - controlPenalty;
 
         // 2026-11-24 pass-interception fix (task 3): a clean lane must not buy back a <b>decisively lost</b>
@@ -1652,15 +1655,26 @@ public sealed class PassSuccessModel
     /// collecting a ball whose lead was computed from a stale sighting all cost control. Bounded, and
     /// documented as the only place these three terms are charged.
     /// </summary>
-    private static float ReceiverControlPenalty(float arrivalSpeed, float approachDot, float uncertaintyMeters)
+    private static float ReceiverControlPenalty(
+        float arrivalSpeed,
+        float approachDot,
+        float uncertaintyMeters,
+        float ballArrivalSpeed,
+        float firstTouch01,
+        float defenderPressure01)
     {
         float speedFactor = Math.Clamp(arrivalSpeed / 8f, 0f, 1f);
         float turnFactor = Math.Clamp(
             (ReceiverApproachThreshold - approachDot) / 1.2f, 0f, 1f);
         float uncertaintyFactor = Math.Clamp(uncertaintyMeters / 2f, 0f, 1f);
+        float ballSpeedFactor = Math.Clamp((ballArrivalSpeed - 10.0f) / 10.0f, 0f, 1f);
+        float touchWeakness = Math.Clamp((0.80f - firstTouch01) / 0.80f, 0f, 1f);
+        float pressureFactor = Math.Clamp(defenderPressure01, 0f, 1f);
 
         return Math.Clamp(
-            0.08f * speedFactor + 0.10f * turnFactor + 0.06f * uncertaintyFactor,
+            0.08f * speedFactor + 0.10f * turnFactor + 0.06f * uncertaintyFactor +
+            0.08f * ballSpeedFactor + 0.10f * pressureFactor +
+            0.12f * touchWeakness * MathF.Min(1f, ballSpeedFactor + pressureFactor),
             0f,
             MaxControlPenalty01);
     }

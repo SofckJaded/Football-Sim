@@ -102,20 +102,46 @@ public sealed record ExternalMatchResult(
     SelectedLineup AwayLineup);
 
 /// <summary>
+/// Serializable snapshot of one player's accumulated competitive load for a week whose fixtures have been
+/// resolved (<see cref="WorldSeasonRunner.ResolveWeekFixtures"/>) but whose end-of-week training/recovery
+/// (<see cref="WorldSeasonRunner.FinishWeek"/>) has not yet run.
+/// </summary>
+public sealed record WeeklyLoadSnapshot(
+    PlayerId PlayerId,
+    int Minutes,
+    int Appearances,
+    float RatingSum,
+    float EndingCondition01,
+    bool PlayedRetrainingPosition);
+
+/// <summary>
 /// Per-season bookkeeping the save layer must persist so a reloaded runner continues exactly where the
-/// in-memory one left off (W4 save/load). The weekly loads are not part of it: they are rebuilt every week.
+/// in-memory one left off (W4 save/load). When saved in the post-match state (after fixtures resolved,
+/// before weekly training/recovery runs), the pending week's loads and match counters are included too.
 /// </summary>
 /// <param name="FocusSeason">Season whose training focuses have already been stamped.</param>
 /// <param name="TrainingFocusSetThisSeason">Player ids already given an automatic focus this season.</param>
 /// <param name="InjuriesThisSeason">Injury counter the season summary reports.</param>
 /// <param name="YellowCardsThisSeason">Yellow-card counter the season summary reports.</param>
 /// <param name="RedCardsThisSeason">Red-card counter the season summary reports.</param>
+/// <param name="WeekFixturesResolved">True when the current week's matches are played and awaiting <see cref="WorldSeasonRunner.FinishWeek"/>.</param>
+/// <param name="PendingLeagueMatches">League matches played in the unfinished week.</param>
+/// <param name="PendingCupTies">Cup ties played in the unfinished week.</param>
+/// <param name="PendingGoals">Normal-time goals scored in the unfinished week.</param>
+/// <param name="PendingRoundsCompleted">Cup rounds completed in the unfinished week.</param>
+/// <param name="PendingWeekLoads">Per-player loads accumulated in the unfinished week (ordered by player id).</param>
 public sealed record WorldSeasonRunnerState(
     int FocusSeason,
     IReadOnlyList<PlayerId> TrainingFocusSetThisSeason,
     int InjuriesThisSeason,
     int YellowCardsThisSeason,
-    int RedCardsThisSeason);
+    int RedCardsThisSeason,
+    bool WeekFixturesResolved = false,
+    int PendingLeagueMatches = 0,
+    int PendingCupTies = 0,
+    int PendingGoals = 0,
+    IReadOnlyList<CupRound>? PendingRoundsCompleted = null,
+    IReadOnlyList<WeeklyLoadSnapshot>? PendingWeekLoads = null);
 
 /// <summary>
 /// Plays a generated world through a whole season: the weekly loop (fixtures, cup round, growth tick), the
@@ -162,10 +188,11 @@ public sealed class WorldSeasonRunner
 
     /// <summary>
     /// Baseline 7-day condition recovery applied between match weeks after match load is recorded.
-    /// Leaves a single-match 90' starter (~49% post-whistle) at ~95% for next week while still carrying
-    /// meaningful congestion fatigue after league+cup double-headers.
+    /// Exceeds a single 90' match's cost (~48–59% depending on Stamina) so a regular once-a-week starter
+    /// recovers cleanly between weekend fixtures instead of ratcheting downward, while league+cup
+    /// double-headers (~180' in one week) still carry meaningful congestion fatigue into the following week.
     /// </summary>
-    private const float WeeklyRestConditionRecovery = 0.46f;
+    private const float WeeklyRestConditionRecovery = 0.60f;
 
     /// <summary>Extra weekly condition recovery when training focus is <see cref="TrainingFocus.RecoveryAndLight"/>.</summary>
     private const float WeeklyRecoveryFocusBonus = 0.10f;
@@ -174,7 +201,7 @@ public sealed class WorldSeasonRunner
     /// Additional rest recovery for fit players who did not appear in any match this week (on top of
     /// <see cref="GrowthEngine"/>'s +0.18 idle gain) so resting always recovers at least as much as playing.
     /// </summary>
-    private const float IdleExtraWeeklyConditionRecovery = 0.28f;
+    private const float IdleExtraWeeklyConditionRecovery = 0.42f;
 
     private readonly WorldState _world;
     private readonly IWorldWeekSystem? _weekSystem;
@@ -195,6 +222,14 @@ public sealed class WorldSeasonRunner
     private int _yellowCardsThisSeason;
     private int _redCardsThisSeason;
 
+    // Two-phase week state (post-match pause between ResolveWeekFixtures and FinishWeek).
+    private bool _weekFixturesResolved;
+    private WorldDate _pendingPlayedDate;
+    private int _pendingLeagueMatches;
+    private int _pendingCupTies;
+    private int _pendingGoals;
+    private readonly List<CupRound> _pendingRoundsCompleted = new(1);
+
     /// <summary>Creates a runner for one world.</summary>
     /// <param name="world">The world to play; it must be a fully generated season (clubs, players, fixtures and the cup).</param>
     /// <param name="weekSystem">
@@ -210,6 +245,13 @@ public sealed class WorldSeasonRunner
 
     /// <summary>The world this runner mutates.</summary>
     public WorldState World => _world;
+
+    /// <summary>
+    /// True when the current week's fixtures have been resolved (<see cref="ResolveWeekFixtures"/>) and the
+    /// runner is waiting for <see cref="FinishWeek"/> (or <see cref="AdvanceWeek"/>) to run weekly training,
+    /// condition recovery, week-end ecosystem hooks, and advance the calendar.
+    /// </summary>
+    public bool HasUnfinishedMatchday => _weekFixturesResolved;
 
     /// <summary>
     /// Registers a per-match observer for one player (used by <c>CareerSession</c> to maintain the live
@@ -293,19 +335,49 @@ public sealed class WorldSeasonRunner
     /// <param name="playerId">Player to test.</param>
     public bool IsTrainingFocusManual(PlayerId playerId) => _manualTrainingFocus.Contains(playerId);
 
-    /// <summary>Captures the runner's per-season bookkeeping for save/load (W4).</summary>
+    /// <summary>Captures the runner's per-season bookkeeping (and any in-progress post-match week) for save/load.</summary>
     public WorldSeasonRunnerState CaptureState()
     {
         var focuses = new PlayerId[_trainingFocusSetThisSeason.Count];
         _trainingFocusSetThisSeason.CopyTo(focuses);
         Array.Sort(focuses, static (left, right) => left.Value.CompareTo(right.Value));
 
+        IReadOnlyList<CupRound>? pendingRounds = null;
+        IReadOnlyList<WeeklyLoadSnapshot>? pendingLoads = null;
+        if (_weekFixturesResolved)
+        {
+            pendingRounds = _pendingRoundsCompleted.Count == 0
+                ? Array.Empty<CupRound>()
+                : _pendingRoundsCompleted.ToArray();
+
+            var loads = new List<WeeklyLoadSnapshot>(_weekLoads.Count);
+            foreach (KeyValuePair<PlayerId, WeeklyLoad> pair in _weekLoads)
+            {
+                WeeklyLoad load = pair.Value;
+                loads.Add(new WeeklyLoadSnapshot(
+                    pair.Key,
+                    load.Minutes,
+                    load.Appearances,
+                    load.RatingSum,
+                    load.EndingCondition01,
+                    load.PlayedRetrainingPosition));
+            }
+            loads.Sort(static (left, right) => left.PlayerId.Value.CompareTo(right.PlayerId.Value));
+            pendingLoads = loads;
+        }
+
         return new WorldSeasonRunnerState(
             _focusSeason,
             focuses,
             _injuriesThisSeason,
             _yellowCardsThisSeason,
-            _redCardsThisSeason);
+            _redCardsThisSeason,
+            _weekFixturesResolved,
+            _pendingLeagueMatches,
+            _pendingCupTies,
+            _pendingGoals,
+            pendingRounds,
+            pendingLoads);
     }
 
     /// <summary>
@@ -331,6 +403,40 @@ public sealed class WorldSeasonRunner
 
         _weekLoads.Clear();
         _externalResults.Clear();
+        _pendingRoundsCompleted.Clear();
+
+        _weekFixturesResolved = state.WeekFixturesResolved;
+        _pendingPlayedDate = _world.Date;
+        _pendingLeagueMatches = state.WeekFixturesResolved ? state.PendingLeagueMatches : 0;
+        _pendingCupTies = state.WeekFixturesResolved ? state.PendingCupTies : 0;
+        _pendingGoals = state.WeekFixturesResolved ? state.PendingGoals : 0;
+
+        if (state.WeekFixturesResolved)
+        {
+            if (state.PendingRoundsCompleted is { Count: > 0 } rounds)
+            {
+                for (int index = 0; index < rounds.Count; index++)
+                {
+                    _pendingRoundsCompleted.Add(rounds[index]);
+                }
+            }
+
+            if (state.PendingWeekLoads is { Count: > 0 } loads)
+            {
+                for (int index = 0; index < loads.Count; index++)
+                {
+                    WeeklyLoadSnapshot entry = loads[index];
+                    _weekLoads[entry.PlayerId] = new WeeklyLoad
+                    {
+                        Minutes = entry.Minutes,
+                        Appearances = entry.Appearances,
+                        RatingSum = entry.RatingSum,
+                        EndingCondition01 = entry.EndingCondition01,
+                        PlayedRetrainingPosition = entry.PlayedRetrainingPosition
+                    };
+                }
+            }
+        }
     }
 
     /// <summary>
@@ -353,6 +459,12 @@ public sealed class WorldSeasonRunner
         _injuriesThisSeason = 0;
         _yellowCardsThisSeason = 0;
         _redCardsThisSeason = 0;
+        _weekFixturesResolved = false;
+        _pendingLeagueMatches = 0;
+        _pendingCupTies = 0;
+        _pendingGoals = 0;
+        _pendingRoundsCompleted.Clear();
+        _weekLoads.Clear();
 
         // Live season stats belong to the season being played (a fresh world starts them at season 0).
         foreach (WorldPlayer player in _world.Players.All)
@@ -393,6 +505,28 @@ public sealed class WorldSeasonRunner
     /// <returns>The played week's report: fixtures, goals and cup rounds completed.</returns>
     public WeekReport AdvanceWeek()
     {
+        if (!_weekFixturesResolved)
+        {
+            ResolveWeekFixtures();
+        }
+
+        return FinishWeek();
+    }
+
+    /// <summary>
+    /// Phase 1 of a week: runs week-start hooks, suspension/injury ticks, and resolves every league fixture
+    /// and cup tie due in the current week (applying any queued external results). Leaves players at their
+    /// post-match condition and keeps the calendar on the same week until <see cref="FinishWeek"/> runs.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The current week's fixtures have already been resolved.</exception>
+    public void ResolveWeekFixtures()
+    {
+        if (_weekFixturesResolved)
+        {
+            throw new InvalidOperationException(
+                "The current week's fixtures have already been resolved; call FinishWeek before resolving another week.");
+        }
+
         WorldDate playedDate = _world.Date;
 
         _weekSystem?.OnWeekStart(_world);
@@ -463,11 +597,32 @@ public sealed class WorldSeasonRunner
         }
 
         // 2c. Accept a resolved round once: draw the next round, or crown the champion after the final.
-        List<CupRound> roundsCompleted = new(1);
+        _pendingRoundsCompleted.Clear();
         bool cupAdvanced = CupScheduler.AdvanceIfReady(_world, _world.Stream(WorldRandomStream.Cup));
         if (cupAdvanced && playedRound is not null && cupTies > 0 && playedRound.IsResolved)
         {
-            roundsCompleted.Add(playedRound.Round);
+            _pendingRoundsCompleted.Add(playedRound.Round);
+        }
+
+        _pendingPlayedDate = playedDate;
+        _pendingLeagueMatches = leagueMatches;
+        _pendingCupTies = cupTies;
+        _pendingGoals = goals;
+        _weekFixturesResolved = true;
+    }
+
+    /// <summary>
+    /// Phase 2 of a week: runs weekly training/growth using each player's current <see cref="TrainingFocus"/>,
+    /// applies 7-day inter-week condition recovery, invokes week-end ecosystem hooks, and advances the calendar
+    /// to the next week.
+    /// </summary>
+    /// <exception cref="InvalidOperationException"><see cref="ResolveWeekFixtures"/> has not been called for the current week.</exception>
+    public WeekReport FinishWeek()
+    {
+        if (!_weekFixturesResolved)
+        {
+            throw new InvalidOperationException(
+                "FinishWeek requires ResolveWeekFixtures to have run for the current week.");
         }
 
         // 3. Weekly growth: after the appearances are recorded, so match minutes accelerate gain.
@@ -477,14 +632,22 @@ public sealed class WorldSeasonRunner
         ApplyWeeklyConditionRecovery();
 
         // 5b. Ecosystem hook (scouting/finance/transfers) sees the finished week before the calendar moves.
-        IReadOnlyList<CupRound> completed = roundsCompleted.Count == 0
+        IReadOnlyList<CupRound> completed = _pendingRoundsCompleted.Count == 0
             ? Array.Empty<CupRound>()
-            : roundsCompleted;
-        var report = new WeekReport(playedDate, leagueMatches, cupTies, goals, completed);
+            : _pendingRoundsCompleted.ToArray();
+        var report = new WeekReport(
+            _pendingPlayedDate, _pendingLeagueMatches, _pendingCupTies, _pendingGoals, completed);
         _weekSystem?.OnWeekEnd(_world, report);
 
         // 6. One week on (weeks roll into the next season at week 52).
         _world.Date = WorldCalendar.NextWeek(_world.Date);
+
+        _weekFixturesResolved = false;
+        _pendingLeagueMatches = 0;
+        _pendingCupTies = 0;
+        _pendingGoals = 0;
+        _pendingRoundsCompleted.Clear();
+        _weekLoads.Clear();
 
         return report;
     }
@@ -852,6 +1015,7 @@ public sealed class WorldSeasonRunner
             bool started = ContainsPlayer(lineup.StartingXI, line.PlayerId);
 
             player.Form.Record(new MatchAppearance(_world.Season, _world.Week, line.Minutes, line.Rating));
+            player.Form01 = player.Form.Form01();
 
             PlayerSeasonStats stats = player.CurrentSeason;
             if (line.Minutes > 0) stats.Appearances++;

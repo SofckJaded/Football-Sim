@@ -53,14 +53,17 @@ public sealed partial class CandidateGenerator
         float nearestOppDist,
         float opponentArrivalSeconds)
     {
-        // A9.6b / ai90: outside the final third a winger evaluates both the half-space drive and the straight
-        // touchline channel, picking whichever has the better direction score rather than forcing every wide
-        // carry inward into central midfield traffic.
+        // A9.6b / ai90 / ai91: outside the final third a winger evaluates both the half-space drive and the
+        // touchline channel — EXCEPT when already in the attacking half with a clear outfield lane straight
+        // to goal (1v1 / breakaway), where driving directly at goal takes priority over drifting wide.
         Vector2 fallbackForward = new(obs.AttackingDirectionX, 0f);
         Vector2 forwardDir;
         float bestScore;
         float bestSpace;
-        if (obs.SelfRole == TacticalRole.Winger && !inFinalThird)
+        bool wingerClearBreakaway = obs.SelfRole == TacticalRole.Winger &&
+                                    selfXZ.X * obs.AttackingDirectionX > 10f &&
+                                    EvaluateLaneClearance(selfXZ, goalXZ, obs.VisiblePlayers, obs.SelfTeam, excludeGoalkeeper: true) >= 0.75f;
+        if (obs.SelfRole == TacticalRole.Winger && !inFinalThird && !wingerClearBreakaway)
         {
             float sideSign = MathF.Sign(selfXZ.Y);
             Vector2 halfSpaceTarget = new(oppGoalCenter.X * 0.85f, sideSign * (_pitch.HalfWidth * 0.50f));
@@ -230,32 +233,60 @@ public sealed partial class CandidateGenerator
         float shotRangeRamp01 = Math.Clamp(
             (ActionValueScale.ShotRangeMeters - distanceToGoalNow) / ActionValueScale.CarryAdvanceRampMeters,
             0f, 1f);
-        if (shotRangeRamp01 > 0f &&
-            bestSpace >= ActionValueScale.CarryAdvanceMinSpace01 &&
-            ((onlyTrailingPressure && !hasImminentExitBlocker) ||
-             opponentArrivalSeconds < 0f ||
-             opponentArrivalSeconds >= ActionValueScale.ContactRiskArrivalSeconds))
+        bool carryOriginOpen = bestSpace >= ActionValueScale.CarryAdvanceMinSpace01 &&
+                               ((onlyTrailingPressure && !hasImminentExitBlocker) ||
+                                opponentArrivalSeconds < 0f ||
+                                opponentArrivalSeconds >= ActionValueScale.ContactRiskArrivalSeconds);
+        float targetArrival = carryOriginOpen
+            ? _pressure.Read(carryTarget, out _).OpponentArrivalSeconds
+            : 0f;
+        bool carryTargetOpen = carryOriginOpen &&
+                               (targetArrival < 0f || targetArrival >= ActionValueScale.CarryAdvancePathArrivalSeconds);
+        if (shotRangeRamp01 > 0f && carryTargetOpen)
         {
-            float targetArrival = _pressure.Read(carryTarget, out _).OpponentArrivalSeconds;
-            if (targetArrival < 0f || targetArrival >= ActionValueScale.CarryAdvancePathArrivalSeconds)
-            {
-                // The prospect is priced on the pitch's real goal geometry: it asks "what would this ground
-                // be worth", not "what would this shot do", so it must not re-price the shot's keeper a
-                // second time. The lane is the exception and it is outfield-only: a wall of bodies between
-                // the target and the goal is what the ground is worth, and the keeper is not part of it.
-                float laneClearance01 = EvaluateLaneClearance(
-                    carryTarget, goalXZ, obs.VisiblePlayers, obs.SelfTeam, excludeGoalkeeper: true);
-                float shotValueGain = ActionValueScale.ShotValue(
-                        Vector2.Distance(carryTarget, goalXZ), 1f,
-                        GoalMouthAngleDegrees(carryTarget, oppGoalCenter))
-                    - ActionValueScale.ShotValue(
-                        distanceToGoalNow, 1f,
-                        GoalMouthAngleDegrees(selfXZ, oppGoalCenter));
-                advanceProspect = ActionValueScale.CarryAdvanceValue
-                                  * laneClearance01
-                                  * shotRangeRamp01
-                                  * Math.Clamp(shotValueGain / ActionValueScale.CarryAdvanceReferenceUnits, 0f, 1f);
-            }
+            // The prospect is priced on the pitch's real goal geometry: it asks "what would this ground
+            // be worth", not "what would this shot do", so it must not re-price the shot's keeper a
+            // second time. The lane is the exception and it is outfield-only: a wall of bodies between
+            // the target and the goal is what the ground is worth, and the keeper is not part of it.
+            float laneClearance01 = EvaluateLaneClearance(
+                carryTarget, goalXZ, obs.VisiblePlayers, obs.SelfTeam, excludeGoalkeeper: true);
+            float shotValueGain = ActionValueScale.ShotValue(
+                    Vector2.Distance(carryTarget, goalXZ), 1f,
+                    GoalMouthAngleDegrees(carryTarget, oppGoalCenter))
+                - ActionValueScale.ShotValue(
+                    distanceToGoalNow, 1f,
+                    GoalMouthAngleDegrees(selfXZ, oppGoalCenter));
+            advanceProspect = ActionValueScale.CarryAdvanceValue
+                              * laneClearance01
+                              * shotRangeRamp01
+                              * Math.Clamp(shotValueGain / ActionValueScale.CarryAdvanceReferenceUnits, 0f, 1f);
+        }
+
+        // ai93: outside ShotRangeMeters, advanceProspect is zero while passes evaluate 15–25 m ahead.
+        // Measure clear forward runway along the chosen carry direction in the attacking half so an
+        // unblocked carrier with open grass ahead drives into space instead of dumping sideways/backwards
+        // to a wing or support outlet (never overriding a live one-two return contract).
+        float myProjX = selfXZ.X * obs.AttackingDirectionX;
+        float attackingHalfRamp01 = Math.Clamp(
+            (myProjX - ActionValueScale.CarryOpenRunwayAttackingRampStartMeters) /
+            (ActionValueScale.CarryOpenRunwayAttackingRampEndMeters - ActionValueScale.CarryOpenRunwayAttackingRampStartMeters),
+            0f, 1f);
+        float openRunway01 = 0f;
+        bool runwayOriginOpen = bestSpace >= 0.45f &&
+                                ((onlyTrailingPressure && !hasImminentExitBlocker) ||
+                                 opponentArrivalSeconds < 0f ||
+                                 opponentArrivalSeconds >= ActionValueScale.ContactRiskArrivalSeconds);
+        bool runwayTargetOpen = runwayOriginOpen &&
+                                (onlyTrailingPressure ||
+                                 _pressure.Read(carryTarget, out _).OpponentArrivalSeconds is < 0f or >= ActionValueScale.CarryAdvancePathArrivalSeconds);
+        if (!obs.Combination.IsReceiver &&
+            attackingHalfRamp01 > 0f &&
+            !hasImminentExitBlocker &&
+            bestDir.X * obs.AttackingDirectionX >= 0.45f &&
+            bestCorridorClearance >= 0.75f &&
+            runwayTargetOpen)
+        {
+            openRunway01 = MeasureOpenForwardRunway01(obs, selfXZ, bestDir) * attackingHalfRamp01;
         }
 
         // A4.4: the carry's value lives in ActionValueScale with the unit documented. See the block
@@ -293,32 +324,54 @@ public sealed partial class CandidateGenerator
                           - contactRisk
                           - blockedPathPenalty;
         // Preferences: forward progress (the same one a pass carries) and zone-scaled dribbling tendency.
-        float myProjX = selfXZ.X * obs.AttackingDirectionX;
         float zoneDribbleScale = ZoneDribblePreferenceWeight(myProjX);
         float carryPreference = ActionValueScale.ProgressBonus
                                 * Math.Clamp((carryTarget.X - selfXZ.X) * obs.AttackingDirectionX / 20f, -1f, 1f);
         carryPreference += (obs.SelfTendencies.DribblePreference01 - PlayerTendencyBaselines.DribblePreference) * zoneDribbleScale;
-        // ai84: outside clear box-entry range, a prolonged solo carry (> 1.25 s) tapers modestly so fast/high-dribble
-        // carriers lift their head to combine or switch instead of dribbling 40 m solo into traffic (0 for <= 1.25 s).
+        if (openRunway01 > 0f)
+        {
+            float outsideShotRange = 1f - shotRangeRamp01;
+            carryPreference += ActionValueScale.CarryOpenRunwayPreferenceMax * openRunway01 * outsideShotRange;
+            if (outsideShotRange > 0f && openRunway01 >= 0.35f && MathF.Abs(selfXZ.Y) <= 20f)
+            {
+                float goalLaneClearance = EvaluateLaneClearance(
+                    selfXZ, goalXZ, obs.VisiblePlayers, obs.SelfTeam, excludeGoalkeeper: true);
+                if (goalLaneClearance >= 0.70f)
+                {
+                    carryPreference += ActionValueScale.CarryOpenRunwayBreakawayBonus
+                                       * goalLaneClearance
+                                       * openRunway01
+                                       * outsideShotRange;
+                }
+            }
+        }
+        // ai84 / ai93: outside clear box-entry range, a prolonged solo carry (> 1.25 s) tapers modestly so
+        // carriers lift their head to combine instead of dribbling solo into traffic; attenuate when the
+        // carrier is genuinely sprinting into a wide-open forward runway with no defender in front.
         if (_timeOnBall > 1.25f && distanceToGoalNow > 17f)
         {
-            carryPreference -= 0.20f * Math.Clamp((_timeOnBall - 1.25f) / 1.50f, 0f, 1f);
+            float soloTaperScale = 1f - openRunway01;
+            carryPreference -= 0.20f * soloTaperScale * Math.Clamp((_timeOnBall - 1.25f) / 1.50f, 0f, 1f);
         }
         // A7.2: a team-mate's call is information about the action it is about, paid in the preference slot.
         // A man-on shout makes the turn into the pressure worth less (the carrier cannot see what the caller
         // saw, but he can act on "somebody is on you"); a turn shout makes turning worth a little more.
         if (obs.Calls.Kind == TeamCallKind.ManOn)
         {
-            // ai89 / ai90: when the chosen carry drives genuinely forward into a clear, open corridor without
-            // an imminent exit blocker, reduce the ManOn carry penalty by 60% so a trailing chaser does not
-            // force an unnecessary backward pass when open grass lies straight ahead.
-            bool openForwardCarry = !hasImminentExitBlocker &&
-                                    bestDir.X * obs.AttackingDirectionX >= 0.55f &&
-                                    bestCorridorClearance >= 0.75f &&
-                                    bestSpace >= 0.65f;
-            carryPreference -= openForwardCarry
-                ? ActionValueScale.CallCarryPenalty * 0.40f
-                : ActionValueScale.CallCarryPenalty;
+            // ai89 / ai90 / ai93: when the carrier already sees that the only nearby threat is strictly
+            // trailing and open grass lies ahead (openRunway01 >= 0.35), do not penalize accelerating away
+            // into the open lane; otherwise keep the reduced/full ManOn carry penalty for blindside or
+            // contested pressure.
+            if (!(onlyTrailingPressure && !hasImminentExitBlocker && openRunway01 >= 0.35f))
+            {
+                bool openForwardCarry = !hasImminentExitBlocker &&
+                                        bestDir.X * obs.AttackingDirectionX >= 0.55f &&
+                                        bestCorridorClearance >= 0.75f &&
+                                        bestSpace >= 0.45f;
+                carryPreference -= openForwardCarry
+                    ? ActionValueScale.CallCarryPenalty * 0.40f
+                    : ActionValueScale.CallCarryPenalty;
+            }
         }
         else if (obs.Calls.Kind == TeamCallKind.Turn)
             carryPreference += ActionValueScale.CallTurnCarryBonus;
@@ -330,10 +383,16 @@ public sealed partial class CandidateGenerator
         // side: the grass must still be open (0.55), no body may be inside tackle reach plus a step (2.40),
         // and the 6 m × 2.2 m corridor the carrier would run through must be clear of anyone who is still
         // there when he arrives.
-        float sprintContactFloor = onlyTrailingPressure ? 1.40f : SprintGateContactFloorMeters;
-        bool sprint = bestSpace > SprintGateSpaceThreshold01 &&
+        bool pathClear = !IsCarryPathBlocked(obs, selfXZ, bestDir);
+        bool openForwardSprint = pathClear &&
+                                 !hasImminentExitBlocker &&
+                                 bestCorridorClearance >= 0.75f &&
+                                 bestDir.X * obs.AttackingDirectionX >= 0.45f;
+        float sprintContactFloor = (onlyTrailingPressure || openForwardSprint) ? 1.35f : SprintGateContactFloorMeters;
+        float sprintSpaceFloor = openForwardSprint ? 0.42f : SprintGateSpaceThreshold01;
+        bool sprint = bestSpace > sprintSpaceFloor &&
                       nearestOppDist > sprintContactFloor &&
-                      !IsCarryPathBlocked(obs, selfXZ, bestDir);
+                      pathClear;
         bool useCloseControl = !sprint &&
                                nearestOppDist >= 1.5f &&
                                nearestOppDist <= 3.4f &&
@@ -345,6 +404,65 @@ public sealed partial class CandidateGenerator
             bestDir, carryTarget, utility, bestSpace, sprint,
             new ValueTerms(1f, carryGain, 0f, carryPreference),
             useCloseControl);
+    }
+
+    /// <summary>
+    /// ai93: measures how much clear forward grass (0..1, ramping over
+    /// <see cref="ActionValueScale.CarryOpenRunwayMinMeters"/>..<see cref="ActionValueScale.CarryOpenRunwayHorizonMeters"/>)
+    /// lies along <paramref name="direction"/> inside the pitch boundaries, using only believed outfield opponents.
+    /// Allocation-free, deterministic.
+    /// </summary>
+    private float MeasureOpenForwardRunway01(
+        in FootballerObservation obs,
+        Vector2 selfXZ,
+        Vector2 direction)
+    {
+        float runwayMeters = ActionValueScale.CarryOpenRunwayHorizonMeters;
+
+        // Bound runway by distance to the inner pitch margin along direction so carrying into a line never
+        // claims non-existent grass beyond the touchline or goal line.
+        float maxX = _pitch.HalfLength - CarryLineMargin;
+        float maxZ = _pitch.HalfWidth - CarryLineMargin;
+        if (direction.X > 1e-4f)
+            runwayMeters = MathF.Min(runwayMeters, (maxX - selfXZ.X) / direction.X);
+        else if (direction.X < -1e-4f)
+            runwayMeters = MathF.Min(runwayMeters, (-maxX - selfXZ.X) / direction.X);
+        if (direction.Y > 1e-4f)
+            runwayMeters = MathF.Min(runwayMeters, (maxZ - selfXZ.Y) / direction.Y);
+        else if (direction.Y < -1e-4f)
+            runwayMeters = MathF.Min(runwayMeters, (-maxZ - selfXZ.Y) / direction.Y);
+
+        if (runwayMeters <= ActionValueScale.CarryOpenRunwayMinMeters)
+            return 0f;
+
+        Vector2 perp = new(-direction.Y, direction.X);
+        for (int index = 0; index < obs.VisiblePlayers.Count; index++)
+        {
+            PerceivedEntity opponent = obs.VisiblePlayers[index];
+            if (opponent.Team == obs.SelfTeam || opponent.Role == TacticalRole.Goalkeeper) continue;
+
+            Vector2 rel = new(
+                opponent.EstimatedPosition.X - selfXZ.X,
+                opponent.EstimatedPosition.Z - selfXZ.Y);
+            float ahead = Vector2.Dot(rel, direction);
+            if (ahead <= 0.5f || ahead >= runwayMeters + 1.5f) continue;
+
+            float lateral = MathF.Abs(Vector2.Dot(rel, perp));
+            if (lateral > ActionValueScale.CarryOpenRunwayHalfWidthMeters) continue;
+
+            float clearBeforeOpp = MathF.Max(0f, ahead - 1.5f);
+            if (clearBeforeOpp < runwayMeters)
+            {
+                runwayMeters = clearBeforeOpp;
+                if (runwayMeters <= ActionValueScale.CarryOpenRunwayMinMeters)
+                    return 0f;
+            }
+        }
+
+        return Math.Clamp(
+            (runwayMeters - ActionValueScale.CarryOpenRunwayMinMeters) /
+            (ActionValueScale.CarryOpenRunwayHorizonMeters - ActionValueScale.CarryOpenRunwayMinMeters),
+            0f, 1f);
     }
 
     /// <summary>
@@ -365,7 +483,7 @@ public sealed partial class CandidateGenerator
     {
         hasImminentExitBlocker = false;
         bool clearCorridor = bestCorridorClearance >= 0.75f &&
-                             bestSpace >= 0.65f &&
+                             bestSpace >= 0.45f &&
                              bestDir.X * obs.AttackingDirectionX >= 0.35f;
         bool hasAnyThreat = false;
         bool hasNonTrailingThreat = false;
@@ -408,7 +526,9 @@ public sealed partial class CandidateGenerator
                 }
 
                 if (oppCloseness > maxCloseness) maxCloseness = oppCloseness;
-                if (dist <= 3.5f || (arrival >= 0f && arrival < ActionValueScale.ContactRiskArrivalSeconds))
+                bool threatensExit = dist <= 3.5f ||
+                                     (arrivalExit >= 0f && arrivalExit < ActionValueScale.ContactRiskArrivalSeconds && align >= 0.10f);
+                if (threatensExit)
                 {
                     hasAnyThreat = true;
                     hasNonTrailingThreat = true;
@@ -477,7 +597,7 @@ public sealed partial class CandidateGenerator
         }
 
         bool clearCorridor = bestCorridorClearance >= 0.75f &&
-                             bestSpace >= 0.65f &&
+                             bestSpace >= 0.45f &&
                              bestDir.X * obs.AttackingDirectionX >= 0.35f;
         Vector2 selfVelXZ = new(obs.SelfVelocity.X, obs.SelfVelocity.Z);
         float effectiveCarrierSpeed = MathF.Max(
@@ -582,7 +702,8 @@ public sealed partial class CandidateGenerator
     /// <summary>Action: carry the ball into the chosen space.</summary>
     private void AddCarryCandidate(in CarryChoice carry, float nearestOppDist)
     {
-        bool shield = nearestOppDist < 1.85f && !carry.UseCloseControl;
+        // Never apply the 0.72x shielding brake while sprinting into an open forward corridor.
+        bool shield = !carry.Sprint && nearestOppDist < 1.85f && !carry.UseCloseControl;
         var command = new FootballerCommand(
             carry.Direction, carry.Direction, carry.Sprint, shield,
             false, false, false, Vector3.Zero, KickIntentType.None, Vector3.UnitX, 0f, 0f)
@@ -630,8 +751,19 @@ public sealed partial class CandidateGenerator
         if (!TryFindNearestOpponentEntity(obs, selfXZ, out PerceivedEntity primaryOpp, out float primaryDist))
             return;
 
+        // ai91: never stop a clean breakaway to "take on" a goalkeeper from afar or an already-beaten
+        // trailing defender chasing from behind. A take-on is for an opponent actually blocking the
+        // carrier's path toward goal (or inside an immediate 2.6 m close-quarters duel).
+        if (primaryOpp.Role == TacticalRole.Goalkeeper && primaryDist > 4.0f)
+            return;
+
         Vector2 oppXZ = new(primaryOpp.EstimatedPosition.X, primaryOpp.EstimatedPosition.Z);
         Vector2 oppVelXZ = new(primaryOpp.EstimatedVelocity.X, primaryOpp.EstimatedVelocity.Z);
+        Vector2 toGoalFromSelf = SimMath.SafeNormalize(goalXZ - selfXZ, new Vector2(obs.AttackingDirectionX, 0f));
+        Vector2 toOppFromSelf = SimMath.SafeNormalize(oppXZ - selfXZ, toGoalFromSelf);
+        if (primaryDist > 2.6f && Vector2.Dot(toOppFromSelf, toGoalFromSelf) <= 0.20f)
+            return;
+
         Vector2 toGoal = SimMath.SafeNormalize(goalXZ - oppXZ, new Vector2(obs.AttackingDirectionX, 0f));
         Vector2 pastTarget = oppXZ + toGoal * DribbleBeyondMeters;
         if (!IsInsidePitch(pastTarget, CarryLineMargin))
@@ -675,17 +807,45 @@ public sealed partial class CandidateGenerator
         }
         if (bestExitScore < 0f && !inCloseOneVOne) return;
 
-        // Count goal-side cover defenders within 5.0 m of the primary defender (doubled up => pass).
+        // ai91: if the carrier already has a clear sprinting carry toward goal, do not let a sideways or
+        // backward CloseControl take-on hijack the breakaway and slow him down into a tackle.
+        if (carry.Sprint &&
+            carry.Space >= 0.55f &&
+            Vector2.Dot(carry.Direction, toGoalFromSelf) >= 0.50f &&
+            Vector2.Dot(bestExitDir, toGoalFromSelf) < 0.25f)
+        {
+            return;
+        }
+
+        // Count goal-side cover defenders within 5.0 m of the primary defender, any second presser
+        // within 3.8 m of the carrier (2v1 sandwich), or any cover defender directly blocking the
+        // chosen exit corridor within 7.5 m (doubled up => shield/pass instead of suicide dribble).
         int coverCount = 0;
+        Vector2 exitRight = new(-bestExitDir.Y, bestExitDir.X);
         for (int i = 0; i < obs.VisiblePlayers.Count; i++)
         {
             PerceivedEntity other = obs.VisiblePlayers[i];
             if (other.Team == obs.SelfTeam || other.PlayerId == primaryOpp.PlayerId || other.Role == TacticalRole.Goalkeeper)
                 continue;
             Vector2 otherXZ = new(other.EstimatedPosition.X, other.EstimatedPosition.Z);
-            if (Vector2.Distance(otherXZ, oppXZ) > 5.0f) continue;
-            if (Vector2.Dot(otherXZ - selfXZ, toGoal) >= Vector2.Dot(oppXZ - selfXZ, toGoal) - 1.0f)
+            Vector2 relSelf = otherXZ - selfXZ;
+            bool closeSecondPresser = relSelf.LengthSquared() <= 3.8f * 3.8f;
+            bool goalSideCover = Vector2.Distance(otherXZ, oppXZ) <= 5.0f &&
+                                 Vector2.Dot(relSelf, toGoal) >= Vector2.Dot(oppXZ - selfXZ, toGoal) - 1.0f;
+            float exitAhead = Vector2.Dot(relSelf, bestExitDir);
+            float exitLateral = MathF.Abs(Vector2.Dot(relSelf, exitRight));
+            bool exitBlocker = exitAhead > 0.5f && exitAhead <= 7.5f && exitLateral <= 2.2f;
+            if (closeSecondPresser || goalSideCover || exitBlocker)
                 coverCount++;
+        }
+
+        // If sandwiched (coverCount >= 1) at point-blank range with no clear exit corridor, do not offer
+        // a take-on straight into the defenders: shield, evade carry, or release the ball instead.
+        if (coverCount >= 1 &&
+            primaryDist < 1.65f &&
+            EvaluateCarryCorridorClearance(obs, selfXZ, bestExitDir) < 0.30f)
+        {
+            return;
         }
 
         // Belief-only pBeat (0.18..0.85): scouted Capability matchup, momentum vulnerability, cover count.
@@ -698,7 +858,7 @@ public sealed partial class CandidateGenerator
         float closingSpeed = Vector2.Dot(oppVelXZ, dirOppToSelf);
         float oppSpeed = oppVelXZ.Length();
         float momentumAdj = 0f;
-        if (closingSpeed > 4.0f)
+        if (closingSpeed > 4.0f && coverCount == 0)
             momentumAdj = Math.Clamp(0.10f + (closingSpeed - 4.0f) * 0.025f, 0.10f, 0.15f);
         else if (closingSpeed < 1.2f && oppSpeed < 2.5f)
             momentumAdj = -0.08f;

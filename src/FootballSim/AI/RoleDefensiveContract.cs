@@ -104,7 +104,7 @@ public static class RoleDefensiveContract
         MaxMarkerAssignTravelMeters: 0f,
         MaxMarkerAssignAheadTravelMeters: 0f,
         MaxMarkerHoldSeparationMeters: 0f,
-        DefendingRoleOffsetMeters: -11.0f,
+        DefendingRoleOffsetMeters: -11.75f,
         OwnThirdCollapseMeters: -8.0f);
 
     private static readonly RoleDefensiveSpec GoalkeeperSpec = new(

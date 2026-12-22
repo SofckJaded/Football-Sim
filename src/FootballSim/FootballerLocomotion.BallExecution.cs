@@ -42,6 +42,14 @@ public sealed partial class FootballerExecutionSystem
                     ThrowInLaunchModel.ReleaseHeightFor(player.Attributes.HeightMeters),
                     player.Position.Z + clampedAim.Y * 0.25f);
             }
+            else if (cmd.KickType is KickIntentType.LoftedPass or KickIntentType.Clearance or KickIntentType.Cross)
+            {
+                // Drop-kick / punt release from the keeper's hands clears ground-level lunges.
+                ball.Position = new Vector3(
+                    player.Position.X + releaseAim.X * 0.38f,
+                    0.72f,
+                    player.Position.Z + releaseAim.Y * 0.38f);
+            }
             else
             {
                 ball.Position = new Vector3(

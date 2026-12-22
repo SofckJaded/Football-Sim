@@ -82,6 +82,7 @@ public sealed partial class CareerSession
     private int _lastMidSeasonReportSeason = -1;
     private int _lastCupRoundSeen;
     private bool _injuryNotified;
+    private bool _pendingWeekClubHadMatch;
 
     /// <summary>The prepared live match, waiting for the bridge to play it.</summary>
     private CareerMatchContext? _liveContext;
@@ -402,6 +403,12 @@ public sealed partial class CareerSession
     public bool HasQueuedMatchResult => _runner.ExternalResultCount > 0;
 
     /// <summary>
+    /// True when the current week's matches have been played/applied (post-match state) and the career is
+    /// waiting for the player to advance the week so training, condition recovery, wages, and the calendar tick run.
+    /// </summary>
+    public bool HasUnfinishedMatchday => _runner.HasUnfinishedMatchday;
+
+    /// <summary>
     /// True when the career can be captured by the save layer right now. A prepared-but-uncommitted live match
     /// is frontend state, so it must be committed (or discarded) before saving.
     /// </summary>
@@ -538,7 +545,7 @@ public sealed partial class CareerSession
 
         for (int guard = 0; guard < 4_000; guard++)
         {
-            if (_runner.ExternalResultCount > 0)
+            if (_runner.ExternalResultCount > 0 || _runner.HasUnfinishedMatchday)
             {
                 AdvanceOneWeek();
                 continue;
@@ -622,6 +629,62 @@ public sealed partial class CareerSession
     }
 
     /// <summary>
+    /// Inspects the current calendar week without advancing the clock and returns the stop event that is
+    /// already active right now (retired, pending trial, unanswered inbox message, or an unplayed human
+    /// fixture this week while available), or <c>null</c> if the player is free to advance the calendar.
+    /// </summary>
+    public CareerAdvanceResult? PeekPendingEvent()
+    {
+        if (_runner.ExternalResultCount > 0 || _runner.HasUnfinishedMatchday)
+        {
+            return null;
+        }
+
+        if (HumanPlayer.IsRetired)
+        {
+            return new CareerAdvanceResult { Kind = CareerEventKind.CareerOver, Date = _world.Date };
+        }
+
+        if (_pendingTrialClubId.IsValid)
+        {
+            return new CareerAdvanceResult
+            {
+                Kind = CareerEventKind.TrialMatchday,
+                Date = _world.Date,
+                TrialClubId = _pendingTrialClubId,
+                TrialClubName = ClubName(_pendingTrialClubId)
+            };
+        }
+
+        CareerInboxMessage? urgent = _inbox.FirstAwaitingResponse(_world.Season, _world.Week);
+        if (urgent is not null)
+        {
+            return new CareerAdvanceResult
+            {
+                Kind = CareerEventKind.InboxAction,
+                Date = _world.Date,
+                Message = urgent
+            };
+        }
+
+        if (HumanPlayer.ClubId.IsValid)
+        {
+            IReadOnlyList<WorldFixture> humanFixtures = HumanFixturesThisWeek();
+            if (humanFixtures.Count > 0 && HumanPlayer.IsAvailableForSelection)
+            {
+                return new CareerAdvanceResult
+                {
+                    Kind = CareerEventKind.HumanMatchday,
+                    Date = _world.Date,
+                    Fixture = humanFixtures[0]
+                };
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
     /// The human club's unplayed fixture(s) in the current week, in runner order (league fixtures first, then
     /// the cup tie). A club can have two matches in one week (league matchday plus a cup round), so this is a
     /// list rather than a single fixture.
@@ -692,14 +755,66 @@ public sealed partial class CareerSession
         return best;
     }
 
-    /// <summary>Plays one world week and runs the career's weekly inbox bookkeeping.</summary>
+    /// <summary>
+    /// Phase 1 of an interactive matchday week: applies the queued human match result(s) and resolves the rest
+    /// of the current week's league/cup fixtures across the world without running weekly training, condition
+    /// recovery, or advancing the calendar. Leaves the career in the post-match state
+    /// (<see cref="HasUnfinishedMatchday"/> is true, <see cref="CanSave"/> is true) so the player can review
+    /// results/condition, adjust training focus, and click Advance Week when ready.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// A live match is still prepared, no match result is queued, or the current week's fixtures were already resolved.
+    /// </exception>
+    public void ApplyMatchdayResults()
+    {
+        if (_liveContext is not null || _liveTrialSetup is not null)
+        {
+            throw new InvalidOperationException(
+                "A live match is prepared but not committed; call CommitHumanLiveMatchResult or DiscardLiveMatch first.");
+        }
+
+        if (_runner.HasUnfinishedMatchday)
+        {
+            throw new InvalidOperationException(
+                "This week's fixtures have already been resolved; call AdvanceToNextEventOrMatchday to finish the week.");
+        }
+
+        if (_runner.ExternalResultCount == 0)
+        {
+            throw new InvalidOperationException(
+                "No human match result is queued; play or simulate the matchday first.");
+        }
+
+        BeginWeekMatchday();
+    }
+
+    /// <summary>Plays one world week (or finishes a paused post-match week) and runs weekly bookkeeping.</summary>
     private void AdvanceOneWeek()
     {
-        bool clubHadMatch = HumanFixturesThisWeek().Count > 0;
+        if (!_runner.HasUnfinishedMatchday)
+        {
+            BeginWeekMatchday();
+        }
+
+        CompletePendingWeek();
+    }
+
+    /// <summary>Phase 1: runs week-start inbox generation and resolves every fixture due in the current week.</summary>
+    private void BeginWeekMatchday()
+    {
+        _pendingWeekClubHadMatch = HumanFixturesThisWeek().Count > 0;
         _humanAppearedThisWeek = false;
         GenerateWeekStartInbox();
-        _runner.AdvanceWeek();
+        _runner.ResolveWeekFixtures();
         _runner.ClearExternalResults(); // a queued result for a fixture that never arrived must not linger
+    }
+
+    /// <summary>Phase 2: runs weekly training/recovery, advances the calendar, and runs week-end career bookkeeping.</summary>
+    private void CompletePendingWeek()
+    {
+        bool clubHadMatch = _pendingWeekClubHadMatch;
+        _pendingWeekClubHadMatch = false;
+        _runner.FinishWeek();
         AccrueWeeklyWage();
         EvaluateRolePromiseAfterWeek(clubHadMatch);
         GenerateWeekEndInbox();
@@ -1939,6 +2054,35 @@ public sealed partial class CareerSession
         data.RunnerInjuriesThisSeason = runnerState.InjuriesThisSeason;
         data.RunnerYellowCardsThisSeason = runnerState.YellowCardsThisSeason;
         data.RunnerRedCardsThisSeason = runnerState.RedCardsThisSeason;
+        data.RunnerWeekFixturesResolved = runnerState.WeekFixturesResolved;
+        data.RunnerPendingLeagueMatches = runnerState.PendingLeagueMatches;
+        data.RunnerPendingCupTies = runnerState.PendingCupTies;
+        data.RunnerPendingGoals = runnerState.PendingGoals;
+        if (runnerState.PendingRoundsCompleted is { Count: > 0 } pendingRounds)
+        {
+            for (int index = 0; index < pendingRounds.Count; index++)
+            {
+                data.RunnerPendingRoundsCompleted.Add((int)pendingRounds[index]);
+            }
+        }
+        if (runnerState.PendingWeekLoads is { Count: > 0 } pendingLoads)
+        {
+            for (int index = 0; index < pendingLoads.Count; index++)
+            {
+                WeeklyLoadSnapshot entry = pendingLoads[index];
+                data.RunnerPendingWeekLoads.Add(new RunnerWeeklyLoadSave
+                {
+                    PlayerId = entry.PlayerId.Value,
+                    Minutes = entry.Minutes,
+                    Appearances = entry.Appearances,
+                    RatingSum = entry.RatingSum,
+                    EndingCondition01 = entry.EndingCondition01,
+                    PlayedRetrainingPosition = entry.PlayedRetrainingPosition
+                });
+            }
+        }
+        data.PendingWeekClubHadMatch = _pendingWeekClubHadMatch;
+        data.HumanAppearedThisWeek = _humanAppearedThisWeek;
 
         WorldEcosystemState ecosystemState = _ecosystem.CaptureState();
         data.EcosystemInitialized = ecosystemState.Initialized;
@@ -1990,12 +2134,71 @@ public sealed partial class CareerSession
         {
             focusSet[index] = new PlayerId(data.RunnerFocusSetPlayerIds[index]);
         }
+        CupRound[]? pendingRounds = null;
+        WeeklyLoadSnapshot[]? pendingLoads = null;
+        if (data.RunnerWeekFixturesResolved)
+        {
+            if (data.RunnerPendingLeagueMatches < 0 || data.RunnerPendingCupTies < 0 || data.RunnerPendingGoals < 0)
+            {
+                throw new InvalidOperationException("The save has negative pending matchday counters.");
+            }
+
+            if (data.RunnerPendingRoundsCompleted is { Count: > 0 } savedRounds)
+            {
+                pendingRounds = new CupRound[savedRounds.Count];
+                for (int index = 0; index < savedRounds.Count; index++)
+                {
+                    int roundValue = savedRounds[index];
+                    if (!Enum.IsDefined((CupRound)roundValue))
+                    {
+                        throw new InvalidOperationException($"The save has an unknown pending cup round {roundValue}.");
+                    }
+                    pendingRounds[index] = (CupRound)roundValue;
+                }
+            }
+
+            if (data.RunnerPendingWeekLoads is { Count: > 0 } savedLoads)
+            {
+                pendingLoads = new WeeklyLoadSnapshot[savedLoads.Count];
+                for (int index = 0; index < savedLoads.Count; index++)
+                {
+                    RunnerWeeklyLoadSave entry = savedLoads[index];
+                    var loadPlayerId = new PlayerId(entry.PlayerId);
+                    if (!loadPlayerId.IsValid || !world.Players.TryGet(loadPlayerId, out _))
+                    {
+                        throw new InvalidOperationException(
+                            $"The save references unknown player {loadPlayerId} in pending weekly loads.");
+                    }
+                    if (entry.Minutes < 0 || entry.Appearances < 0 ||
+                        !float.IsFinite(entry.RatingSum) || !float.IsFinite(entry.EndingCondition01))
+                    {
+                        throw new InvalidOperationException(
+                            $"The save has invalid pending weekly load values for player {loadPlayerId}.");
+                    }
+
+                    pendingLoads[index] = new WeeklyLoadSnapshot(
+                        loadPlayerId,
+                        entry.Minutes,
+                        entry.Appearances,
+                        entry.RatingSum,
+                        Math.Clamp(entry.EndingCondition01, 0f, 1f),
+                        entry.PlayedRetrainingPosition);
+                }
+            }
+        }
+
         runner.RestoreState(new WorldSeasonRunnerState(
             data.RunnerFocusSeason,
             focusSet,
             data.RunnerInjuriesThisSeason,
             data.RunnerYellowCardsThisSeason,
-            data.RunnerRedCardsThisSeason));
+            data.RunnerRedCardsThisSeason,
+            data.RunnerWeekFixturesResolved,
+            data.RunnerPendingLeagueMatches,
+            data.RunnerPendingCupTies,
+            data.RunnerPendingGoals,
+            pendingRounds,
+            pendingLoads));
 
         var session = new CareerSession(world, ecosystem, runner, config, humanId)
         {
@@ -2006,7 +2209,9 @@ public sealed partial class CareerSession
             _lastOfferWindowWeek = data.LastOfferWindowWeek,
             _lastMidSeasonReportSeason = data.LastMidSeasonReportSeason,
             _lastCupRoundSeen = data.LastCupRoundSeen,
-            _injuryNotified = data.InjuryNotified
+            _injuryNotified = data.InjuryNotified,
+            _pendingWeekClubHadMatch = data.RunnerWeekFixturesResolved && data.PendingWeekClubHadMatch,
+            _humanAppearedThisWeek = data.RunnerWeekFixturesResolved && data.HumanAppearedThisWeek
         };
 
         for (int index = 0; index < data.Messages.Count; index++)

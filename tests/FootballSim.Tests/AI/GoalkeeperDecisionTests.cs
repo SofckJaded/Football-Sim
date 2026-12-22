@@ -141,15 +141,15 @@ public sealed class GoalkeeperDecisionTests
     // ---------------------------------------------------------------------------------------------
 
     /// <summary>
-    /// A shot on target that the body can reach is dived for, and the dive goes to the ball's own interception
-    /// point rather than to a fixed spot on the goal line.
+    /// A shot on target inside the dive launch window that the body can reach is dived for, and the dive goes
+    /// to the ball's own interception point rather than to a fixed spot on the goal line.
     /// </summary>
     [Fact]
     public void AReachableShot_IsDivedFor_AtTheInterceptionPoint()
     {
         var controller = new GoalkeeperController(Pitch);
         FootballerState keeperState = Keeper(new Vector3(-50f, 0f, 0f));
-        BallState ball = ShotFrom(new Vector3(-40f, 0.11f, -2f), new Vector3(-20f, 0f, 2f));
+        BallState ball = ShotFrom(new Vector3(-42f, 0.11f, -2.8f), new Vector3(-20f, 0f, 2f));
 
         FootballerCommand command = controller.Decide(
             Observe(keeperState, ball, possession: TeamId.Away), dt: 1f / 60f);
@@ -163,6 +163,164 @@ public sealed class GoalkeeperDecisionTests
         Vector3 aim = keeperState.Position + command.KeeperDiveDirection;
         Assert.InRange(aim.X, -Pitch.HalfLength, -Pitch.HalfLength + 12f);
         Assert.InRange(aim.Z, -Pitch.HalfGoalWidth, Pitch.HalfGoalWidth);
+    }
+
+    /// <summary>
+    /// A long-range on-target shot arriving later than <see cref="BallContactRules.KeeperDiveSeconds"/> (0.55 s)
+    /// must NOT launch a premature dive on tick 1: the keeper tracks the interception point on foot first, then
+    /// dives only inside the launch window (or catches standing) and physically saves the shot.
+    /// </summary>
+    [Fact]
+    public void ALongRangeShotOutsideDiveWindow_TracksOnFootFirst_AndSavesWithoutPrematureDive()
+    {
+        var controller = new GoalkeeperController(Pitch);
+        var execution = new FootballerExecutionSystem(Pitch);
+        var ballPhysics = new BallPhysicsSolver(pitch: Pitch);
+        var rng = new SeededRandom(12345UL);
+        FootballerState keeperState = Keeper(new Vector3(-50.5f, 0f, 0f));
+        // Driven 20 m shot at ~23 m/s toward Z = 2.4 m: crosses goal line in ~0.95 s, reaches keeper in ~0.85 s (> 0.55 s dive).
+        BallState ball = ShotFrom(new Vector3(-32.5f, 0.45f, 0.4f), new Vector3(-23f, 2.8f, 2.1f));
+        ball.LastTouchedByTeam = TeamId.Away;
+        ball.LastTouchedByPlayerId = StrikerId;
+
+        FootballerCommand firstCmd = controller.Decide(
+            Observe(keeperState, ball, possession: TeamId.Away), dt: 1f / 60f);
+
+        Assert.True(controller.LastShot.IsOnTarget, controller.LastShot.Describe());
+        Assert.True(controller.LastShot.CanSave, controller.LastShot.Describe());
+        Assert.True(controller.LastShot.InterceptSeconds > BallContactRules.KeeperDiveSeconds,
+            $"fixture needs intercept beyond 0.55 s dive window, got {controller.LastShot.InterceptSeconds:F2} s");
+        Assert.Equal(GoalkeeperState.Saving, controller.State);
+        Assert.False(firstCmd.RequestKeeperDive,
+            "keeper must not launch a 0.55 s dive when the ball is still ~0.95 s away");
+        Assert.True(firstCmd.DesiredMoveDirectionXZ.LengthSquared() > 0.1f,
+            "keeper must move on foot toward the interception point while waiting for the dive window");
+
+        // Step the shot in real physics: verify the keeper actually saves it without diving prematurely.
+        bool saved = false;
+        bool divedWhileStillFar = false;
+        for (int tick = 0; tick < 90; tick++)
+        {
+            keeperState.LastCommand = controller.Decide(
+                Observe(keeperState, ball, possession: TeamId.Away), dt: SimConstants.FixedDeltaTime);
+            if (keeperState.LastCommand.RequestKeeperDive &&
+                controller.LastShot.InterceptSeconds > BallContactRules.KeeperDiveSeconds)
+            {
+                divedWhileStillFar = true;
+            }
+
+            execution.UpdateLocomotionAndContacts([keeperState], ball, rng, SimConstants.FixedDeltaTime, tick: tick);
+            if (ball.HeldByPlayerId == keeperState.Id ||
+                keeperState.LastExecutionDiagnostic is "GK:CleanCatch" or "GK:ReflexParry")
+            {
+                saved = true;
+                break;
+            }
+
+            ballPhysics.Step(ball, SimConstants.FixedDeltaTime);
+        }
+
+        Assert.False(divedWhileStillFar, "keeper launched a dive while intercept was still beyond 0.55 s");
+        Assert.True(saved, $"keeper failed to save the long-range shot (ball X={ball.Position.X:F2}, Z={ball.Position.Z:F2}, keeper Z={keeperState.Position.Z:F2})");
+    }
+
+    /// <summary>
+    /// A shot only ~1.0 m off the keeper's line arriving in ~0.53 s must not trigger a full-speed dive at t=0
+    /// (which would carry the keeper ~2.5 m across and overshoot the ball by 1.5 m). Tracking on foot first
+    /// keeps the keeper on the line and produces a clean save.
+    /// </summary>
+    [Fact]
+    public void AShortOffsetShotWithHalfSecondFlight_DoesNotOvershootWithPrematureDive()
+    {
+        var controller = new GoalkeeperController(Pitch);
+        var execution = new FootballerExecutionSystem(Pitch);
+        var ballPhysics = new BallPhysicsSolver(pitch: Pitch);
+        var rng = new SeededRandom(12345UL);
+        FootballerState keeperState = Keeper(new Vector3(-50f, 0f, 0f));
+        BallState ball = ShotFrom(new Vector3(-40f, 0.11f, -2f), new Vector3(-20f, 0f, 2f));
+        ball.LastTouchedByTeam = TeamId.Away;
+        ball.LastTouchedByPlayerId = StrikerId;
+
+        FootballerCommand firstCmd = controller.Decide(
+            Observe(keeperState, ball, possession: TeamId.Away), dt: SimConstants.FixedDeltaTime);
+        Assert.True(controller.LastShot.CanSave, controller.LastShot.Describe());
+        Assert.False(firstCmd.RequestKeeperDive,
+            "keeper should not launch a full-speed dive 0.53 s early for a 1.0 m lateral offset");
+
+        bool saved = false;
+        for (int tick = 0; tick < 60; tick++)
+        {
+            keeperState.LastCommand = controller.Decide(
+                Observe(keeperState, ball, possession: TeamId.Away), dt: SimConstants.FixedDeltaTime);
+            execution.UpdateLocomotionAndContacts([keeperState], ball, rng, SimConstants.FixedDeltaTime, tick: tick);
+            if (ball.HeldByPlayerId == keeperState.Id ||
+                keeperState.LastExecutionDiagnostic is "GK:CleanCatch" or "GK:ReflexParry")
+            {
+                saved = true;
+                break;
+            }
+
+            ballPhysics.Step(ball, SimConstants.FixedDeltaTime);
+        }
+
+        Assert.True(saved, $"keeper failed to save the 1.0 m offset shot (ball={ball.Position}, keeper={keeperState.Position})");
+    }
+
+    /// <summary>
+    /// A ball still under an opponent's control (dribbling fast toward goal) is not an in-flight shot and must
+    /// never trigger a premature shot dive before the striker actually shoots.
+    /// </summary>
+    [Fact]
+    public void AControlledBallDribblingTowardGoal_DoesNotTriggerShotDive()
+    {
+        var controller = new GoalkeeperController(Pitch);
+        FootballerState keeperState = Keeper(new Vector3(-50f, 0f, 0f));
+        BallState ball = ShotFrom(new Vector3(-44f, 0.11f, -1.5f), new Vector3(-9.5f, 0f, 0f));
+
+        FootballerObservation obs = Observe(
+            keeperState, ball, possession: TeamId.Away,
+            controlState: BallControlState.Controlled, controllingPlayerId: StrikerId);
+
+        FootballerCommand cmd = controller.Decide(obs, SimConstants.FixedDeltaTime);
+        Assert.False(controller.ShotEvaluated, "a controlled dribble must not be evaluated as an in-flight shot");
+        Assert.False(cmd.RequestKeeperDive, "keeper must not dive at a ball still controlled by a dribbler");
+    }
+
+    /// <summary>
+    /// Once a dive finishes (<see cref="BallContactRules.KeeperDiveSeconds"/>), execution must transition cleanly
+    /// out of <see cref="FootballerState.IsDiving"/> and enforce <see cref="BallContactRules.KeeperDiveRecoverySeconds"/>
+    /// instead of chaining a second airborne dive immediately off the turf.
+    /// </summary>
+    [Fact]
+    public void CompletedDive_EnforcesGetUpCooldown_BeforeSecondDiveCanLaunch()
+    {
+        var execution = new FootballerExecutionSystem(Pitch);
+        FootballerState keeperState = Keeper(new Vector3(-50f, 0f, 0f));
+        BallState ball = ShotFrom(new Vector3(-30f, 0.11f, 0f), Vector3.Zero);
+
+        var diveCmd = new FootballerCommand(
+            new Vector2(0f, 1f), new Vector2(1f, 0f), true, false, false, false,
+            RequestKeeperDive: true,
+            KeeperDiveDirection: new Vector3(0f, 1.2f, 2.2f),
+            KickIntentType.None, Vector3.UnitX, 0f, 0f);
+        keeperState.LastCommand = diveCmd;
+
+        // First tick launches the dive.
+        execution.UpdateLocomotionOnly([keeperState], ball, SimConstants.FixedDeltaTime);
+        Assert.True(keeperState.IsDiving);
+
+        // Step through the 0.55 s dive duration (33 ticks at 60 Hz) while RequestKeeperDive stays true.
+        for (int i = 0; i < 34; i++)
+            execution.UpdateLocomotionOnly([keeperState], ball, SimConstants.FixedDeltaTime);
+
+        // Dive must have ended and entered recovery cooldown — NOT immediately relaunched.
+        Assert.False(keeperState.IsDiving, "completed dive chained directly into a second dive without getting up");
+        Assert.True(keeperState.DribbleTouchTimer > 0f, "post-dive recovery cooldown was not applied");
+
+        // During recovery (~0.35 s = 21 ticks), a continued RequestKeeperDive stays blocked until cooldown expires.
+        for (int i = 0; i < 10; i++)
+            execution.UpdateLocomotionOnly([keeperState], ball, SimConstants.FixedDeltaTime);
+        Assert.False(keeperState.IsDiving, "second dive launched during get-up recovery cooldown");
     }
 
     /// <summary>
@@ -347,7 +505,9 @@ public sealed class GoalkeeperDecisionTests
         BallState ball,
         TeamId possession,
         Vector2? strikerXZ = null,
-        BallLastPlay? lastPlay = null)
+        BallLastPlay? lastPlay = null,
+        BallControlState? controlState = null,
+        int? controllingPlayerId = null)
     {
         var visible = new List<PerceivedEntity>
         {
@@ -374,10 +534,10 @@ public sealed class GoalkeeperDecisionTests
             BallLastTouchedByPlayerId = lastPlay?.PlayerId ?? (possession == TeamId.Home ? keeper.Id : StrikerId),
             BallLastTouchedByTeam = lastPlay?.Team ?? possession,
             BallLastPlay = lastPlay ?? BallLastPlay.None,
-            BallControlState = possession == TeamId.Home
+            BallControlState = controlState ?? (possession == TeamId.Home
                 ? BallControlState.Controlled
-                : BallControlState.Loose,
-            BallControllingPlayerId = possession == TeamId.Home ? keeper.Id : null,
+                : BallControlState.Loose),
+            BallControllingPlayerId = controllingPlayerId ?? (possession == TeamId.Home ? keeper.Id : null),
             TacticalAnchorPosition = keeper.Position,
             TacticalJob = Tactics.TacticalJob.Shape,
             AttackingDirectionX = 1f,

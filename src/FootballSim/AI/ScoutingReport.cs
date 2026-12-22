@@ -25,7 +25,8 @@ public readonly record struct CapabilityEstimate(
     float Confidence01,
     float Tackling01 = 0.80f,
     float Dribbling01 = 0.80f,
-    float HeightMeters = FootballerState.PlayerHeight)
+    float HeightMeters = FootballerState.PlayerHeight,
+    float FirstTouch01 = 0.80f)
 {
     /// <summary>
     /// The conservative default used when nobody has scouted this player: the neutral
@@ -41,7 +42,8 @@ public readonly record struct CapabilityEstimate(
         Confidence01: 0f,
         Tackling01: 0.80f,
         Dribbling01: 0.80f,
-        HeightMeters: FootballerState.PlayerHeight);
+        HeightMeters: FootballerState.PlayerHeight,
+        FirstTouch01: 0.80f);
 
     /// <summary>True when this came from a scouting report rather than the generic assumption.</summary>
     public bool IsScouted => Confidence01 > 0f;
@@ -123,7 +125,8 @@ public sealed class ScoutingReport
                 Math.Clamp(Quantise(attributes.Dribbling01, SkillBand), 0f, 1f),
                 attributes.HeightMeters == FootballerState.PlayerHeight
                     ? FootballerState.PlayerHeight
-                    : Math.Clamp(Quantise(attributes.HeightMeters, HeightBand), 1.60f, 2.10f));
+                    : Math.Clamp(Quantise(attributes.HeightMeters, HeightBand), 1.60f, 2.10f),
+                Math.Clamp(Quantise(attributes.FirstTouch01, SkillBand), 0f, 1f));
         }
         return report;
     }

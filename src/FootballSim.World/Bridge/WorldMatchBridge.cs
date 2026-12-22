@@ -1026,7 +1026,7 @@ public static class WorldMatchBridge
                 float staminaAttr = worldPlayer.Attributes.Current(AttributeId.Stamina);
                 float baselineCost = (minutes / 90f) * 0.55f * (1.15f - 0.30f * (staminaAttr / 100f));
                 if (performance.Role == TacticalRole.Goalkeeper) baselineCost *= 0.55f;
-                conditionCost = MathF.Min(0.85f, MathF.Max(rawCost, baselineCost + 0.25f * rawCost));
+                conditionCost = MathF.Min(0.85f, MathF.Max(rawCost, baselineCost));
             }
 
             float endingStamina = Math.Clamp(performance.StartingStamina01 - conditionCost, 0.02f, 1f);

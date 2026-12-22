@@ -121,6 +121,7 @@ public sealed class PassPlanner
 
     private sealed record Calibration(
         float[,] DistanceAtTime,
+        float[,] SpeedAtTime,
         float[] RangeAtArrivalSpeed,
         float[] CrispRange,
         float[] StopDistance,
@@ -656,6 +657,17 @@ public sealed class PassPlanner
         return _calibration.DistanceAtTime[powerIndex, sample];
     }
 
+    /// <summary>
+    /// Speed of the rolling ball <paramref name="timeSeconds"/> after the kick at this power, in m/s.
+    /// Used by <see cref="AI.PassSuccessModel"/> to price first-touch reception difficulty.
+    /// </summary>
+    public float BallSpeedAtTime(float power01, float timeSeconds)
+    {
+        int powerIndex = Math.Clamp((int)MathF.Round((power01 - MinPower) / PowerStep), 0, PowerSamples - 1);
+        int sample = Math.Clamp((int)MathF.Round(timeSeconds / TimeStep), 0, TimeSamples - 1);
+        return _calibration.SpeedAtTime[powerIndex, sample];
+    }
+
     /// <summary>Distance a pass at this power can cover and still arrive at a trapable speed.</summary>
     public float RangeFor(float power01)
     {
@@ -861,6 +873,7 @@ public sealed class PassPlanner
     private static Calibration Calibrate()
     {
         var distanceAtTime = new float[PowerSamples, TimeSamples];
+        var speedAtTime = new float[PowerSamples, TimeSamples];
         var range = new float[PowerSamples];
         var crispRange = new float[PowerSamples];
         var stopDistance = new float[PowerSamples];
@@ -869,10 +882,12 @@ public sealed class PassPlanner
         for (int powerIndex = 0; powerIndex < PowerSamples; powerIndex++)
         {
             float power = MinPower + powerIndex * PowerStep;
+            float launchSpeed = GroundPassLaunchSpeed(power);
+            speedAtTime[powerIndex, 0] = launchSpeed;
             var ball = new BallState
             {
                 Position = new Vector3(0f, 0.11f, 0f),
-                Velocity = new Vector3(GroundPassLaunchSpeed(power), 0.05f, 0f)
+                Velocity = new Vector3(launchSpeed, 0.05f, 0f)
             };
 
             var solver = new BallPhysicsSolver();
@@ -897,6 +912,7 @@ public sealed class PassPlanner
                     lastDistance = distance;
 
                     float speed = ball.Velocity.Length();
+                    speedAtTime[powerIndex, k] = speed;
                     if (!capturedRange && speed <= ArrivalSpeedTarget)
                     {
                         range[powerIndex] = distance;
@@ -912,7 +928,10 @@ public sealed class PassPlanner
                     if (stop >= MaxCalibrationDistance - 0.01f)
                     {
                         for (int rest = k + 1; rest < TimeSamples; rest++)
+                        {
                             distanceAtTime[powerIndex, rest] = distance;
+                            speedAtTime[powerIndex, rest] = speed;
+                        }
                         tableComplete = true;
                     }
                 }
@@ -934,6 +953,6 @@ public sealed class PassPlanner
             stopSaturated[powerIndex] = saturated;
         }
 
-        return new Calibration(distanceAtTime, range, crispRange, stopDistance, stopSaturated);
+        return new Calibration(distanceAtTime, speedAtTime, range, crispRange, stopDistance, stopSaturated);
     }
 }

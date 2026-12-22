@@ -206,4 +206,140 @@ public sealed class CareerLiveMatchTests
             session.CommitHumanLiveMatchEngine(engine, setup);
         });
     }
+
+    [Fact]
+    public void PeekPendingEvent_DetectsMatchdayAfterReload_WithoutAdvancingCalendar()
+    {
+        CareerSession session = CareerTestHarness.CreateCareer();
+        // Pre-season week 1 has no matchday yet.
+        CareerAdvanceResult? preSeason = session.PeekPendingEvent();
+        Assert.True(preSeason is null || preSeason.Kind != CareerEventKind.HumanMatchday);
+
+        CareerAdvanceResult matchday = CareerTestHarness.AdvanceUntil(
+            session, result => result.Kind == CareerEventKind.HumanMatchday);
+        WorldDate dateBefore = session.Date;
+        string fingerprintBefore = CareerTestHarness.Fingerprint(session);
+
+        CareerAdvanceResult? peeked = session.PeekPendingEvent();
+        Assert.NotNull(peeked);
+        Assert.Equal(CareerEventKind.HumanMatchday, peeked!.Kind);
+        Assert.Equal(matchday.Fixture!.Id, peeked.Fixture!.Id);
+        Assert.Equal(dateBefore, session.Date);
+        Assert.Equal(fingerprintBefore, CareerTestHarness.Fingerprint(session));
+
+        // Round-trip through save/load: a newly loaded hub must immediately see the pending matchday.
+        string path = Path.Combine(Path.GetTempPath(), $"career-peek-{Guid.NewGuid():N}.json");
+        try
+        {
+            SaveManager.Save(session, path);
+            CareerSession reloaded = SaveManager.Load(path);
+
+            CareerAdvanceResult? reloadedPeek = reloaded.PeekPendingEvent();
+            Assert.NotNull(reloadedPeek);
+            Assert.Equal(CareerEventKind.HumanMatchday, reloadedPeek!.Kind);
+            Assert.Equal(matchday.Fixture!.Id, reloadedPeek.Fixture!.Id);
+            Assert.Equal(dateBefore, reloaded.Date);
+            Assert.Equal(fingerprintBefore, CareerTestHarness.Fingerprint(reloaded));
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void WeeklyConditionRecovery_LiftsLowStaminaStarterOutOfFatigueHoleAcrossMatches()
+    {
+        CareerSession session = CareerTestHarness.CreateCareer();
+        CareerAdvanceResult matchday = CareerTestHarness.AdvanceUntil(
+            session, result => result.Kind == CareerEventKind.HumanMatchday);
+
+        // Simulate a low-stamina starter entering matchday already fatigued at 48% condition.
+        WorldPlayer human = session.HumanPlayer;
+        human.Condition01 = 0.48f;
+        WorldFixture fixture = matchday.Fixture!;
+
+        WorldMatchSetup setup = session.PrepareHumanLiveMatchSetup(halfDurationSeconds: 15f);
+        MatchSimulationEngine engine = WorldMatchBridge.CreateEngine(setup);
+        WorldMatchBridge.RunToFullTime(engine);
+        session.CommitHumanLiveMatchEngine(engine, setup);
+
+        // While a result is queued, PeekPendingEvent returns null until the week resolves.
+        Assert.Null(session.PeekPendingEvent());
+
+        CareerAdvanceResult next = session.AdvanceToNextEventOrMatchday();
+        Assert.True(fixture.IsPlayed);
+        Assert.True(
+            human.Condition01 > 0.55f,
+            $"Expected 7-day inter-week recovery to lift condition above 48% after the week resolves, got {human.Condition01:P0}.");
+
+        // If the next stop is a matchday, PeekPendingEvent agrees immediately without another advance.
+        if (next.Kind == CareerEventKind.HumanMatchday)
+        {
+            CareerAdvanceResult? peeked = session.PeekPendingEvent();
+            Assert.NotNull(peeked);
+            Assert.Equal(CareerEventKind.HumanMatchday, peeked!.Kind);
+            Assert.Equal(next.Fixture!.Id, peeked.Fixture!.Id);
+        }
+    }
+
+    [Fact]
+    public void TwoPhaseWeek_ApplyMatchdayThenAdvanceWeek_ShowsPostMatchFatigueThenRecoversAndPreservesSaveLoad()
+    {
+        CareerSession session = CareerTestHarness.CreateCareer();
+        CareerAdvanceResult matchday = CareerTestHarness.AdvanceUntil(
+            session, result => result.Kind == CareerEventKind.HumanMatchday);
+        WorldDate matchWeek = session.Date;
+        WorldFixture fixture = matchday.Fixture!;
+        int formCountBefore = session.HumanPlayer.Form.Appearances.Count;
+
+        // Phase 1: Quick-sim and apply matchday results without running weekly training/recovery yet.
+        session.ResolveHumanMatchViaQuickSim();
+        session.ApplyMatchdayResults();
+
+        Assert.True(fixture.IsPlayed);
+        Assert.True(session.HasUnfinishedMatchday);
+        Assert.False(session.HasQueuedMatchResult);
+        Assert.True(session.CanSave);
+        Assert.Equal(matchWeek, session.Date);
+        Assert.Null(session.PeekPendingEvent());
+        Assert.True(session.HumanPlayer.Form.Appearances.Count >= formCountBefore);
+
+        float postMatchCondition = session.HumanPlayer.Condition01;
+        // Player can change training focus during the post-match pause before advancing the week.
+        session.SetTrainingFocus(TrainingFocus.RecoveryAndLight);
+
+        // Save and reload right in the Post-Match Recovery state: both sessions must advance identically.
+        string path = Path.Combine(Path.GetTempPath(), $"career-postmatch-{Guid.NewGuid():N}.json");
+        try
+        {
+            SaveManager.Save(session, path);
+            CareerSession reloaded = SaveManager.Load(path);
+
+            Assert.True(reloaded.HasUnfinishedMatchday);
+            Assert.True(reloaded.CanSave);
+            Assert.Equal(matchWeek, reloaded.Date);
+            Assert.Null(reloaded.PeekPendingEvent());
+            Assert.Equal(TrainingFocus.RecoveryAndLight, reloaded.TrainingFocus);
+            Assert.Equal(postMatchCondition, reloaded.HumanPlayer.Condition01);
+
+            // Phase 2: Advance Week runs training, 7-day condition recovery, and moves the calendar forward.
+            CareerAdvanceResult nextOriginal = session.AdvanceToNextEventOrMatchday();
+            CareerAdvanceResult nextReloaded = reloaded.AdvanceToNextEventOrMatchday();
+
+            Assert.False(session.HasUnfinishedMatchday);
+            Assert.False(reloaded.HasUnfinishedMatchday);
+            Assert.True(session.Date.CompareTo(matchWeek) > 0);
+            Assert.Equal(nextOriginal.Kind, nextReloaded.Kind);
+            Assert.Equal(nextOriginal.Date, nextReloaded.Date);
+            Assert.True(
+                session.HumanPlayer.Condition01 >= postMatchCondition,
+                $"Expected Advance Week to recover condition from {postMatchCondition:P0}, got {session.HumanPlayer.Condition01:P0}.");
+            Assert.Equal(CareerTestHarness.Fingerprint(session), CareerTestHarness.Fingerprint(reloaded));
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+    }
 }

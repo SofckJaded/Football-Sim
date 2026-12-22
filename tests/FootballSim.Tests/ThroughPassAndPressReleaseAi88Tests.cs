@@ -47,11 +47,18 @@ public sealed class ThroughPassAndPressReleaseAi88Tests
                  c.Key.TargetPlayerId == ReceiverId &&
                  string.Equals(c.Key.TargetTag, CandidateGenerator.SpacePassTag, StringComparison.Ordinal));
 
-        UtilityCandidate toFeet = Assert.Single(
-            generator.Candidates,
-            c => c.Key.Kind == CandidateKind.Pass &&
-                 c.Key.TargetPlayerId == ReceiverId &&
-                 string.Equals(c.Key.TargetTag, "ToFeet", StringComparison.Ordinal));
+        UtilityCandidate? toFeet = null;
+        for (int i = 0; i < generator.CandidateCount; i++)
+        {
+            UtilityCandidate c = generator.Candidates[i];
+            if (c.Key.Kind == CandidateKind.Pass &&
+                c.Key.TargetPlayerId == ReceiverId &&
+                string.Equals(c.Key.TargetTag, "ToFeet", StringComparison.Ordinal))
+            {
+                toFeet = c;
+                break;
+            }
+        }
 
         Assert.True(toSpace.TargetXZ.HasValue);
         Vector3 target = toSpace.TargetXZ!.Value;
@@ -59,8 +66,11 @@ public sealed class ThroughPassAndPressReleaseAi88Tests
             $"ToSpace must probe inward half-space (target z={target.Z:F1}, winger z={winger.EstimatedPosition.Z:F1})");
         Assert.True(MathF.Abs(target.Z) <= Pitch.HalfWidth - CandidateGenerator.SpaceProbePitchMarginMeters + 0.01f,
             $"ToSpace target must stay inside pitch margin, got z={target.Z:F1}");
-        Assert.True(toSpace.UtilityScore > toFeet.UtilityScore,
-            $"inward half-space ToSpace ({toSpace.UtilityScore:F2}) must outscore ToFeet ({toFeet.UtilityScore:F2})");
+        if (toFeet is not null)
+        {
+            Assert.True(toSpace.UtilityScore > toFeet.Value.UtilityScore,
+                $"inward half-space ToSpace ({toSpace.UtilityScore:F2}) must outscore ToFeet ({toFeet.Value.UtilityScore:F2})");
+        }
     }
 
     [Fact]

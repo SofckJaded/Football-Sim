@@ -24,7 +24,9 @@ public sealed partial class TeamJobCoordinator
         TeamFormation formation,
         TeamTacticalProfile profile,
         DefensiveLineBand band,
-        int? trapScreenId = null)
+        int? trapScreenId = null,
+        int? opponentCarrierId = null,
+        bool hasActivePresser = false)
     {
         // AI76: track how many back-line defenders remain on DefensiveLine/ProtectGap so marking
         // never empties the back line or pulls both CBs off the line outside own-box emergencies.
@@ -73,12 +75,15 @@ public sealed partial class TeamJobCoordinator
         List<TeamBelief.Opponent> threats = _threats;
         threats.Clear();
         float threatLimit = players.Count >= 18 ? 72f : 45f;
+        // Never spend a separate man-marker on the controlled ball carrier when another defender is
+        // already pressing him (except tiny 2-opponent synthetic fixtures with no other threats).
+        bool skipPressedCarrier = hasActivePresser && opponents.Opponents.Count >= 3;
         for (int i = 0; i < opponents.Opponents.Count; i++)
         {
             TeamBelief.Opponent opponent = opponents.Opponents[i];
-            // A keeper is never a marking job: he stays in his own half and marking him would pull a
-            // defender out of the line for nobody.
             if (opponent.Role == TacticalRole.Goalkeeper) continue;
+            if (skipPressedCarrier && opponentCarrierId is int carrierOppId && opponent.PlayerId == carrierOppId)
+                continue;
             float distToGoal = Vector2.Distance(opponent.PositionXZ, ownGoalXZ);
             if (distToGoal < threatLimit &&
                 (distToGoal < 45f || Vector2.Distance(opponent.PositionXZ, ballXZ) <= 24f))
@@ -153,6 +158,7 @@ public sealed partial class TeamJobCoordinator
 
             FootballerState? best = null;
             float bestScore = float.MinValue;
+            float bestDistance = float.MaxValue;
             bool aheadOfBand = band.IsValid && threatXZ.X * attackDirX > (totalNonBackLine == 0 ? band.MaxProjX : band.ProjX);
 
             foreach (FootballerState player in available)
@@ -173,19 +179,33 @@ public sealed partial class TeamJobCoordinator
                 float maxTravel = RoleDefensiveContract.MaxMarkerAssignTravel(player.Role, aheadOfBand, threatGoalDist);
                 if (distance > maxTravel) continue;
 
-                float score = RoleFit(TacticalJob.Marker, player.Role) * 1.2f - distance / 30f;
+                float lateralAlignmentPenalty = 0f;
+                if (player.Role is TacticalRole.CenterBack or TacticalRole.FullBack &&
+                    formation.TryGetWorldAnchor(player.Id, attackDirX, out Vector3 candSlot))
+                {
+                    lateralAlignmentPenalty = MathF.Abs(threatXZ.Y - candSlot.Z) / 35f;
+                }
+                float score = RoleFit(TacticalJob.Marker, player.Role) * 1.2f - distance / 30f - lateralAlignmentPenalty;
                 if (score > bestScore)
                 {
                     bestScore = score;
+                    bestDistance = distance;
                     best = player;
                 }
             }
 
-            // Phase 4 (D7): if no unheld player is available for a dangerous threat (< 28 m from own goal),
-            // recruit the best zone-matched defender currently held on DefensiveLine, moving _jobCounts.
+            // Phase 4 (D7) / ai92: recruit the best zone-matched defender currently held on DefensiveLine
+            // when a dangerous threat attacks the back line (either no free candidate exists, or the only
+            // free candidate is far away on the opposite side while the zone-owning line defender is right
+            // beside the runner). CanPullBackLineForMarker still guarantees the line is never emptied.
             bool recruitedFromHeld = false;
             TacticalJob priorJob = TacticalJob.DefensiveLine;
-            if (best is null && threatGoalDist < 28f)
+            bool backLineThreat = threatGoalDist < 28f ||
+                                  (threatGoalDist < 42f &&
+                                   band.IsValid &&
+                                   threatXZ.X * attackDirX <= band.ProjX + 5.0f &&
+                                   threat.Role is TacticalRole.Striker or TacticalRole.Winger or TacticalRole.CentralMidfielder);
+            if (backLineThreat && (best is null || bestDistance > 8.0f))
             {
                 for (int i = 0; i < players.Count; i++)
                 {
@@ -200,11 +220,16 @@ public sealed partial class TeamJobCoordinator
                     float distance = Vector2.Distance(new Vector2(candidate.Position.X, candidate.Position.Z), threatXZ);
                     float maxTravel = RoleDefensiveContract.MaxMarkerAssignTravel(candidate.Role, aheadOfBand, threatGoalDist);
                     if (distance > maxTravel) continue;
+                    if (best is not null && !recruitedFromHeld && distance + 3.0f >= bestDistance) continue;
 
-                    float score = RoleFit(TacticalJob.Marker, candidate.Role) * 1.2f - distance / 30f;
+                    float lateralAlignmentPenalty = formation.TryGetWorldAnchor(candidate.Id, attackDirX, out Vector3 heldSlot)
+                        ? MathF.Abs(threatXZ.Y - heldSlot.Z) / 35f
+                        : 0f;
+                    float score = RoleFit(TacticalJob.Marker, candidate.Role) * 1.2f - distance / 30f - lateralAlignmentPenalty;
                     if (score > bestScore)
                     {
                         bestScore = score;
+                        bestDistance = distance;
                         best = candidate;
                         priorJob = prior.Job;
                         recruitedFromHeld = true;
@@ -238,7 +263,7 @@ public sealed partial class TeamJobCoordinator
                 }
             }
 
-            Vector3 anchor = MarkerAnchorFor(threatXZ, ownGoalXZ, attackDirX, profile, best, band, ballXZ);
+            Vector3 anchor = MarkerAnchorFor(threatXZ, threat.VelocityXZ, ownGoalXZ, attackDirX, profile, best, band, ballXZ);
             Assign(best, TacticalJob.Marker, anchor, threat.PlayerId, $"Mark #{threat.PlayerId}", tick);
             taken.Add(best.Id);
             counts[TacticalJob.Marker] = counts.GetValueOrDefault(TacticalJob.Marker) + 1;
@@ -273,7 +298,8 @@ public sealed partial class TeamJobCoordinator
         in DefensiveLineBand band,
         float attackDirX,
         bool allowBandMaxForBackLineOnly = false,
-        bool holdOffsideLine = false)
+        bool holdOffsideLine = false,
+        bool forHandover = false)
     {
         if (holdOffsideLine &&
             candidate.Role is TacticalRole.CenterBack or TacticalRole.FullBack &&
@@ -308,7 +334,15 @@ public sealed partial class TeamJobCoordinator
             // midfield or wide touchline drags.
             float markProj = threatXZ.X * attackDirX - 1.5f;
             float baseLine = allowBandMaxForBackLineOnly && band.IsValid ? band.MaxProjX : band.ProjX;
-            float depthCeiling = band.IsValid ? baseLine + DefensiveLineModel.CbZoneAheadOfBandMeters : -14.0f;
+            float aheadBudget = forHandover
+                ? DefensiveLineModel.BackLineMarkerReleaseAheadMeters
+                : DefensiveLineModel.CbZoneAheadOfBandMeters;
+            float depthCeiling = band.IsValid ? baseLine + aheadBudget : -14.0f;
+            if (forHandover && band.IsValid && threatXZ.X * attackDirX <= depthCeiling &&
+                MathF.Abs(threatXZ.Y - slotZ) <= DefensiveLineModel.CbZoneMaxLateralFromSlotMeters)
+            {
+                return true;
+            }
             return markProj <= depthCeiling && MathF.Abs(threatXZ.Y) <= 12.0f;
         }
 
@@ -322,10 +356,16 @@ public sealed partial class TeamJobCoordinator
         }
 
         if (candidate.Role == TacticalRole.Winger &&
-            formation.TryGetWorldAnchor(candidate.Id, attackDirX, out Vector3 wingerSlot) &&
-            RoleDefensiveContract.IsOppositeFlank(wingerSlot.Z, threatXZ.Y, minTargetAbsZ: 4.0f))
+            formation.TryGetWorldAnchor(candidate.Id, attackDirX, out Vector3 wingerSlot))
         {
-            return false;
+            if (RoleDefensiveContract.IsOppositeFlank(wingerSlot.Z, threatXZ.Y, minTargetAbsZ: 4.0f))
+                return false;
+            Vector2 ownGoalXZ = new(-attackDirX * _pitch.HalfLength, 0f);
+            if (Vector2.Distance(threatXZ, ownGoalXZ) > DefensiveLineModel.OffsideLineOwnBoxEmergencyMeters &&
+                MathF.Abs(threatXZ.Y - wingerSlot.Z) > 18.0f)
+            {
+                return false;
+            }
         }
 
         return IsMarkerEligible(candidate.Role, threatXZ, ballXZ, band, attackDirX);
@@ -333,6 +373,7 @@ public sealed partial class TeamJobCoordinator
 
     private Vector3 MarkerAnchorFor(
         Vector2 threatXZ,
+        Vector2 threatVelXZ,
         Vector2 ownGoalXZ,
         float attackDirX,
         TeamTacticalProfile profile,
@@ -351,7 +392,13 @@ public sealed partial class TeamJobCoordinator
             ballXZ.X * attackDirX > band.ProjX - 2.0f &&
             marker.Position.X * attackDirX >= band.ProjX - 3.5f)
         {
-            float minAnchorProj = band.ProjX - DefensiveLineModel.BackLineMarkerMaxBehindBandMeters;
+            // Keep the strict offside-line hold against an attacker already standing offside behind the line,
+            // but allow extra drop margin when an onside runner is actively bursting past the line toward goal.
+            float threatProj = threatXZ.X * attackDirX;
+            bool onsideBurstInBehind = threatProj >= band.ProjX - 1.5f &&
+                                       threatVelXZ.X * attackDirX < -2.5f;
+            float behindSlack = DefensiveLineModel.BackLineMarkerMaxBehindBandMeters + (onsideBurstInBehind ? 1.25f : 0f);
+            float minAnchorProj = band.ProjX - behindSlack;
             if (anchor.X * attackDirX < minAnchorProj)
                 anchor = new Vector3(attackDirX * minAnchorProj, 0f, anchor.Z);
         }
@@ -464,8 +511,12 @@ public sealed partial class TeamJobCoordinator
         if (_handoversThisPass >= MaxHandoversPerPass) return false;
         if (!formation.TryGetWorldAnchor(incumbent.Id, attackDirX, out Vector3 incumbentSlot)) return false;
 
+        // For back-line defenders, clamp the zone X between the nominal kickoff slot X and the live
+        // defensive line band X toward the threat's X so neither a high line nor a deep threat inflates
+        // 2D distance and suppresses legitimate LCB/RCB zone handovers.
+        float incumbentZoneX = BackLineHandoverZoneX(incumbent.Role, incumbentSlot.X, band, attackDirX, threat.PositionXZ.X);
         float incumbentSlotDistance = Vector2.Distance(
-            new Vector2(incumbentSlot.X, incumbentSlot.Z), threat.PositionXZ);
+            new Vector2(incumbentZoneX, incumbentSlot.Z), threat.PositionXZ);
 
         // The zone owner is normally a defender *on the line* — held this pass, so not in `available`. The
         // handover is allowed to take him off the line, which is what "pick him up" means; anyone with a
@@ -485,7 +536,7 @@ public sealed partial class TeamJobCoordinator
             if (!candidate.IsActiveOnPitch || candidate.Id == incumbent.Id) continue;
             if (candidate.Role is not (TacticalRole.CenterBack or TacticalRole.FullBack or TacticalRole.DefensiveMidfielder))
                 continue;
-            if (!CanMarkThreatInZone(candidate, threat.PositionXZ, ballXZ, formation, band, attackDirX))
+            if (!CanMarkThreatInZone(candidate, threat.PositionXZ, ballXZ, formation, band, attackDirX, forHandover: true))
                 continue;
 
             bool held = false;
@@ -502,7 +553,8 @@ public sealed partial class TeamJobCoordinator
 
             if (!formation.TryGetWorldAnchor(candidate.Id, attackDirX, out Vector3 slot)) continue;
 
-            float distance = Vector2.Distance(new Vector2(slot.X, slot.Z), threat.PositionXZ);
+            float candidateZoneX = BackLineHandoverZoneX(candidate.Role, slot.X, band, attackDirX, threat.PositionXZ.X);
+            float distance = Vector2.Distance(new Vector2(candidateZoneX, slot.Z), threat.PositionXZ);
             if (distance > MaxZoneHandoverMeters) continue;
             if (distance >= ownerSlotDistance - 0.05f) continue;
 
@@ -537,7 +589,7 @@ public sealed partial class TeamJobCoordinator
         }
 
         Vector2 threatXZ = threat.PositionXZ;
-        Vector3 anchor = MarkerAnchorFor(threatXZ, ownGoalXZ, attackDirX, profile, owner, band, ballXZ);
+        Vector3 anchor = MarkerAnchorFor(threatXZ, threat.VelocityXZ, ownGoalXZ, attackDirX, profile, owner, band, ballXZ);
 
         Assign(owner, TacticalJob.Marker, anchor, threat.PlayerId,
             $"Mark #{threat.PlayerId} (handed over from #{incumbent.Id})", tick);
@@ -548,6 +600,20 @@ public sealed partial class TeamJobCoordinator
         RecordHandover(new MarkingHandover(
             tick, threat.PlayerId, incumbent.Id, owner.Id, incumbentSlotDistance, ownerSlotDistance));
         return true;
+    }
+
+    private static float BackLineHandoverZoneX(
+        TacticalRole role,
+        float nominalSlotX,
+        in DefensiveLineBand band,
+        float attackDirX,
+        float threatX)
+    {
+        if (!band.IsValid || role is not (TacticalRole.CenterBack or TacticalRole.FullBack))
+            return nominalSlotX;
+
+        float bandX = attackDirX * band.ProjX;
+        return Math.Clamp(threatX, MathF.Min(nominalSlotX, bandX), MathF.Max(nominalSlotX, bandX));
     }
 
     /// <summary>Keeps the bounded handover log in order, dropping the oldest entry past its cap.</summary>
