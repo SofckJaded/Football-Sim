@@ -343,6 +343,14 @@ public sealed class PassSuccessModel
     public const float BlockedLaneCompletionCap01 = 0.05f;
 
     /// <summary>
+    /// Phase 2 (ai97): graded completion ceiling when a firm ground pass is only encroached upon in
+    /// the outer edge of a defender's reach corridor (matching the physical outer-shell pass-through /
+    /// glancing deflection model in <c>FootballerLocomotion.Contacts</c>). Clear core-corridor blocks
+    /// remain capped at <see cref="BlockedLaneCompletionCap01"/>.
+    /// </summary>
+    public const float OuterEdgeBlockedLaneCap01 = 0.13f;
+
+    /// <summary>
     /// AUD-06: share of a raised delivery's control charge that survives a body the height-aware lane test can
     /// play. A lofted or whipped ball climbs and can clear a body that stands near the launch or under the
     /// early flight — the flagged defender is a contest, not a wall — so it keeps half of its control share
@@ -794,7 +802,14 @@ public sealed class PassSuccessModel
         }
 
         bool blocked = IsLaneBlocked(plan, obs);
-        if (blocked) completion = MathF.Min(completion, BlockedLaneCompletionCap01);
+        if (blocked)
+        {
+            float outerEdgeAllowance01 = EstimateOuterEdgePassThroughAllowance01(plan, obs);
+            float laneCap = outerEdgeAllowance01 > 0f
+                ? BlockedLaneCompletionCap01 + (OuterEdgeBlockedLaneCap01 - BlockedLaneCompletionCap01) * outerEdgeAllowance01
+                : BlockedLaneCompletionCap01;
+            completion = MathF.Min(completion, laneCap);
+        }
 
         // AUD-P7 / fix 4.3: the ball leaving the pitch just past its aim point is a distinct physical
         // outcome — not an interception, not a lead/territory loss — so it is charged inside the completion
@@ -1537,6 +1552,81 @@ public sealed class PassSuccessModel
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Phase 2 (ai97): returns a [0..1] allowance when a firm ground pass is flagged as blocked only by
+    /// defenders grazing the outer edge of their reach corridor (0.72..1.05x reach), rather than standing
+    /// squarely across the ball line or running directly onto it.
+    /// </summary>
+    private float EstimateOuterEdgePassThroughAllowance01(in PassPlan plan, in FootballerObservation obs)
+    {
+        if (plan.Power01 < 0.45f) return 0f;
+
+        Vector2 fromXZ = new(obs.PerceivedBallPosition.X, obs.PerceivedBallPosition.Z);
+        Vector2 segment = plan.TargetXZ - fromXZ;
+        float length = segment.Length();
+        if (length < 2.0f) return 0f;
+
+        Vector2 direction = segment / length;
+        float flight = plan.FlightTimeSeconds > 0f ? MathF.Min(plan.FlightTimeSeconds, 6f) : length / 12f;
+        float launchDelay = Math.Clamp(LaunchDelaySeconds(obs, plan.AimDirectionXZ), 0f, MaxPassLaunchDelaySeconds);
+
+        float travelled = MathF.Min(_planner.BallDistanceAtTime(plan.Power01, flight), length);
+        int samples = Math.Clamp(
+            (int)MathF.Ceiling(MathF.Max(travelled, 1f) / LaneSampleStepMeters),
+            MinLaneSamples,
+            MaxLaneSamples);
+
+        Span<Vector2> ballPath = stackalloc Vector2[MaxLaneSamples + 1];
+        for (int sample = 0; sample <= samples; sample++)
+        {
+            float t = flight * sample / samples;
+            float ballDistance = MathF.Min(_planner.BallDistanceAtTime(plan.Power01, t), length);
+            ballPath[sample] = fromXZ + direction * ballDistance;
+        }
+
+        float minReachRatio = float.MaxValue;
+        for (int i = 0; i < obs.VisiblePlayers.Count; i++)
+        {
+            PerceivedEntity opponent = obs.VisiblePlayers[i];
+            if (opponent.Team == obs.SelfTeam) continue;
+
+            Vector2 opponentXZ = new(opponent.EstimatedPosition.X, opponent.EstimatedPosition.Z);
+            Vector2 opponentVelocity = new(opponent.EstimatedVelocity.X, opponent.EstimatedVelocity.Z);
+            ReachKinematics opponentKinematics = ReachKinematics.FromEntity(opponent);
+            float interceptReach = MathF.Max(LaneStepInReachMeters, opponentKinematics.ReachRadius);
+            float effectiveLaunchDelay = EffectiveLaunchDelaySeconds(fromXZ, opponentXZ, launchDelay);
+
+            float projectionRaw = Vector2.Dot(opponentXZ - fromXZ, direction);
+            if (projectionRaw > 0.15f && projectionRaw < length)
+            {
+                float staticDist = Vector2.Distance(opponentXZ, fromXZ + direction * projectionRaw);
+                float staticRatio = staticDist / interceptReach;
+                if (staticRatio < minReachRatio) minReachRatio = staticRatio;
+            }
+
+            float speed = opponentVelocity.Length();
+            Vector2 runVelocity = speed > OpponentSprintSpeed
+                ? opponentVelocity * (OpponentSprintSpeed / speed)
+                : opponentVelocity;
+            for (int sample = 0; sample <= samples; sample++)
+            {
+                float t = flight * sample / samples;
+                Vector2 oppAtT = opponentXZ + runVelocity * (t + effectiveLaunchDelay);
+                float projAtT = Vector2.Dot(oppAtT - fromXZ, direction);
+                if (projAtT <= 0.15f && (sample == 0 || Vector2.Distance(oppAtT, ballPath[sample]) > 0.60f))
+                    continue;
+                float ratio = Vector2.Distance(oppAtT, ballPath[sample]) / interceptReach;
+                if (ratio < minReachRatio) minReachRatio = ratio;
+            }
+        }
+
+        const float CoreCorridorRatio = 0.72f;
+        if (minReachRatio <= CoreCorridorRatio)
+            return 0f;
+
+        return Math.Clamp((minReachRatio - CoreCorridorRatio) / (1.0f - CoreCorridorRatio), 0f, 1f);
     }
 
     private static void AddHeadOnCrossingPoint(

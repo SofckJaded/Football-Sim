@@ -1283,6 +1283,27 @@ public sealed class TacticalUtilityAiController : IFootballerController, IAiStat
         if (mateXZ.X * obs.AttackingDirectionX > offsideLineProjX + 0.25f)
             return false;
 
+        if (_communication.HumanCallKind == HumanPassCallKind.Lofted && dist >= 10.0f && dist <= 44.0f)
+        {
+            Vector2 leadXZ = mateXZ + new Vector2(humanMate.EstimatedVelocity.X, humanMate.EstimatedVelocity.Z) * 0.45f;
+            leadXZ = new Vector2(
+                Math.Clamp(leadXZ.X, -(_pitch.HalfLength - 1.5f), _pitch.HalfLength - 1.5f),
+                Math.Clamp(leadXZ.Y, -(_pitch.HalfWidth - 1.5f), _pitch.HalfWidth - 1.5f));
+            Vector2 aimDir = SimMath.SafeNormalize(leadXZ - ballXZ, new Vector2(obs.AttackingDirectionX, 0f));
+            float loftDist = Vector2.Distance(ballXZ, leadXZ);
+            float power01 = RaisedPassModel.Default.TryPowerForLanding(
+                RaisedPassProfile.Lofted, loftDist, out float solvedPower, out _, out _)
+                ? Math.Clamp(solvedPower, 0.35f, 0.94f)
+                : Math.Clamp(0.40f + loftDist * 0.015f, 0.40f, 0.94f);
+            command = new FootballerCommand(
+                aimDir, aimDir, false, false, false, false, false, Vector3.Zero,
+                KickIntentType.LoftedPass, new Vector3(aimDir.X, 0f, aimDir.Y), power01, 0f)
+            {
+                IntendedReceiverId = humanMate.PlayerId
+            };
+            return true;
+        }
+
         if (_generator.TryPlanSetPieceDelivery(obs, humanMate, out FootballerCommand fkCmd, out bool fkOpen) && fkOpen)
         {
             command = fkCmd;

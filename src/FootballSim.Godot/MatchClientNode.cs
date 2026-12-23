@@ -338,6 +338,7 @@ public partial class MatchClientNode : Node3D
         float frameDelta = (float)delta;
 
         _hud.AdvanceBroadcastWipe(frameDelta);
+        _hud.AdvanceStatusToast(frameDelta);
 
         // Stage U5: any active pause or post-match modal freezes simulation and human input cleanly
         // while keeping HUD/Radar/FPS presentation live so Quick Settings apply immediately.
@@ -1410,7 +1411,8 @@ public partial class MatchClientNode : Node3D
         _clubIdentity = new MatchClubIdentity(
             homeClubId, homeName, homeShortCode, homePrimary, homeSecondary,
             awayClubId, awayName, awayShortCode, awayPrimary, awaySecondary,
-            playerSurnames, modeBadge);
+            playerSurnames, modeBadge,
+            GameSession.PendingHomeKitMode, GameSession.PendingAwayKitMode);
     }
 
     private PlayerVisualDescriptor BuildPlayerDescriptor(FootballerState player)
@@ -1735,6 +1737,14 @@ public partial class MatchClientNode : Node3D
         if (IsMatchPaused) return;
 
         bool isCareer = _careerMatch is not null;
+        bool showSubOutOption = isCareer && _substitutionDirector is not null && _humanPlayerId.HasValue;
+        bool canRequestSubOut = false;
+        string? requestSubOutDisabledReason = null;
+        if (showSubOutOption)
+        {
+            canRequestSubOut = _substitutionDirector!.CanRequestHumanSubOut(_engine, out requestSubOutDisabledReason);
+        }
+
         _pauseOverlay.Open(new MatchPauseContext
         {
             Mode = isCareer ? PauseMode.CareerMatch : PauseMode.QuickMatch,
@@ -1749,8 +1759,25 @@ public partial class MatchClientNode : Node3D
             OnRestartMatch = isCareer ? null : RestartQuickMatch,
             OnReturnToMainMenu = isCareer ? null : LeaveQuickMatchToMainMenu,
             OnSimToFullTime = isCareer ? SimCareerMatchToFullTime : null,
-            OnReturnToCareerHub = isCareer ? ReturnToCareerHubEarly : null
+            OnReturnToCareerHub = isCareer ? ReturnToCareerHubEarly : null,
+            OnRequestSubOut = showSubOutOption ? RequestHumanSubOut : null,
+            CanRequestSubOut = canRequestSubOut,
+            RequestSubOutDisabledReason = requestSubOutDisabledReason
         });
+    }
+
+    private void RequestHumanSubOut()
+    {
+        if (_substitutionDirector is null) return;
+        if (_substitutionDirector.TryRequestHumanSubOut(_engine, out string statusMessage))
+        {
+            _hud.SubRequestedActive = true;
+            _hud.ShowStatusToast(statusMessage, 4.5f);
+        }
+        else
+        {
+            _hud.ShowStatusToast(statusMessage, 3.0f);
+        }
     }
 
     private void RestartQuickMatch()
@@ -2006,6 +2033,10 @@ public partial class MatchClientNode : Node3D
 
         int? activeHuman = _engine.ActiveHumanPlayerId;
         _humanPlayerId = activeHuman;
+        if (!activeHuman.HasValue || _engine.Rules.Phase == MatchPhase.FullTime)
+        {
+            _hud.SubRequestedActive = false;
+        }
 
         // Case 1: Human started on the bench and just entered the pitch.
         if (activeHuman.HasValue && !_humanWasActiveOnPitch)

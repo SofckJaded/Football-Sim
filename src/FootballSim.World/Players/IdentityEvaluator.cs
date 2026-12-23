@@ -511,8 +511,31 @@ public static class IdentityEvaluator
     public static float FamiliarityFactor(WorldPlayer player, PlayerPosition position)
     {
         ArgumentNullException.ThrowIfNull(player);
-        float familiarity = player.FamiliarityOf(position);
-        return 0.72f + 0.28f * (familiarity / 100f);
+
+        // Primary position always receives full positional suitability.
+        if (position == player.PrimaryPosition)
+        {
+            return 1.00f;
+        }
+
+        float familiarity = Math.Clamp(player.FamiliarityOf(position), 0f, 100f);
+
+        // Outfielders in goal suffer a steep penalty so natural keepers always hold the GK slot
+        // unless no natural keeper is available in the squad.
+        if (position == PlayerPosition.GK && familiarity < 50f)
+        {
+            return 0.05f;
+        }
+
+        // Directly adjacent roles (e.g. ST -> CF/LW/RW) or well-trained secondary roles keep a smooth
+        // curve so realistic tactical flexibility still works naturally.
+        if (PositionGraph.CanRetrain(player.PrimaryPosition, position) || familiarity >= 50f)
+        {
+            return 0.78f + 0.22f * (familiarity / 100f);
+        }
+
+        // Non-adjacent, unfamiliar roles (e.g. ST -> CM/CDM/CB) receive a steep out-of-position penalty.
+        return 0.42f + 0.36f * (familiarity / 100f);
     }
 
     /// <summary>

@@ -315,7 +315,7 @@ public sealed class FifaClassicControlsTests
     }
 
     [Fact]
-    public void FifaClassic_OffBallCrossVariant_DoesNotTriggerCallForPass()
+    public void FifaClassic_OffBallCrossVariant_TriggersLoftedCallForPass()
     {
         var comm = new MatchCommunicationContext();
         var carrier = new PerceivedEntity(8, TeamId.Home, TacticalRole.CentralMidfielder, new Vector3(5f, 0f, 0f), Vector3.Zero, 1f);
@@ -328,18 +328,111 @@ public sealed class FifaClassicControlsTests
             visible: new[] { carrier });
         var human = new HumanInputController(10, communication: comm) { MoveStickXZ = new Vector2(1f, 0f) };
 
-        // RB + Cross (DrivenPass cross variant) off-ball must not raise CallForPass.
-        human.FinesseModifierHeld = true;
+        // Plain Cross off-ball while teammate has possession raises a Lofted pass call.
         human.ReleaseChargedKick(KickIntentType.Cross, 0.50f);
         human.Decide(offBallObs, Dt);
-        Assert.Null(comm.HumanCallForPassPlayerId);
+        Assert.Equal(10, comm.HumanCallForPassPlayerId);
+        Assert.Equal(HumanPassCallKind.Lofted, comm.HumanCallKind);
+        Assert.True(human.TeamHasPossession);
+        Assert.False(human.HasBallAtFeet);
 
-        // LB + Cross (LoftedPass cross variant) off-ball must not raise CallForPass.
+        // LB + Cross (LoftedPass cross variant) off-ball also raises Lofted CallForPass.
+        comm.ClearCallForPass();
         human.ClearBufferedActions();
-        human.FinesseModifierHeld = false;
         human.TriggerModifierHeld = true;
         human.ReleaseChargedKick(KickIntentType.Cross, 0.50f);
         human.Decide(offBallObs, Dt);
+        Assert.Equal(10, comm.HumanCallForPassPlayerId);
+        Assert.Equal(HumanPassCallKind.Lofted, comm.HumanCallKind);
+
+        // Out of possession: TeamHasPossession is false (so gamepad X falls through to Tackle) and no call is raised.
+        comm.ClearCallForPass();
+        human.ClearBufferedActions();
+        human.TriggerModifierHeld = false;
+        var outOfPossessionObs = BuildObservation(
+            selfId: 10,
+            selfPos: new Vector3(25f, 0f, 0f),
+            ballPos: new Vector3(5.4f, BallGeometry.DefaultRadius, 0f),
+            possessingTeam: TeamId.Away,
+            controllingPlayerId: 21,
+            lastTouchedByPlayerId: 21,
+            lastTouchedByTeam: TeamId.Away,
+            visible: new[] { carrier });
+        human.ReleaseChargedKick(KickIntentType.Cross, 0.50f);
+        human.Decide(outOfPossessionObs, Dt);
+        Assert.False(human.TeamHasPossession);
         Assert.Null(comm.HumanCallForPassPlayerId);
+    }
+
+    [Fact]
+    public void HumanCross_InOwnHalf_AimsInStickDirectionAndTargetsTeammateNotOpposingBox()
+    {
+        // Carrier in own half at (-25, 0, -15), aiming across/back-side toward teammate at (-20, 0, 12)
+        // rather than toward the opposing penalty box at (+41.5, 0, 0).
+        var switchMate = new PerceivedEntity(7, TeamId.Home, TacticalRole.CentralMidfielder, new Vector3(-20f, 0f, 12f), Vector3.Zero, 1f);
+        var boxMate = new PerceivedEntity(9, TeamId.Home, TacticalRole.Striker, new Vector3(38f, 0f, 0f), Vector3.Zero, 1f);
+        var obs = BuildBallAtFeetObservation(10, new Vector3(-25f, 0f, -15f), switchMate, boxMate);
+        var human = new HumanInputController(10) { MoveStickXZ = Vector2.Normalize(new Vector2(0.18f, 1.0f)) };
+
+        human.UpdateButtonCharge(KickIntentType.Cross, 0.30f);
+        human.ReleaseChargedKick(KickIntentType.Cross, 0.65f);
+        FootballerCommand cmd = human.Decide(obs, Dt);
+
+        Assert.Equal(KickIntentType.LoftedPass, cmd.KickType);
+        Assert.Equal(7, cmd.IntendedReceiverId);
+        Assert.True(cmd.KickAimDirectionXZ.Z > 0.85f,
+            $"Own-half Cross should aim laterally toward switch teammate (+Z), got ({cmd.KickAimDirectionXZ.X:F2}, {cmd.KickAimDirectionXZ.Z:F2})");
+    }
+
+    [Fact]
+    public void HumanCross_OffBallWithTeamPossession_AiPlaysLoftedPassToHumanCaller()
+    {
+        var comm = new MatchCommunicationContext();
+        // Human calls for a lofted pass 37m away (beyond ground MaxPassDistanceMeters = 32m, within aerial 46m).
+        comm.RaiseCallForPass(TeamId.Home, 10, 2.5f, HumanPassCallKind.Lofted);
+
+        var humanCaller = new PerceivedEntity(10, TeamId.Home, TacticalRole.Striker, new Vector3(26f, 0f, 12f), new Vector3(2f, 0f, 0f), 1f);
+        var closerMate = new PerceivedEntity(7, TeamId.Home, TacticalRole.CentralMidfielder, new Vector3(-2f, 0f, -10f), Vector3.Zero, 1f);
+        var carrierObs = BuildObservation(
+            selfId: 8,
+            selfPos: new Vector3(-10f, 0f, 0f),
+            ballPos: new Vector3(-9.5f, BallGeometry.DefaultRadius, 0f),
+            controllingPlayerId: 8,
+            lastTouchedByPlayerId: 8,
+            visible: new[] { humanCaller, closerMate });
+
+        var generator = new CandidateGenerator(new PitchDimensions(), comm);
+        generator.GenerateOnBallCandidates(carrierObs, new Vector3(52.5f, 0f, 0f), 1.0f);
+
+        UtilityCandidate best = generator.Candidates
+            .Take(generator.CandidateCount)
+            .OrderByDescending(c => c.UtilityScore)
+            .First();
+        Assert.Equal(KickIntentType.LoftedPass, best.Command.KickType);
+        Assert.Equal(10, best.Command.IntendedReceiverId);
+    }
+
+    [Fact]
+    public void HumanThroughPass_DiagonalRunnerAt40Degrees_LeadsAlongVelocityAndSolvesSpeed()
+    {
+        // Runner is ~40 degrees off-axis from user's straight-forward aim, sprinting diagonally (+X, +Z).
+        Vector3 runnerPos = new(16f, 0f, 9f);
+        Vector3 runnerVel = new(4.5f, 0f, 4.5f);
+        var runner = new PerceivedEntity(9, TeamId.Home, TacticalRole.Striker, runnerPos, runnerVel, 1f);
+        var oppCb = new PerceivedEntity(24, TeamId.Away, TacticalRole.CenterBack, new Vector3(22f, 0f, 2f), Vector3.Zero, 1f);
+        var oppGk = new PerceivedEntity(21, TeamId.Away, TacticalRole.Goalkeeper, new Vector3(48f, 0f, 0f), Vector3.Zero, 1f);
+        var obs = BuildBallAtFeetObservation(10, new Vector3(0f, 0f, 0f), runner, oppCb, oppGk);
+        var human = new HumanInputController(10) { MoveStickXZ = new Vector2(1f, 0f) };
+
+        human.UpdateButtonCharge(KickIntentType.ThroughPass, 0.30f);
+        human.ReleaseChargedKick(KickIntentType.ThroughPass, 0.50f);
+        FootballerCommand cmd = human.Decide(obs, Dt);
+
+        Assert.Equal(KickIntentType.ThroughPass, cmd.KickType);
+        Assert.Equal(9, cmd.IntendedReceiverId);
+        // Aim should bend decisively toward the diagonal runner (+Z) rather than staying near 0.
+        Assert.True(cmd.KickAimDirectionXZ.Z > 0.30f,
+            $"Semi-assisted Y should lead diagonal runner in +Z, got ({cmd.KickAimDirectionXZ.X:F2}, {cmd.KickAimDirectionXZ.Z:F2})");
+        Assert.InRange(cmd.KickPower01, 0.35f, 0.99f);
     }
 }

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using FootballSim.GodotClient.Ui;
 using FootballSim.GodotClient.Ui.Widgets;
+using FootballSim.Presentation;
 using FootballSim.World.Bridge;
 using FootballSim.World.Career;
 using FootballSim.World.Core;
@@ -57,6 +58,7 @@ public partial class CareerHubNode : Control
     private FooterHintBar _footer = null!;
     private ConfirmModal _confirmModal = null!;
     private Control? _benchOverlay;
+    private Control? _kitSelectionOverlay;
 
     private Tab _tab = Tab.Overview;
     private int _selectedMessageId;
@@ -135,7 +137,13 @@ public partial class CareerHubNode : Control
         {
             if (@event.IsActionPressed("ui_cancel", allowEcho: false))
             {
-                if (_benchOverlay is not null && ReferenceEquals(UiFocusManager.ActiveModalRoot, _benchOverlay))
+                if (_kitSelectionOverlay is not null && ReferenceEquals(UiFocusManager.ActiveModalRoot, _kitSelectionOverlay))
+                {
+                    CloseKitSelectionPopup(discardMatch: true);
+                    Refresh();
+                    GetViewport()?.SetInputAsHandled();
+                }
+                else if (_benchOverlay is not null && ReferenceEquals(UiFocusManager.ActiveModalRoot, _benchOverlay))
                 {
                     CloseBenchPopup(discardMatch: true);
                     Refresh();
@@ -1747,12 +1755,11 @@ public partial class CareerHubNode : Control
             WorldMatchSetup setup = _session.PrepareHumanLiveMatchSetup(CareerMatchHalfSeconds);
             if (setup.HumanEnginePlayerId is null)
             {
-                ShowBenchPopup();
+                ShowBenchPopup(setup);
                 return;
             }
 
-            GameSession.PendingCareerMatch = setup;
-            GetTree().ChangeSceneToFile(GameSession.MatchScene);
+            ShowMatchdayKitPopup(setup);
         }
         catch (InvalidOperationException exception)
         {
@@ -1761,11 +1768,87 @@ public partial class CareerHubNode : Control
         }
     }
 
-    private void ShowBenchPopup()
+    private void ShowMatchdayKitPopup(WorldMatchSetup setup)
+    {
+        CloseKitSelectionPopup(discardMatch: false);
+
+        Control overlay = CreateModalOverlay(out VBoxContainer box, out LiquidGlassPanel panel, minWidth: 620f);
+        panel.SetAccentTints(
+            UiPalette.FromRgb(setup.HomePrimaryColor),
+            UiPalette.FromRgb(setup.AwayPrimaryColor),
+            washStrength: 0.14f,
+            topStripePx: 2f);
+        _kitSelectionOverlay = overlay;
+
+        var heading = new Label { Text = "MATCHDAY KIT SELECTION" };
+        UiTheme.ApplyDisplayFont(heading, 26);
+        heading.AddThemeColorOverride("font_color", UiPalette.TextPrimary);
+        box.AddChild(heading);
+
+        CareerUi.BodyText(
+            box,
+            $"{setup.HomeClubName} vs {setup.AwayClubName} — Leave on Auto for clash-free strips or override either side manually.",
+            13,
+            UiPalette.TextSecondary);
+
+        KitSelectionMode homeMode = KitSelectionMode.Auto;
+        KitSelectionMode awayMode = KitSelectionMode.Auto;
+        AddKitSelectionStrip(box, setup, (h, a) =>
+        {
+            homeMode = h;
+            awayMode = a;
+        });
+
+        var actions = CareerUi.Row(box, separation: 10);
+        Button kickOffBtn = CareerUi.MakeButton(
+            actions,
+            "Kick Off",
+            () =>
+            {
+                CloseKitSelectionPopup(discardMatch: false);
+                GameSession.PendingHomeKitMode = homeMode;
+                GameSession.PendingAwayKitMode = awayMode;
+                GameSession.PendingCareerMatch = setup;
+                GetTree().ChangeSceneToFile(GameSession.MatchScene);
+            },
+            CareerButtonStyle.Primary,
+            iconName: "play",
+            minHeight: 42f);
+
+        CareerUi.MakeButton(
+            actions,
+            "Back",
+            () =>
+            {
+                CloseKitSelectionPopup(discardMatch: true);
+                Refresh();
+            },
+            CareerButtonStyle.Ghost,
+            minHeight: 42f);
+
+        UiFocusManager.PushModal(overlay, kickOffBtn);
+    }
+
+    private void CloseKitSelectionPopup(bool discardMatch)
+    {
+        if (_kitSelectionOverlay is not null)
+        {
+            UiFocusManager.PopModal(_kitSelectionOverlay);
+            _kitSelectionOverlay.QueueFree();
+            _kitSelectionOverlay = null;
+        }
+
+        if (discardMatch)
+        {
+            _session.DiscardLiveMatch();
+        }
+    }
+
+    private void ShowBenchPopup(WorldMatchSetup setup)
     {
         CloseBenchPopup(discardMatch: false);
 
-        Control overlay = CreateModalOverlay(out VBoxContainer box, out LiquidGlassPanel panel, minWidth: 560f);
+        Control overlay = CreateModalOverlay(out VBoxContainer box, out LiquidGlassPanel panel, minWidth: 620f);
         panel.SetAccentTints(UiPalette.AccentGold, UiPalette.AccentPrimary, washStrength: 0.14f, topStripePx: 2f);
         _benchOverlay = overlay;
 
@@ -1774,17 +1857,20 @@ public partial class CareerHubNode : Control
         heading.AddThemeColorOverride("font_color", UiPalette.AccentGold);
         box.AddChild(heading);
 
-        WorldFixture? fixture = _session.HumanFixturesThisWeek().Count > 0
-            ? _session.HumanFixturesThisWeek()[0]
-            : _session.NextFixture();
-        string match = fixture is null
-            ? "today's match"
-            : $"{ClubName(fixture.HomeClubId)} v {ClubName(fixture.AwayClubId)}";
+        string match = $"{setup.HomeClubName} v {setup.AwayClubName}";
         CareerUi.BodyText(
             box,
             $"The manager has named you on the substitutes' bench for {match}. Enter the live match to fast-sim until you're called off the bench (or watch from the touchline), or quick-sim the full fixture.",
             13,
             UiPalette.TextSecondary);
+
+        KitSelectionMode homeMode = KitSelectionMode.Auto;
+        KitSelectionMode awayMode = KitSelectionMode.Auto;
+        AddKitSelectionStrip(box, setup, (h, a) =>
+        {
+            homeMode = h;
+            awayMode = a;
+        });
 
         var actions = CareerUi.Row(box, separation: 10);
         Button startBenchBtn = CareerUi.MakeButton(
@@ -1792,18 +1878,11 @@ public partial class CareerHubNode : Control
             "Start Match on Bench",
             () =>
             {
-                CloseBenchPopup(discardMatch: true);
-                try
-                {
-                    WorldMatchSetup setup = _session.PrepareHumanLiveMatchSetup(CareerMatchHalfSeconds);
-                    GameSession.PendingCareerMatch = setup;
-                    GetTree().ChangeSceneToFile(GameSession.MatchScene);
-                }
-                catch (InvalidOperationException exception)
-                {
-                    _notice = exception.Message;
-                    Refresh();
-                }
+                CloseBenchPopup(discardMatch: false);
+                GameSession.PendingHomeKitMode = homeMode;
+                GameSession.PendingAwayKitMode = awayMode;
+                GameSession.PendingCareerMatch = setup;
+                GetTree().ChangeSceneToFile(GameSession.MatchScene);
             },
             CareerButtonStyle.Primary,
             iconName: "play",
@@ -1848,6 +1927,133 @@ public partial class CareerHubNode : Control
         {
             _session.DiscardLiveMatch();
         }
+    }
+
+    private static void AddKitSelectionStrip(
+        VBoxContainer parent,
+        WorldMatchSetup setup,
+        Action<KitSelectionMode, KitSelectionMode> onChanged)
+    {
+        var stripCol = CareerUi.Column(separation: 8);
+        parent.AddChild(stripCol);
+
+        var row = CareerUi.Row(stripCol, separation: 14);
+        row.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+
+        CycleSelector homeSelector = BuildClubKitPickerColumn(
+            row, $"HOME · {setup.HomeShortCode}", out ColorRect homePrim, out ColorRect homeSec, out Label homeTag);
+        CycleSelector awaySelector = BuildClubKitPickerColumn(
+            row, $"AWAY · {setup.AwayShortCode}", out ColorRect awayPrim, out ColorRect awaySec, out Label awayTag);
+
+        var clashWarn = new Label
+        {
+            Text = "Warning: Selected strips clash on the pitch.",
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Visible = false
+        };
+        clashWarn.AddThemeFontOverride("font", UiTheme.BodySemiBold);
+        clashWarn.AddThemeFontSizeOverride("font_size", 12);
+        clashWarn.AddThemeColorOverride("font_color", UiPalette.SemanticWarn);
+        stripCol.AddChild(clashWarn);
+
+        void SyncPreview()
+        {
+            KitSelectionMode hMode = homeSelector.SelectedItem?.Value is KitSelectionMode hm ? hm : KitSelectionMode.Auto;
+            KitSelectionMode aMode = awaySelector.SelectedItem?.Value is KitSelectionMode am ? am : KitSelectionMode.Auto;
+            onChanged(hMode, aMode);
+
+            MatchKitAssignment kits = ClubKitGenerator.ResolveMatchKits(
+                homeClubId: setup.HomeClubId.Value,
+                homeName: setup.HomeClubName,
+                homePrimary: new KitRgb(setup.HomePrimaryColor.R, setup.HomePrimaryColor.G, setup.HomePrimaryColor.B),
+                homeSecondary: new KitRgb(setup.HomeSecondaryColor.R, setup.HomeSecondaryColor.G, setup.HomeSecondaryColor.B),
+                awayClubId: setup.AwayClubId.Value,
+                awayName: setup.AwayClubName,
+                awayPrimary: new KitRgb(setup.AwayPrimaryColor.R, setup.AwayPrimaryColor.G, setup.AwayPrimaryColor.B),
+                awaySecondary: new KitRgb(setup.AwaySecondaryColor.R, setup.AwaySecondaryColor.G, setup.AwaySecondaryColor.B),
+                homeChoice: hMode,
+                awayChoice: aMode);
+
+            ApplyKitSwatch(homePrim, homeSec, homeTag, kits.HomeOutfield, hMode);
+            ApplyKitSwatch(awayPrim, awaySec, awayTag, kits.AwayOutfield, aMode);
+            clashWarn.Visible = ClubKitGenerator.AreOutfieldKitsClashing(kits.HomeOutfield, kits.AwayOutfield);
+        }
+
+        homeSelector.SelectedIndexChanged += _ => SyncPreview();
+        awaySelector.SelectedIndexChanged += _ => SyncPreview();
+        SyncPreview();
+    }
+
+    private static CycleSelector BuildClubKitPickerColumn(
+        HBoxContainer parent,
+        string caption,
+        out ColorRect primarySwatch,
+        out ColorRect secondarySwatch,
+        out Label resolvedLabel)
+    {
+        var col = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        col.AddThemeConstantOverride("separation", 6);
+        parent.AddChild(col);
+
+        var selector = new CycleSelector
+        {
+            Caption = caption,
+            CustomMinimumSize = new Vector2(0f, 40f),
+            SizeFlagsHorizontal = SizeFlags.ExpandFill
+        };
+        selector.SetItems(new[]
+        {
+            new CycleOption("Auto", KitSelectionMode.Auto),
+            new CycleOption("Home", KitSelectionMode.Home),
+            new CycleOption("Change", KitSelectionMode.Change),
+            new CycleOption("Third", KitSelectionMode.Third),
+        }, 0);
+        col.AddChild(selector);
+
+        var swatchRow = new HBoxContainer { CustomMinimumSize = new Vector2(0f, 18f) };
+        swatchRow.AddThemeConstantOverride("separation", 4);
+        col.AddChild(swatchRow);
+
+        primarySwatch = new ColorRect
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill,
+            CustomMinimumSize = new Vector2(0f, 18f)
+        };
+        secondarySwatch = new ColorRect
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill,
+            CustomMinimumSize = new Vector2(0f, 18f)
+        };
+        swatchRow.AddChild(primarySwatch);
+        swatchRow.AddChild(secondarySwatch);
+
+        resolvedLabel = new Label
+        {
+            Text = "AUTO · HOME",
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        resolvedLabel.AddThemeFontOverride("font", UiTheme.BodyMedium);
+        resolvedLabel.AddThemeFontSizeOverride("font_size", 11);
+        resolvedLabel.AddThemeColorOverride("font_color", UiPalette.TextSecondary);
+        col.AddChild(resolvedLabel);
+
+        return selector;
+    }
+
+    private static void ApplyKitSwatch(
+        ColorRect primarySwatch,
+        ColorRect secondarySwatch,
+        Label resolvedLabel,
+        ClubKitRecipe recipe,
+        KitSelectionMode mode)
+    {
+        primarySwatch.Color = new Color(recipe.JerseyPrimary.R / 255f, recipe.JerseyPrimary.G / 255f, recipe.JerseyPrimary.B / 255f);
+        secondarySwatch.Color = new Color(recipe.JerseySecondary.R / 255f, recipe.JerseySecondary.G / 255f, recipe.JerseySecondary.B / 255f);
+        resolvedLabel.Text = mode == KitSelectionMode.Auto
+            ? (recipe.IsChangeStrip ? "AUTO · ALT" : "AUTO · HOME")
+            : mode.ToString().ToUpperInvariant();
     }
 
     /// <summary>Builds a Liquid Glass broadcast modal overlay with scrim and returns its content stack.</summary>

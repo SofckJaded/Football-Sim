@@ -378,4 +378,122 @@ public sealed class MatchSubstitutionBridgeTests
         Assert.True(incomingHuman.Stamina01 > 0.80f,
             $"Expected incoming bench sub to enter fresh (~{human.Condition01:P0}), got {incomingHuman.Stamina01:P0}.");
     }
+
+    [Fact]
+    public void TryRequestHumanSubOut_BeforeHalfTime_QueuesImmediatelyAndExecutesAtNextStoppage()
+    {
+        (WorldState world, WorldFixture fixture, SelectedLineup home, SelectedLineup away, PlayerId humanId) =
+            BuildFixtureWithHuman(onBench: false);
+
+        WorldMatchSetup setup = WorldMatchBridge.PrepareMatch(
+            world, fixture, home, away, humanId, halfDurationSeconds: 30f, matchSeed: 7021UL);
+        MatchSimulationEngine engine = WorldMatchBridge.CreateEngine(setup);
+        var director = new MatchSubstitutionDirector(world, setup);
+
+        Assert.NotNull(engine.ActiveHumanPlayerId);
+        int humanShirt = engine.Players.First(p => p.Id == engine.ActiveHumanPlayerId!.Value).ShirtNumber;
+
+        // Advance briefly into first half (well before 45' window).
+        for (int i = 0; i < 60; i++) engine.StepTick();
+        Assert.True(director.CanonicalMinuteOf(engine) < 10f);
+
+        Assert.True(director.CanRequestHumanSubOut(engine, out string? disabledReason));
+        Assert.Null(disabledReason);
+
+        Assert.True(director.TryRequestHumanSubOut(engine, out string statusMessage));
+        Assert.True(director.IsHumanSubOutQueued);
+        Assert.False(string.IsNullOrWhiteSpace(statusMessage));
+
+        // Duplicate request must be rejected cleanly.
+        Assert.False(director.CanRequestHumanSubOut(engine, out string? dupReason));
+        Assert.Equal("Sub Queued (Next Stoppage)", dupReason);
+        Assert.False(director.TryRequestHumanSubOut(engine, out string dupMsg));
+        Assert.Equal("Sub Queued (Next Stoppage)", dupMsg);
+
+        // Step until the next dead-ball stoppage executes the substitution.
+        int guard = 0;
+        while (engine.ActiveHumanPlayerId.HasValue && engine.Rules.Phase != MatchPhase.FullTime && guard++ < 40_000)
+        {
+            engine.StepTick();
+            director.Evaluate(engine);
+        }
+
+        Assert.Null(engine.ActiveHumanPlayerId);
+        Assert.Contains(engine.ExecutedSubstitutions, ev => ev.Team == TeamId.Home && ev.ShirtNumber == humanShirt);
+    }
+
+    [Fact]
+    public void TryRequestHumanSubOut_WhenSubsExhausted_RejectsCleanly()
+    {
+        (WorldState world, WorldFixture fixture, SelectedLineup home, SelectedLineup away, PlayerId humanId) =
+            BuildFixtureWithHuman(onBench: false);
+
+        WorldMatchSetup setup = WorldMatchBridge.PrepareMatch(
+            world, fixture, home, away, humanId, halfDurationSeconds: 30f, matchSeed: 7022UL);
+        MatchSimulationEngine engine = WorldMatchBridge.CreateEngine(setup);
+        var director = new MatchSubstitutionDirector(world, setup);
+
+        int humanShirt = engine.Players.First(p => p.Id == engine.ActiveHumanPlayerId!.Value).ShirtNumber;
+
+        // Exhaust all 5 substitutions on other outfield starters.
+        int[] otherShirts = engine.Players
+            .Where(p => p.Team == TeamId.Home && p.IsActiveOnPitch && p.Role != TacticalRole.Goalkeeper && p.ShirtNumber != humanShirt)
+            .Select(p => p.ShirtNumber)
+            .Take(MatchSimulationEngine.MaxSubstitutionsPerTeam)
+            .ToArray();
+
+        int benchIdx = 0;
+        for (int i = 0; i < otherShirts.Length; i++)
+        {
+            while (benchIdx < setup.HomeBenchPlayers.Count &&
+                   world.Players[setup.HomeBenchPlayers[benchIdx]].PrimaryPosition == PlayerPosition.GK)
+            {
+                benchIdx++;
+            }
+            Assert.True(benchIdx < setup.HomeBenchSpecs.Count);
+            Assert.True(engine.QueueSubstitution(TeamId.Home, otherShirts[i], setup.HomeBenchSpecs[benchIdx++]));
+        }
+
+        // Advance until those 5 substitutions execute on a stoppage.
+        int guard = 0;
+        while (engine.SubstitutionsUsed(TeamId.Home) < MatchSimulationEngine.MaxSubstitutionsPerTeam &&
+               engine.Rules.Phase != MatchPhase.FullTime && guard++ < 40_000)
+        {
+            engine.StepTick();
+        }
+
+        Assert.Equal(MatchSimulationEngine.MaxSubstitutionsPerTeam, engine.SubstitutionsUsed(TeamId.Home));
+        Assert.False(director.CanRequestHumanSubOut(engine, out string? disabledReason));
+        Assert.Equal("No Substitutions Remaining", disabledReason);
+        Assert.False(director.TryRequestHumanSubOut(engine, out string msg));
+        Assert.Equal("No Substitutions Remaining", msg);
+        Assert.False(director.IsHumanSubOutQueued);
+    }
+
+    [Fact]
+    public void TryRequestHumanSubOut_WhenOnBenchOrGoalkeeper_RejectsCleanly()
+    {
+        // Case 1: Human starts on bench -> not on pitch.
+        (WorldState world, WorldFixture fixture, SelectedLineup home, SelectedLineup away, PlayerId benchHumanId) =
+            BuildFixtureWithHuman(onBench: true);
+        WorldMatchSetup benchSetup = WorldMatchBridge.PrepareMatch(
+            world, fixture, home, away, benchHumanId, halfDurationSeconds: 20f, matchSeed: 7023UL);
+        MatchSimulationEngine benchEngine = WorldMatchBridge.CreateEngine(benchSetup);
+        var benchDirector = new MatchSubstitutionDirector(world, benchSetup);
+
+        Assert.False(benchDirector.CanRequestHumanSubOut(benchEngine, out string? benchReason));
+        Assert.Equal("Not On Pitch", benchReason);
+        Assert.False(benchDirector.TryRequestHumanSubOut(benchEngine, out _));
+
+        // Case 2: Human is the starting goalkeeper -> rejected.
+        PlayerId gkId = home.StartingXI.First(pid => world.Players[pid].PrimaryPosition == PlayerPosition.GK);
+        WorldMatchSetup gkSetup = WorldMatchBridge.PrepareMatch(
+            world, fixture, home, away, gkId, halfDurationSeconds: 20f, matchSeed: 7024UL);
+        MatchSimulationEngine gkEngine = WorldMatchBridge.CreateEngine(gkSetup);
+        var gkDirector = new MatchSubstitutionDirector(world, gkSetup);
+
+        Assert.False(gkDirector.CanRequestHumanSubOut(gkEngine, out string? gkReason));
+        Assert.Equal("Goalkeeper Cannot Sub Out", gkReason);
+        Assert.False(gkDirector.TryRequestHumanSubOut(gkEngine, out _));
+    }
 }

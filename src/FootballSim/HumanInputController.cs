@@ -17,6 +17,15 @@ public enum HumanTeammateDirectiveKind : byte
     CallShort = 2
 }
 
+/// <summary>Kind of off-ball pass requested by the locked human player.</summary>
+public enum HumanPassCallKind : byte
+{
+    None = 0,
+    Ground = 1,
+    Through = 2,
+    Lofted = 3
+}
+
 /// <summary>
 /// Per-match communication state shared between the locked human controller and the
 /// AI controllers of the same engine. Owning it on the match (instead of in statics)
@@ -35,7 +44,8 @@ public sealed class MatchCommunicationContext
 
     public int? HumanCallForPassPlayerId { get; private set; }
     public float HumanCallForPassTimer { get; private set; }
-    public bool HumanCalledThroughBall { get; private set; }
+    public HumanPassCallKind HumanCallKind { get; private set; }
+    public bool HumanCalledThroughBall => HumanCallKind == HumanPassCallKind.Through;
 
     /// <summary>
     /// The team whose player asked for the ball. A call is a team instruction: an opponent's call must
@@ -97,12 +107,16 @@ public sealed class MatchCommunicationContext
     /// <summary>True when the active call came from <paramref name="team"/>, i.e. is this team's own shout.</summary>
     public bool IsActiveCallFor(TeamId team) => HasActiveCall && HumanCallForPassTeam == team;
 
-    public void RaiseCallForPass(TeamId team, int playerId, float durationSeconds, bool throughBall)
+    public void RaiseCallForPass(TeamId team, int playerId, float durationSeconds, bool throughBall) =>
+        RaiseCallForPass(team, playerId, durationSeconds,
+            throughBall ? HumanPassCallKind.Through : HumanPassCallKind.Ground);
+
+    public void RaiseCallForPass(TeamId team, int playerId, float durationSeconds, HumanPassCallKind kind)
     {
         HumanCallForPassTeam = team;
         HumanCallForPassPlayerId = playerId;
         HumanCallForPassTimer = MathF.Max(0f, durationSeconds);
-        HumanCalledThroughBall = throughBall;
+        HumanCallKind = kind;
     }
 
     public void TickCallForPassTimer(float dt)
@@ -116,7 +130,7 @@ public sealed class MatchCommunicationContext
     {
         HumanCallForPassPlayerId = null;
         HumanCallForPassTimer = 0f;
-        HumanCalledThroughBall = false;
+        HumanCallKind = HumanPassCallKind.None;
         HumanCallForPassTeam = null;
     }
 
@@ -344,6 +358,12 @@ public sealed partial class HumanInputController : IFootballerController
     /// Tackle without it.
     /// </summary>
     public bool HasBallAtFeet { get; private set; }
+
+    /// <summary>
+    /// True when the locked player's team currently has possession (or an own-team restart is ready).
+    /// Used so the shared gamepad X button calls for a lofted pass off the ball instead of tackling.
+    /// </summary>
+    public bool TeamHasPossession { get; private set; }
 
     public HumanInputController(int preMatchDesignatedPlayerId, MatchCommunicationContext? communication = null)
     {
@@ -735,10 +755,16 @@ public sealed partial class HumanInputController : IFootballerController
             requestingTackle: false,
             receivingOrDribbling);
 
+        bool isOffBallOwnRestart = !observation.IsSetPieceTaker &&
+                                   observation.StoppageSubPhase == StoppageSubPhase.Ready &&
+                                   observation.TacticalContext.Restart.IsFor(observation.SelfTeam);
+
         HasBallAtFeet = (observation.PossessingTeam == observation.SelfTeam ||
                          observation.BallLastTouchedByPlayerId == observation.SelfId) &&
                         distToBall <= strikeReach &&
                         observation.AvailableToKick;
+
+        TeamHasPossession = observation.PossessingTeam == observation.SelfTeam || isOffBallOwnRestart;
 
         // Defensive jockey stance: holding Shield off the ball squares the human toward the ball/carrier.
         if (ShieldHeld && !HasBallAtFeet)
@@ -767,19 +793,22 @@ public sealed partial class HumanInputController : IFootballerController
         }
 
         // Off-ball Call for Pass when teammate has possession or is taking an own-team set piece (SP5).
-        bool isOffBallOwnRestart = !observation.IsSetPieceTaker &&
-                                   observation.StoppageSubPhase == StoppageSubPhase.Ready &&
-                                   observation.TacticalContext.Restart.IsFor(observation.SelfTeam);
-        if (!_bufferedCrossVariant &&
-            _bufferedKick is KickIntentType.GroundPass or KickIntentType.DrivenPass or KickIntentType.LoftedPass
-                or KickIntentType.ThroughPass or KickIntentType.LobbedThroughPass &&
+        if ((_bufferedCrossVariant ||
+             _bufferedKick is KickIntentType.GroundPass or KickIntentType.DrivenPass or KickIntentType.LoftedPass
+                 or KickIntentType.Cross or KickIntentType.ThroughPass or KickIntentType.LobbedThroughPass) &&
             (isOffBallOwnRestart || (distToBall > 2.8f && observation.PossessingTeam == observation.SelfTeam)))
         {
+            HumanPassCallKind callKind = (_bufferedCrossVariant || _bufferedKick is KickIntentType.Cross or KickIntentType.LoftedPass)
+                ? HumanPassCallKind.Lofted
+                : _bufferedKick is KickIntentType.ThroughPass or KickIntentType.LobbedThroughPass
+                    ? HumanPassCallKind.Through
+                    : HumanPassCallKind.Ground;
+
             Communication.RaiseCallForPass(
                 observation.SelfTeam,
                 LockedPlayerId,
                 2.5f,
-                _bufferedKick is KickIntentType.ThroughPass or KickIntentType.LobbedThroughPass);
+                callKind);
 
             // Batch 4.3: reactive give-and-go upgrade — calling for pass within 1.2 s of passing while
             // sprinting forward past the ball line publishes a OneTwo contract to the wall receiver.
@@ -835,33 +864,82 @@ public sealed partial class HumanInputController : IFootballerController
 
             if (isCrossVariant)
             {
-                // FIFA Classic Cross (X = whipped, RB + X = low driven, LB + X = early/lofted)
-                Vector2 boxTarget = FindBestCrossTargetInBox(observation, selfXZ, finalPower01, out intendedReceiverId);
-                finalKickAimXZ = SimMath.SafeNormalize(boxTarget - selfXZ, rawAimDir);
-                float crossDist = Vector2.Distance(selfXZ, boxTarget);
-                if (activeKick == KickIntentType.DrivenPass)
+                // Contextual crossing-zone check: only auto-target the opposing box from attacking
+                // crossing positions when aiming generally toward the box (or with no directional aim).
+                // Elsewhere (own half, midfield switch, or aiming away), execute a directional lofted/driven pass.
+                float selfProjX = selfXZ.X * observation.AttackingDirectionX;
+                Vector2 boxCenter = new(observation.AttackingDirectionX * 41.5f, 0f);
+                Vector2 dirToBox = SimMath.SafeNormalize(boxCenter - selfXZ, new Vector2(observation.AttackingDirectionX, 0f));
+                bool inCrossingZone = (selfProjX >= 16f && MathF.Abs(selfXZ.Y) >= 10f) || selfProjX >= 28f;
+                bool aimingTowardBox = !hasDirectionalAim || Vector2.Dot(rawAimDir, dirToBox) >= 0.35f;
+
+                if (inCrossingZone && aimingTowardBox)
                 {
-                    float arrivalSeconds = Math.Clamp(crossDist / 18.0f, 0.35f, 1.50f);
-                    if (RaisedPassModel.Default.TryPowerForArrival(
-                            RaisedPassProfile.Driven, crossDist, arrivalSeconds,
-                            out float solvedPower, out _, out _))
+                    // FIFA Classic Cross (X = whipped, RB + X = low driven, LB + X = early/lofted)
+                    Vector2 boxTarget = FindBestCrossTargetInBox(
+                        observation, selfXZ, rawAimDir, hasDirectionalAim, finalPower01, out intendedReceiverId);
+                    finalKickAimXZ = SimMath.SafeNormalize(boxTarget - selfXZ, rawAimDir);
+                    float crossDist = Vector2.Distance(selfXZ, boxTarget);
+                    if (activeKick == KickIntentType.DrivenPass)
                     {
-                        finalPower01 = solvedPower;
+                        float arrivalSeconds = Math.Clamp(crossDist / 18.0f, 0.35f, 1.50f);
+                        if (RaisedPassModel.Default.TryPowerForArrival(
+                                RaisedPassProfile.Driven, crossDist, arrivalSeconds,
+                                out float solvedPower, out _, out _))
+                        {
+                            finalPower01 = solvedPower;
+                        }
+                        else
+                        {
+                            finalPower01 = Math.Clamp(0.45f + finalPower01 * 0.50f, 0.45f, 0.96f);
+                        }
                     }
                     else
                     {
-                        finalPower01 = Math.Clamp(0.45f + finalPower01 * 0.50f, 0.45f, 0.96f);
+                        RaisedPassProfile profile = activeKick == KickIntentType.LoftedPass
+                            ? RaisedPassProfile.Lofted
+                            : RaisedPassProfile.Cross;
+                        if (RaisedPassModel.Default.TryPowerForLanding(
+                                profile, crossDist, out float solvedPower, out _, out _))
+                        {
+                            finalPower01 = solvedPower;
+                        }
                     }
                 }
                 else
                 {
-                    RaisedPassProfile profile = activeKick == KickIntentType.LoftedPass
-                        ? RaisedPassProfile.Lofted
-                        : RaisedPassProfile.Cross;
-                    if (RaisedPassModel.Default.TryPowerForLanding(
-                            profile, crossDist, out float solvedPower, out _, out _))
+                    KickIntentType directionalIntent = activeKick == KickIntentType.DrivenPass
+                        ? KickIntentType.DrivenPass
+                        : KickIntentType.LoftedPass;
+                    activeKick = directionalIntent;
+                    if (TryFindPassToFeetTarget(observation, selfXZ, rawAimDir, finalPower01, directionalIntent,
+                            out Vector2 assistedDir, out float assistedPower, out int receiverId))
                     {
-                        finalPower01 = solvedPower;
+                        finalKickAimXZ = assistedDir;
+                        finalPower01 = assistedPower;
+                        intendedReceiverId = receiverId;
+                        _lastPassTick = observation.Tick;
+                        _lastPassReceiverId = receiverId;
+                    }
+                    else
+                    {
+                        finalKickAimXZ = rawAimDir;
+                        float desiredDist = 10.0f + Math.Clamp(finalPower01, 0f, 1f) * 36.0f;
+                        if (directionalIntent == KickIntentType.DrivenPass)
+                        {
+                            float arrivalSeconds = Math.Clamp(desiredDist / 18.0f, 0.35f, 1.80f);
+                            if (RaisedPassModel.Default.TryPowerForArrival(
+                                    RaisedPassProfile.Driven, desiredDist, arrivalSeconds,
+                                    out float solvedPower, out _, out _))
+                            {
+                                finalPower01 = solvedPower;
+                            }
+                        }
+                        else if (RaisedPassModel.Default.TryPowerForLanding(
+                                     RaisedPassProfile.Lofted, desiredDist, out float solvedPower, out _, out _))
+                        {
+                            finalPower01 = solvedPower;
+                        }
                     }
                 }
             }
@@ -1369,7 +1447,7 @@ public sealed partial class HumanInputController : IFootballerController
         return true;
     }
 
-    private static void ComputeSemiAssistedThroughPass(
+    private void ComputeSemiAssistedThroughPass(
         in FootballerObservation obs,
         Vector2 selfXZ,
         Vector2 rawAimDir,
@@ -1383,47 +1461,195 @@ public sealed partial class HumanInputController : IFootballerController
         // Keep the user's tap/hold power; FIFA Classic RB+Y threaded through boosts pace & depth.
         float effectivePower = threaded
             ? Math.Clamp(userPower01 + 0.22f, 0.50f, 0.98f)
-            : userPower01;
+            : Math.Clamp(userPower01, 0.15f, 0.98f);
         semiAssistedPower = effectivePower;
         semiAssistedDir = rawAimDir;
         runnerId = null;
 
-        float targetPassDistance = 6.0f + effectivePower * 32.0f;
-        float bestScore = -999f;
+        Vector2 ballXZ = new(obs.PerceivedBallPosition.X, obs.PerceivedBallPosition.Z);
+        Vector2 attackDir = new(obs.AttackingDirectionX, 0f);
+        float maxX = _pitch.HalfLength - 2.0f;
+        float maxZ = _pitch.HalfWidth - 2.0f;
+
+        // Compute opponent offside line (second-deepest opponent, floored by halfway line and ball)
+        // and locate the opposing goalkeeper so lead spots stay out of immediate GK claim range.
+        float deepestOppProjX = float.NegativeInfinity;
+        float secondOppProjX = float.NegativeInfinity;
+        bool hasOppGk = false;
+        Vector2 oppGkXZ = Vector2.Zero;
+
+        var visible = obs.VisiblePlayers;
+        for (int i = 0; i < visible.Count; i++)
+        {
+            PerceivedEntity e = visible[i];
+            if (e.Team == obs.SelfTeam) continue;
+
+            float projX = e.EstimatedPosition.X * obs.AttackingDirectionX;
+            if (projX > deepestOppProjX)
+            {
+                secondOppProjX = deepestOppProjX;
+                deepestOppProjX = projX;
+            }
+            else if (projX > secondOppProjX)
+            {
+                secondOppProjX = projX;
+            }
+
+            if (e.Role == TacticalRole.Goalkeeper)
+            {
+                hasOppGk = true;
+                oppGkXZ = new Vector2(e.EstimatedPosition.X, e.EstimatedPosition.Z);
+            }
+        }
+
+        float ballProjX = ballXZ.X * obs.AttackingDirectionX;
+        bool hasOffsideLine = secondOppProjX > float.NegativeInfinity;
+        float offsideLineProjX = MathF.Max(0f, MathF.Max(ballProjX, secondOppProjX));
+
+        float targetPassDistance = 6.0f + effectivePower * 34.0f;
+        float bestScore = float.NegativeInfinity;
         Vector2 bestSpaceSpotXZ = Vector2.Zero;
+        Vector2 bestMateXZ = Vector2.Zero;
+        float bestMateSpeed = 0f;
         bool foundRunner = false;
         int bestRunnerId = 0;
 
-        foreach (var mate in obs.VisiblePlayers)
+        for (int i = 0; i < visible.Count; i++)
         {
+            PerceivedEntity mate = visible[i];
             if (mate.Team != obs.SelfTeam || mate.Role == TacticalRole.Goalkeeper) continue;
 
-            // Project a space spot ahead of the teammate along the attacking direction
-            float leadMeters = (threaded ? 6.0f : 3.0f) + effectivePower * 7.0f;
-            Vector3 spacePos = mate.EstimatedPosition
-                             + mate.EstimatedVelocity * (threaded ? 0.70f : 0.55f)
-                             + new Vector3(obs.AttackingDirectionX * leadMeters, 0f, 0f);
+            Vector2 mateXZ = new(mate.EstimatedPosition.X, mate.EstimatedPosition.Z);
+            Vector2 velXZ = new(mate.EstimatedVelocity.X, mate.EstimatedVelocity.Z);
+            float speed = velXZ.Length();
 
-            spacePos.X = Math.Clamp(spacePos.X, -50f, 50f);
-            spacePos.Z = Math.Clamp(spacePos.Z, -32f, 32f);
+            // Runner-aware lead direction: follow actual movement when moving, blended with attacking
+            // direction and a touch of user aim so the player can steer inside/outside a defender.
+            Vector2 leadDir;
+            if (speed >= 1.2f)
+            {
+                Vector2 runDir = velXZ / speed;
+                leadDir = SimMath.SafeNormalize(
+                    runDir * 0.65f + attackDir * 0.20f + rawAimDir * 0.15f,
+                    runDir);
+            }
+            else
+            {
+                leadDir = SimMath.SafeNormalize(
+                    attackDir * 0.60f + rawAimDir * 0.40f,
+                    attackDir);
+            }
 
-            Vector2 spaceXZ = new(spacePos.X, spacePos.Z);
-            Vector2 toSpace = spaceXZ - selfXZ;
+            // Smooth power-scaled lead depth: tap = 4-6m, medium = 10-16m, heavy/RB+Y = 18-28m.
+            float baseLead = threaded
+                ? (5.0f + effectivePower * effectivePower * 19.0f + effectivePower * 4.0f)
+                : (3.0f + effectivePower * effectivePower * 18.0f + effectivePower * 4.0f);
+            float leadMeters = baseLead + MathF.Min(speed * 0.35f, 2.5f);
+
+            Vector2 spaceXZ = mateXZ + leadDir * leadMeters;
+            spaceXZ.X = Math.Clamp(spaceXZ.X, -maxX, maxX);
+            spaceXZ.Y = Math.Clamp(spaceXZ.Y, -maxZ, maxZ);
+
+            // Keep lead spot out of the opposing goalkeeper's immediate claim radius.
+            if (hasOppGk)
+            {
+                Vector2 fromGk = spaceXZ - oppGkXZ;
+                float gkDist = fromGk.Length();
+                const float GkClaimBuffer = 7.5f;
+                if (gkDist < GkClaimBuffer)
+                {
+                    Vector2 pushDir = gkDist > 0.25f
+                        ? fromGk / gkDist
+                        : SimMath.SafeNormalize(mateXZ - oppGkXZ, -attackDir);
+                    spaceXZ = oppGkXZ + pushDir * GkClaimBuffer;
+                    spaceXZ.X = Math.Clamp(spaceXZ.X, -maxX, maxX);
+                    spaceXZ.Y = Math.Clamp(spaceXZ.Y, -maxZ, maxZ);
+                }
+            }
+
+            Vector2 toSpace = spaceXZ - ballXZ;
             float dist = toSpace.Length();
-            if (dist < 3.0f || dist > 46.0f) continue;
+            if (dist < 3.0f || dist > 48.0f) continue;
 
             Vector2 dirToSpace = toSpace / dist;
             float cosAngle = Vector2.Dot(rawAimDir, dirToSpace);
 
-            // Narrow 32-degree semi-assist cone (cos(32 deg) ~= 0.848) so it NEVER fights your directional input
-            if (cosAngle < 0.84f) continue;
+            // FIFA-style ~52-degree semi-assist cone (cos(51.7 deg) ~= 0.62)
+            if (cosAngle < 0.62f) continue;
 
-            float distMatch = 1.0f - MathF.Abs(dist - targetPassDistance) / 35.0f;
-            float score = cosAngle * 2.5f + distMatch;
+            float laneClearance = intent == KickIntentType.LobbedThroughPass
+                ? 1.0f
+                : FootballSim.AI.CandidateGenerator.EvaluateLaneClearance(
+                    ballXZ, spaceXZ, visible, obs.SelfTeam);
+
+            // Nudge the lead spot slightly left/right (up to +/-2.5m) if a small lateral offset
+            // opens a cleaner splitting lane for a ground through ball.
+            if (intent != KickIntentType.LobbedThroughPass && laneClearance < 0.72f)
+            {
+                Vector2 perp = new(-dirToSpace.Y, dirToSpace.X);
+                float bestLane = laneClearance;
+                Vector2 nudgedSpot = spaceXZ;
+                for (int n = 0; n < 4; n++)
+                {
+                    float offset = n switch
+                    {
+                        0 => 1.25f,
+                        1 => -1.25f,
+                        2 => 2.50f,
+                        _ => -2.50f
+                    };
+                    Vector2 candidate = spaceXZ + perp * offset;
+                    candidate.X = Math.Clamp(candidate.X, -maxX, maxX);
+                    candidate.Y = Math.Clamp(candidate.Y, -maxZ, maxZ);
+                    Vector2 toCand = candidate - ballXZ;
+                    float candDist = toCand.Length();
+                    if (candDist < 3.0f || candDist > 48.0f) continue;
+                    if (Vector2.Dot(rawAimDir, toCand / candDist) < 0.62f) continue;
+
+                    float candLane = FootballSim.AI.CandidateGenerator.EvaluateLaneClearance(
+                        ballXZ, candidate, visible, obs.SelfTeam);
+                    if (candLane > bestLane + 0.08f)
+                    {
+                        bestLane = candLane;
+                        nudgedSpot = candidate;
+                    }
+                }
+
+                if (bestLane > laneClearance)
+                {
+                    spaceXZ = nudgedSpot;
+                    toSpace = spaceXZ - ballXZ;
+                    dist = toSpace.Length();
+                    dirToSpace = toSpace / dist;
+                    cosAngle = Vector2.Dot(rawAimDir, dirToSpace);
+                    laneClearance = bestLane;
+                }
+            }
+
+            float distMatch = 1.0f - MathF.Abs(dist - targetPassDistance) / 36.0f;
+            float forwardSpeed = MathF.Max(0f, velXZ.X * obs.AttackingDirectionX);
+            float momentumBonus = Math.Clamp(forwardSpeed / 7.5f, 0f, 0.65f);
+            if (Communication.Runs.TryGetAdvertisement(obs.SelfTeam, mate.PlayerId, obs.Tick, out AI.RunAdvertisement adv) &&
+                adv.MeetTick > obs.Tick)
+            {
+                momentumBonus += 0.40f;
+            }
+            if (Communication.HasActiveDirectiveFor(obs.SelfTeam, mate.PlayerId, out HumanTeammateDirectiveKind directiveKind) &&
+                directiveKind == HumanTeammateDirectiveKind.SendRun)
+            {
+                momentumBonus += 0.50f;
+            }
+
+            float mateProjX = mateXZ.X * obs.AttackingDirectionX;
+            float offsidePenalty = hasOffsideLine && mateProjX > offsideLineProjX + 0.35f ? -1.60f : 0f;
+
+            float score = cosAngle * 2.4f + distMatch * 0.9f + momentumBonus + laneClearance * 0.75f + offsidePenalty;
             if (score > bestScore)
             {
                 bestScore = score;
                 bestSpaceSpotXZ = spaceXZ;
+                bestMateXZ = mateXZ;
+                bestMateSpeed = speed;
                 bestRunnerId = mate.PlayerId;
                 foundRunner = true;
             }
@@ -1431,18 +1657,47 @@ public sealed partial class HumanInputController : IFootballerController
 
         if (foundRunner)
         {
-            Vector2 idealDir = Vector2.Normalize(bestSpaceSpotXZ - selfXZ);
-            // Semi-assisted: blend at most 30% toward the runner's lane, keeping 70% pure user aim
-            semiAssistedDir = Vector2.Normalize(Vector2.Lerp(rawAimDir, idealDir, 0.30f));
+            Vector2 idealDir = SimMath.SafeNormalize(bestSpaceSpotXZ - ballXZ, rawAimDir);
+            // FIFA-style semi-assist: 68% toward solved lead vector, 32% manual inside/outside steer.
+            semiAssistedDir = SimMath.SafeNormalize(Vector2.Lerp(rawAimDir, idealDir, 0.68f), idealDir);
             runnerId = bestRunnerId;
 
             if (intent == KickIntentType.LobbedThroughPass)
             {
-                float lobDist = Vector2.Distance(selfXZ, bestSpaceSpotXZ);
+                float lobDist = Vector2.Distance(ballXZ, bestSpaceSpotXZ);
                 if (RaisedPassModel.Default.TryPowerForLanding(
                         RaisedPassProfile.Lofted, lobDist, out float solvedLobPower, out _, out _))
                 {
                     semiAssistedPower = solvedLobPower;
+                }
+            }
+            else
+            {
+                // Physics-solved ground arrival speed so the ball meets the runner in stride
+                // without taps rocketing past or threaded balls dying short.
+                float passDist = Vector2.Distance(ballXZ, bestSpaceSpotXZ);
+                float runnerDistToSpot = Vector2.Distance(bestMateXZ, bestSpaceSpotXZ);
+                float runnerPace = MathF.Max(bestMateSpeed, 6.2f);
+                float runnerArrive = runnerDistToSpot / runnerPace;
+                float desiredAvgSpeed = threaded
+                    ? (14.5f + effectivePower * 9.0f)
+                    : (10.5f + effectivePower * 8.5f);
+                float targetFlight = passDist / desiredAvgSpeed;
+                float arriveInSeconds = threaded
+                    ? Math.Clamp(MathF.Min(targetFlight, runnerArrive * 0.85f), 0.35f, 2.60f)
+                    : Math.Clamp(MathF.Max(targetFlight, runnerArrive * 0.95f), 0.45f, 3.20f);
+
+                float minPower = threaded ? 0.55f : 0.25f;
+                float minArrivalSpeed = threaded ? 8.5f : 4.5f;
+                PassPlan plan = _passPlanner.PlanGroundPassToRegion(
+                    ballXZ, bestSpaceSpotXZ, arriveInSeconds, minPower, minArrivalSpeed);
+                if (plan.Feasible)
+                {
+                    semiAssistedPower = plan.Power01;
+                }
+                else
+                {
+                    semiAssistedPower = Math.Clamp((threaded ? 0.55f : 0.30f) + passDist / 42.0f, minPower, 0.96f);
                 }
             }
         }
@@ -1451,29 +1706,46 @@ public sealed partial class HumanInputController : IFootballerController
     private static Vector2 FindBestCrossTargetInBox(
         in FootballerObservation obs,
         Vector2 selfXZ,
+        Vector2 rawAimDir,
+        bool hasDirectionalAim,
         float power01,
         out int? receiverId)
     {
+        float clampedPower = Math.Clamp(power01, 0f, 1f);
         float boxX = obs.AttackingDirectionX * 41.5f;
-        Vector2 defaultSpot = new(boxX, (power01 - 0.5f) * 12.0f);
+        float flankSign = MathF.Abs(selfXZ.Y) > 1.0f ? MathF.Sign(selfXZ.Y) : 1f;
+        // Tap = near post (carrier's flank side), Hold = far post (opposite side).
+        Vector2 defaultSpot = new(boxX, flankSign * (1.0f - 2.0f * clampedPower) * 7.0f);
         receiverId = null;
 
-        float bestScore = -999f;
-        foreach (var mate in obs.VisiblePlayers)
+        float desiredDist = 12.0f + clampedPower * 28.0f;
+        float bestScore = float.NegativeInfinity;
+        var visible = obs.VisiblePlayers;
+        for (int i = 0; i < visible.Count; i++)
         {
+            PerceivedEntity mate = visible[i];
             if (mate.Team != obs.SelfTeam || mate.Role == TacticalRole.Goalkeeper) continue;
+
             float forwardX = mate.EstimatedPosition.X * obs.AttackingDirectionX;
-            if (forwardX > 25.0f && MathF.Abs(mate.EstimatedPosition.Z) < 18.0f)
+            if (forwardX <= 25.0f || MathF.Abs(mate.EstimatedPosition.Z) >= 18.0f) continue;
+
+            Vector2 mateXZ = new(mate.EstimatedPosition.X, mate.EstimatedPosition.Z);
+            Vector2 toMate = mateXZ - selfXZ;
+            float dist = toMate.Length();
+            if (dist < 1.0f) continue;
+
+            float aimAlign = hasDirectionalAim ? Vector2.Dot(rawAimDir, toMate / dist) : 0.5f;
+            float distScore = 1.0f - MathF.Abs(dist - desiredDist) / 28.0f;
+            float forwardScore = (forwardX - 25.0f) / 25.0f;
+            float score = (hasDirectionalAim ? aimAlign * 2.2f : 0f) + distScore * 1.1f + forwardScore * 0.8f;
+
+            if (score > bestScore)
             {
-                float score = forwardX;
-                if (score > bestScore)
-                {
-                    bestScore = score;
-                    receiverId = mate.PlayerId;
-                    defaultSpot = new Vector2(
-                        mate.EstimatedPosition.X + obs.AttackingDirectionX * 2.5f,
-                        mate.EstimatedPosition.Z);
-                }
+                bestScore = score;
+                receiverId = mate.PlayerId;
+                defaultSpot = new Vector2(
+                    Math.Clamp(mate.EstimatedPosition.X + obs.AttackingDirectionX * 2.2f, -50f, 50f),
+                    mate.EstimatedPosition.Z);
             }
         }
         return defaultSpot;

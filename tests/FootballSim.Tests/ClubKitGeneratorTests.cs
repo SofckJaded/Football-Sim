@@ -149,4 +149,140 @@ public sealed class ClubKitGeneratorTests
             Assert.Equal(expectedPanel, r.UsesBackPanel);
         }
     }
+
+    [Fact]
+    public void AreOutfieldKitsClashing_RejectsDualGreenMatchups_RegardlessOfLuminanceOrHueSpread()
+    {
+        var forestGreen = new KitRgb(14, 72, 34);     // dark green (~141°)
+        var limeGreen = new KitRgb(138, 224, 52);     // bright yellow-green (~90°)
+        var yellowGreen = new KitRgb(166, 214, 34);   // yellow-green (~76°)
+        var tealGreen = new KitRgb(20, 168, 128);     // teal-green (~164°)
+        var white = new KitRgb(242, 244, 248);
+        var charcoal = new KitRgb(26, 30, 36);
+
+        Assert.True(ClubKitGenerator.IsGreenFamily(forestGreen));
+        Assert.True(ClubKitGenerator.IsGreenFamily(limeGreen));
+        Assert.True(ClubKitGenerator.IsGreenFamily(yellowGreen));
+        Assert.True(ClubKitGenerator.IsGreenFamily(tealGreen));
+
+        ClubKitRecipe forest = ClubKitGenerator.DeriveRecipe(301, "Forest FC", forestGreen, white);
+        ClubKitRecipe lime = ClubKitGenerator.DeriveRecipe(302, "Lime Rovers", limeGreen, charcoal);
+        Assert.True(ClubKitGenerator.AreOutfieldKitsClashing(forest, lime));
+
+        ClubKitRecipe yellowG = ClubKitGenerator.DeriveRecipe(303, "Chartreuse United", yellowGreen, charcoal);
+        ClubKitRecipe tealG = ClubKitGenerator.DeriveRecipe(304, "Teal Athletic", tealGreen, white);
+        Assert.True(ClubKitGenerator.AreOutfieldKitsClashing(yellowG, tealG));
+
+        // Auto resolution must switch away off green onto a non-green Change or Third strip.
+        MatchKitAssignment resolved1 = ClubKitGenerator.ResolveMatchKits(
+            301, "Forest FC", forestGreen, white,
+            302, "Lime Rovers", limeGreen, charcoal);
+        Assert.False(ClubKitGenerator.AreOutfieldKitsClashing(resolved1.HomeOutfield, resolved1.AwayOutfield));
+        Assert.True(resolved1.AwayOutfield.IsChangeStrip);
+        Assert.False(ClubKitGenerator.IsGreenFamily(resolved1.AwayOutfield.JerseyPrimary));
+
+        MatchKitAssignment resolved2 = ClubKitGenerator.ResolveMatchKits(
+            303, "Chartreuse United", yellowGreen, charcoal,
+            304, "Teal Athletic", tealGreen, white);
+        Assert.False(ClubKitGenerator.AreOutfieldKitsClashing(resolved2.HomeOutfield, resolved2.AwayOutfield));
+        Assert.True(resolved2.AwayOutfield.IsChangeStrip);
+        Assert.False(ClubKitGenerator.IsGreenFamily(resolved2.AwayOutfield.JerseyPrimary));
+    }
+
+    [Fact]
+    public void AreOutfieldKitsClashing_DetectsInvertedHighCoverageStripedKits()
+    {
+        var green = new KitRgb(24, 138, 62);
+        var white = new KitRgb(242, 244, 248);
+
+        ClubKitRecipe greenWhiteStripes = ClubKitGenerator.DeriveRecipe(401, "Celtic Albion", green, white) with
+        {
+            Pattern = KitPattern.VerticalStripes3
+        };
+        ClubKitRecipe whiteGreenStripes = ClubKitGenerator.DeriveRecipe(402, "Albion Rovers", white, green) with
+        {
+            Pattern = KitPattern.HorizontalHoops
+        };
+
+        Assert.True(ClubKitGenerator.AreOutfieldKitsClashing(greenWhiteStripes, whiteGreenStripes));
+
+        // Find two club IDs that naturally produce high-coverage patterns and confirm ResolveMatchKits resolves cleanly.
+        int homeStripedId = -1;
+        int awayStripedId = -1;
+        for (int id = 1; id <= 100 && (homeStripedId < 0 || awayStripedId < 0); id++)
+        {
+            KitPattern p = ClubKitGenerator.DeriveRecipe(id, $"StripedClub{id}", green, white).Pattern;
+            if (p is KitPattern.VerticalStripes3 or KitPattern.VerticalStripes5 or KitPattern.HorizontalHoops or KitPattern.VerticalHalves)
+            {
+                if (homeStripedId < 0) homeStripedId = id;
+                else awayStripedId = id;
+            }
+        }
+
+        Assert.True(homeStripedId > 0 && awayStripedId > 0);
+        MatchKitAssignment resolved = ClubKitGenerator.ResolveMatchKits(
+            homeStripedId, $"StripedClub{homeStripedId}", green, white,
+            awayStripedId, $"StripedClub{awayStripedId}", white, green);
+        Assert.False(ClubKitGenerator.AreOutfieldKitsClashing(resolved.HomeOutfield, resolved.AwayOutfield));
+    }
+
+    [Fact]
+    public void ResolveMatchKits_HonoursAutoSingleManualAndDualManualSelections_WithClashFreeKeepers()
+    {
+        var red = new KitRgb(204, 26, 36);
+        var white = new KitRgb(242, 244, 248);
+        var blue = new KitRgb(26, 78, 198);
+        var yellow = new KitRgb(242, 206, 36);
+
+        ClubKitOptions homeOpts = ClubKitGenerator.DeriveClubKitOptions(501, "Redbridge", red, white);
+        ClubKitOptions awayOpts = ClubKitGenerator.DeriveClubKitOptions(502, "Bluehaven", blue, yellow);
+
+        // 1. Auto + Auto: distinct colours keep Home strips.
+        MatchKitAssignment autoAuto = ClubKitGenerator.ResolveMatchKits(
+            501, "Redbridge", red, white,
+            502, "Bluehaven", blue, yellow,
+            KitSelectionMode.Auto, KitSelectionMode.Auto);
+        Assert.Equal(homeOpts.Home, autoAuto.HomeOutfield);
+        Assert.Equal(awayOpts.Home, autoAuto.AwayOutfield);
+
+        // 2. Manual Home (Change = white) + Auto Away (primary red/white vs white/red): Away auto-resolves off clash.
+        MatchKitAssignment manualHomeAutoAway = ClubKitGenerator.ResolveMatchKits(
+            501, "Redbridge", red, white,
+            503, "Whitechapel", white, red,
+            KitSelectionMode.Change, KitSelectionMode.Auto);
+        Assert.Equal(homeOpts.Change, manualHomeAutoAway.HomeOutfield);
+        Assert.False(ClubKitGenerator.AreOutfieldKitsClashing(
+            manualHomeAutoAway.HomeOutfield, manualHomeAutoAway.AwayOutfield));
+
+        // 3. Auto Home + Manual Away (Change = red against home red): Home auto-resolves off clash.
+        MatchKitAssignment autoHomeManualAway = ClubKitGenerator.ResolveMatchKits(
+            501, "Redbridge", red, white,
+            503, "Whitechapel", white, red,
+            KitSelectionMode.Auto, KitSelectionMode.Change);
+        ClubKitOptions away503Opts = ClubKitGenerator.DeriveClubKitOptions(503, "Whitechapel", white, red);
+        Assert.Equal(away503Opts.Change, autoHomeManualAway.AwayOutfield);
+        Assert.False(ClubKitGenerator.AreOutfieldKitsClashing(
+            autoHomeManualAway.HomeOutfield, autoHomeManualAway.AwayOutfield));
+
+        // 4. Dual manual: both choices are honoured verbatim (even if clashing), while GKs stay clash-free and distinct.
+        MatchKitAssignment dualManual = ClubKitGenerator.ResolveMatchKits(
+            501, "Redbridge", red, white,
+            503, "Whitechapel", white, red,
+            KitSelectionMode.Home, KitSelectionMode.Change);
+        Assert.Equal(homeOpts.Home, dualManual.HomeOutfield);
+        Assert.Equal(away503Opts.Change, dualManual.AwayOutfield);
+        Assert.True(dualManual.HomeGoalkeeper.IsGoalkeeper);
+        Assert.True(dualManual.AwayGoalkeeper.IsGoalkeeper);
+        Assert.NotEqual(dualManual.HomeGoalkeeper.JerseyPrimary, dualManual.AwayGoalkeeper.JerseyPrimary);
+        Assert.True(dualManual.HomeGoalkeeper.BackPanelColor.ContrastRatio(dualManual.HomeGoalkeeper.NumberColor) >= 4.5f);
+        Assert.True(dualManual.AwayGoalkeeper.BackPanelColor.ContrastRatio(dualManual.AwayGoalkeeper.NumberColor) >= 4.5f);
+
+        // 5. Third strip manual selection matches DeriveClubKitOptions.Third.
+        MatchKitAssignment thirdManual = ClubKitGenerator.ResolveMatchKits(
+            501, "Redbridge", red, white,
+            502, "Bluehaven", blue, yellow,
+            KitSelectionMode.Third, KitSelectionMode.Third);
+        Assert.Equal(homeOpts.Third, thirdManual.HomeOutfield);
+        Assert.Equal(awayOpts.Third, thirdManual.AwayOutfield);
+    }
 }

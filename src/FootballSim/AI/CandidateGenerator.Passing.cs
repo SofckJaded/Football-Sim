@@ -168,21 +168,44 @@ public sealed partial class CandidateGenerator
 
         if (isHumanCaller)
         {
-            bool playIntoSpace = _communication!.HumanCalledThroughBall;
-            Vector2 leadDirection = mateVelocityXZ.Length() > 0.5f
-                ? Vector2.Normalize(mateVelocityXZ)
-                : new Vector2(obs.AttackingDirectionX, 0f);
-            var callerOption = new PassOption(
-                LeadDirection: leadDirection,
-                LeadMeters: playIntoSpace ? Math.Clamp(rawDistance * 0.28f, 5f, 14f) : 0f,
-                MaxLeadMeters: playIntoSpace ? 10f : 5f,
-                MinPower01: Math.Clamp(0.30f + rawDistance / 40f, 0.35f, 0.75f),
-                PassType: playIntoSpace ? KickIntentType.ThroughPass : KickIntentType.GroundPass,
-                Tag: playIntoSpace ? "Through" : "ToFeet",
-                HumanCaller: true,
-                ProgressFromTarget: playIntoSpace);
-            anyGroundPass = TryAddGroundPass(
-                obs, mate, callerOption, ballXZ, selfXZ, forwardMeters, groundCompletionFloor, out anyLaneBlocked);
+            HumanPassCallKind callKind = _communication!.HumanCallKind;
+            if (callKind == HumanPassCallKind.Lofted)
+            {
+                Vector2 raisedTarget = LeadRaisedTarget(obs, mate, ballXZ, mateXZ);
+                bool addedLofted = AddLoftedPass(obs, mate, ballXZ, raisedTarget, humanCaller: true);
+                if (!addedLofted && withinGroundRange)
+                {
+                    var fallbackOption = new PassOption(
+                        LeadDirection: Vector2.Zero,
+                        LeadMeters: 0f,
+                        MaxLeadMeters: 5f,
+                        MinPower01: Math.Clamp(0.30f + rawDistance / 40f, 0.35f, 0.75f),
+                        PassType: KickIntentType.GroundPass,
+                        Tag: "ToFeet",
+                        HumanCaller: true,
+                        ProgressFromTarget: false);
+                    anyGroundPass = TryAddGroundPass(
+                        obs, mate, fallbackOption, ballXZ, selfXZ, forwardMeters, groundCompletionFloor, out anyLaneBlocked);
+                }
+            }
+            else
+            {
+                bool playIntoSpace = callKind == HumanPassCallKind.Through;
+                Vector2 leadDirection = mateVelocityXZ.Length() > 0.5f
+                    ? Vector2.Normalize(mateVelocityXZ)
+                    : new Vector2(obs.AttackingDirectionX, 0f);
+                var callerOption = new PassOption(
+                    LeadDirection: leadDirection,
+                    LeadMeters: playIntoSpace ? Math.Clamp(rawDistance * 0.28f, 5f, 14f) : 0f,
+                    MaxLeadMeters: playIntoSpace ? 10f : 5f,
+                    MinPower01: Math.Clamp(0.30f + rawDistance / 40f, 0.35f, 0.75f),
+                    PassType: playIntoSpace ? KickIntentType.ThroughPass : KickIntentType.GroundPass,
+                    Tag: playIntoSpace ? "Through" : "ToFeet",
+                    HumanCaller: true,
+                    ProgressFromTarget: playIntoSpace);
+                anyGroundPass = TryAddGroundPass(
+                    obs, mate, callerOption, ballXZ, selfXZ, forwardMeters, groundCompletionFloor, out anyLaneBlocked);
+            }
         }
         else
         {

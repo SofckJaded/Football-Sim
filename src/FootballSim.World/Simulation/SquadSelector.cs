@@ -37,16 +37,17 @@ public readonly record struct SelectionScoreBreakdown(
     float Total);
 
 /// <summary>
-/// The manager's squad selector (plan §5.4): scores every fit, unsuspended squad member for each slot and
-/// fills the starting XI and the seven-man bench greedily, one slot at a time.
+/// The manager's squad selector: scores every fit, unsuspended squad member for each slot and
+/// assigns the starting XI jointly via optimal bipartite matching (Kuhn-Munkres), then fills the
+/// seven-man bench with natural-keeper preference for the bench keeper slot.
 ///
-/// <para>Selection score: <c>0.50 * RoleSuitability01 + 0.18 * RecentForm01 + 0.14 * Condition01 +
-/// 0.10 * MatchSharpness01 + 0.08 * ManagerTrust01</c>. The goalkeeper slot prefers a natural keeper
-/// (suitability at least 50) and only falls back to any remaining player when none is available, so a
-/// squad with no fit keeper is still fielded.</para>
+/// <para>Selection score: <c>0.46 * RoleSuitability01 + 0.24 * RecentForm01 + 0.13 * Condition01 +
+/// 0.09 * MatchSharpness01 + 0.08 * ManagerTrust01</c>. The goalkeeper slot enforces a natural-keeper
+/// floor (suitability at least 50) whenever any fit natural keeper is available, falling back to any
+/// remaining player only when none exists.</para>
 ///
-/// <para>Every tie is broken by the lower <see cref="PlayerId"/> value and every candidate is visited in
-/// the club's registration order, so two selections over the same world produce the identical team.</para>
+/// <para>Every tie is broken deterministically by the lower <see cref="PlayerId"/> value, so two
+/// selections over the same world produce the identical team regardless of squad registration order.</para>
 /// </summary>
 public static class SquadSelector
 {
@@ -59,11 +60,11 @@ public static class SquadSelector
     /// <summary>Appearances averaged for recent form.</summary>
     private const int FormWindow = 8;
 
-    /// <summary>Formula weights, in the plan §5.4 order.</summary>
-    private const float RoleSuitabilityWeight = 0.50f;
-    private const float FormWeight = 0.18f;
-    private const float ConditionWeight = 0.14f;
-    private const float SharpnessWeight = 0.10f;
+    /// <summary>Formula weights, prioritizing natural positional fit and match performance.</summary>
+    private const float RoleSuitabilityWeight = 0.46f;
+    private const float FormWeight = 0.24f;
+    private const float ConditionWeight = 0.13f;
+    private const float SharpnessWeight = 0.09f;
     private const float ManagerTrustWeight = 0.08f;
 
     /// <summary>Rank below which an available player is a key starter when the club cannot field a full XI.</summary>
@@ -127,34 +128,123 @@ public static class SquadSelector
         var selected = new bool[squadCount];
         var startingXI = new PlayerId[SquadSizeRequired];
         var resolvedStartingRoles = new WorldRole[SquadSizeRequired];
-        for (int slot = 0; slot < SquadSizeRequired; slot++)
+
+        // Slot 0 (GK) enforces the natural-goalkeeper floor whenever any fit natural keeper exists.
+        int keeperPick = FindBest(
+            players, available, selected, club, startingPositions[0],
+            preferNaturalGoalkeeper: startingRoles[0] == WorldRole.Goalkeeper);
+        if (keeperPick < 0 && startingRoles[0] == WorldRole.Goalkeeper)
         {
-            WorldRole role = startingRoles[slot];
-            PlayerPosition position = startingPositions[slot];
-            int pick = FindBest(
-                players, available, selected, club, position,
-                preferNaturalGoalkeeper: role == WorldRole.Goalkeeper);
-            if (pick < 0 && role == WorldRole.Goalkeeper)
-            {
-                // No natural keeper is available: the plan allows any remaining player to go in goal.
-                pick = FindBest(players, available, selected, club, position, preferNaturalGoalkeeper: false);
-            }
+            keeperPick = FindBest(players, available, selected, club, startingPositions[0], preferNaturalGoalkeeper: false);
+        }
 
-            if (pick < 0)
-            {
-                throw new InvalidOperationException(
-                    $"Club '{club.Name}' ran out of available players while filling the starting XI.");
-            }
+        if (keeperPick < 0)
+        {
+            throw new InvalidOperationException(
+                $"Club '{club.Name}' ran out of available players while filling the goalkeeper slot.");
+        }
 
-            selected[pick] = true;
-            startingXI[slot] = players[pick].Id;
-            resolvedStartingRoles[slot] = role;
+        selected[keeperPick] = true;
+        startingXI[0] = players[keeperPick].Id;
+        resolvedStartingRoles[0] = startingRoles[0];
+
+        // Collect the remaining available candidates in ascending PlayerId order so tie-breaking
+        // is completely deterministic and independent of squad registration order.
+        int outfieldSlots = SquadSizeRequired - 1;
+        int candidateCount = availableCount - 1;
+        var candidateIndices = new int[candidateCount];
+        int write = 0;
+        for (int i = 0; i < squadCount; i++)
+        {
+            if (available[i] && !selected[i])
+            {
+                candidateIndices[write++] = i;
+            }
+        }
+
+        Array.Sort(candidateIndices, (left, right) =>
+            players[left].Id.Value.CompareTo(players[right].Id.Value));
+
+        // Jointly assign the 10 outfield slots to maximize total team selection score.
+        // Minimizing (-score + col * 1e-11 - row * col * 1e-14) breaks exact ties in favour of
+        // lower PlayerId values without ever overriding a real float score difference.
+        var cost = new double[outfieldSlots, candidateCount];
+        for (int r = 0; r < outfieldSlots; r++)
+        {
+            PlayerPosition slotPos = startingPositions[r + 1];
+            for (int c = 0; c < candidateCount; c++)
+            {
+                float score = SelectionScore(players[candidateIndices[c]], slotPos, club);
+                cost[r, c] = -(double)score + c * 1e-11 - (double)(r * c) * 1e-14;
+            }
+        }
+
+        int[] outfieldAssignment = SolveMinCostAssignment(cost, outfieldSlots, candidateCount);
+        for (int r = 0; r < outfieldSlots; r++)
+        {
+            int squadIndex = candidateIndices[outfieldAssignment[r]];
+            selected[squadIndex] = true;
+            startingXI[r + 1] = players[squadIndex].Id;
+            resolvedStartingRoles[r + 1] = startingRoles[r + 1];
+        }
+
+        // Preserve primary-position merit: if two starters share the same natural primary position
+        // (e.g., two natural STs in 4-3-3 where one flexes to RW), ensure the stronger player for
+        // that primary position holds the primary slot rather than being pushed out of position by a
+        // weaker teammate.
+        for (int a = 1; a < SquadSizeRequired; a++)
+        {
+            PlayerPosition slotPosA = startingPositions[a];
+            WorldPlayer playerA = world.Players[startingXI[a]];
+            if (playerA.PrimaryPosition != slotPosA) continue;
+
+            for (int b = 1; b < SquadSizeRequired; b++)
+            {
+                if (a == b || startingPositions[b] == slotPosA) continue;
+                WorldPlayer playerB = world.Players[startingXI[b]];
+                if (playerB.PrimaryPosition != slotPosA) continue;
+
+                float scoreA = SelectionScore(playerA, slotPosA, club);
+                float scoreB = SelectionScore(playerB, slotPosA, club);
+                if (scoreB > scoreA || (scoreB == scoreA && playerB.Id.Value < playerA.Id.Value))
+                {
+                    PlayerPosition slotPosB = startingPositions[b];
+                    if (PositionGraph.CanRetrain(playerA.PrimaryPosition, slotPosB) ||
+                        playerA.FamiliarityOf(slotPosB) >= 40f)
+                    {
+                        (startingXI[a], startingXI[b]) = (startingXI[b], startingXI[a]);
+                        playerA = playerB;
+                    }
+                }
+            }
+        }
+
+        // Order identical-position slots (e.g., two CBs, two CMs, or two STs in 4-4-2) by
+        // descending slot score (tie-break: lower PlayerId) so the primary starter is listed first.
+        for (int a = 1; a < SquadSizeRequired; a++)
+        {
+            for (int b = a + 1; b < SquadSizeRequired; b++)
+            {
+                if (startingPositions[a] != startingPositions[b]) continue;
+                float scoreA = SelectionScore(world.Players[startingXI[a]], startingPositions[a], club);
+                float scoreB = SelectionScore(world.Players[startingXI[b]], startingPositions[b], club);
+                if (scoreB > scoreA || (scoreB == scoreA && startingXI[b].Value < startingXI[a].Value))
+                {
+                    (startingXI[a], startingXI[b]) = (startingXI[b], startingXI[a]);
+                }
+            }
         }
 
         var bench = new PlayerId[Formations.BenchSize];
         for (int slot = 0; slot < bench.Length; slot++)
         {
-            int pick = FindBest(players, available, selected, club, benchPositions[slot], preferNaturalGoalkeeper: false);
+            bool preferGk = benchPositions[slot] == PlayerPosition.GK;
+            int pick = FindBest(players, available, selected, club, benchPositions[slot], preferNaturalGoalkeeper: preferGk);
+            if (pick < 0 && preferGk)
+            {
+                pick = FindBest(players, available, selected, club, benchPositions[slot], preferNaturalGoalkeeper: false);
+            }
+
             if (pick < 0)
             {
                 throw new InvalidOperationException(
@@ -392,5 +482,89 @@ public static class SquadSelector
         }
 
         return best;
+    }
+
+    /// <summary>
+    /// Solves the rectangular minimum-cost assignment problem (<paramref name="rows"/> &lt;=
+    /// <paramref name="cols"/>) using the Kuhn-Munkres (Hungarian) algorithm in O(rows^2 * cols) time.
+    /// Returns an array of length <paramref name="rows"/> mapping each 0-based row to its assigned
+    /// 0-based column.
+    /// </summary>
+    internal static int[] SolveMinCostAssignment(double[,] cost, int rows, int cols)
+    {
+        var u = new double[rows + 1];
+        var v = new double[cols + 1];
+        var p = new int[cols + 1];
+        var way = new int[cols + 1];
+        var minv = new double[cols + 1];
+        var used = new bool[cols + 1];
+
+        for (int i = 1; i <= rows; i++)
+        {
+            p[0] = i;
+            int j0 = 0;
+            Array.Fill(minv, double.PositiveInfinity);
+            Array.Clear(used);
+
+            do
+            {
+                used[j0] = true;
+                int i0 = p[j0];
+                double delta = double.PositiveInfinity;
+                int j1 = 0;
+
+                for (int j = 1; j <= cols; j++)
+                {
+                    if (used[j]) continue;
+                    double cur = cost[i0 - 1, j - 1] - u[i0] - v[j];
+                    if (cur < minv[j])
+                    {
+                        minv[j] = cur;
+                        way[j] = j0;
+                    }
+
+                    if (minv[j] < delta)
+                    {
+                        delta = minv[j];
+                        j1 = j;
+                    }
+                }
+
+                for (int j = 0; j <= cols; j++)
+                {
+                    if (used[j])
+                    {
+                        u[p[j]] += delta;
+                        v[j] -= delta;
+                    }
+                    else
+                    {
+                        minv[j] -= delta;
+                    }
+                }
+
+                j0 = j1;
+            }
+            while (p[j0] != 0);
+
+            do
+            {
+                int j1 = way[j0];
+                p[j0] = p[j1];
+                j0 = j1;
+            }
+            while (j0 != 0);
+        }
+
+        var assignment = new int[rows];
+        for (int j = 1; j <= cols; j++)
+        {
+            if (p[j] > 0)
+            {
+                assignment[p[j] - 1] = j - 1;
+            }
+        }
+
+        return assignment;
     }
 }

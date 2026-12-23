@@ -897,7 +897,7 @@ public sealed partial class CareerSession
 
         bool humanIsHome = fixture.HomeClubId == HumanPlayer.ClubId;
         SelectedLineup humanSide = humanIsHome ? homeLineup : awayLineup;
-        int shirtNumber = ShirtNumberIn(humanSide, _humanPlayerId, out bool starts, out bool onBench);
+        int shirtNumber = ShirtNumberIn(_world, humanSide, _humanPlayerId, out bool starts, out bool onBench);
 
         _liveContext = new CareerMatchContext
         {
@@ -2457,14 +2457,16 @@ public sealed partial class CareerSession
     }
 
     /// <summary>Shirt number of a player in a selected lineup: 1..11 starting, 12..18 bench, 0 not in the squad.</summary>
-    private static int ShirtNumberIn(SelectedLineup lineup, PlayerId playerId, out bool starts, out bool onBench)
+    private static int ShirtNumberIn(
+        WorldState world, SelectedLineup lineup, PlayerId playerId, out bool starts, out bool onBench)
     {
         starts = false;
         onBench = false;
 
-        for (int index = 0; index < lineup.StartingXI.Count; index++)
+        PlayerId[] engineShirts = FootballSim.World.Bridge.WorldMatchBridge.AssignShirts(world, lineup);
+        for (int index = 0; index < engineShirts.Length; index++)
         {
-            if (lineup.StartingXI[index] != playerId) continue;
+            if (engineShirts[index] != playerId) continue;
             starts = true;
             return index + 1;
         }

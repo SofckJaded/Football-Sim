@@ -75,9 +75,13 @@ public sealed partial class FootballerExecutionSystem
 
         FootballerState? bestChallenger = null;
         bool bestIsReflexShotBlock = false;
+        bool bestIsGlancingDeflection = false;
+        bool bestIsKeeperFingertipDeflection = false;
         float bestChallengeScore = float.MinValue;
         FootballerState? bestNonTackleFallback = null;
         bool bestNonTackleIsReflexShotBlock = false;
+        bool bestNonTackleIsGlancingDeflection = false;
+        bool bestNonTackleIsKeeperFingertipDeflection = false;
         float bestNonTackleScore = float.MinValue;
 
         // Audit F18: shielding is authoritative now. The holder protecting the ball with their body
@@ -85,6 +89,9 @@ public sealed partial class FootballerExecutionSystem
         // score (a real tackle only half of it). Without this, ShieldBall was written by the
         // controllers and never read.
         int? shieldingHolderId = FindShieldingHolder(players, ball, out TeamId shieldingTeam);
+        FootballerState? currentBallOwner = ball.LastTouchedByPlayerId is int curOwnerId
+            ? FindActivePlayer(players, curOwnerId)
+            : null;
 
         Vector2 ballVelXZ = new(ball.Velocity.X, ball.Velocity.Z);
         float ballSpeedXZ = ballVelXZ.Length();
@@ -271,13 +278,83 @@ public sealed partial class FootballerExecutionSystem
                 continue;
             }
 
+            // Phase 2 (ai97): outer-shell pass-through / glancing deflection for fast opponent shots
+            // and firm passes, plus goalkeeper outer-fingertip variance, so ball lines aren't 100% solid walls.
+            bool isGlancingDeflection = false;
+            bool isKeeperFingertipDeflection = false;
+            float reachRatio = effectiveReach > 1e-4f ? planarDist / effectiveReach : 0f;
+            bool isOpponentBall = ball.LastTouchedByTeam is TeamId oppLastTeam && oppLastTeam != p.Team;
+
+            if (isKeeperSavingShot && p.IsDiving && reachRatio > 0.87f)
+            {
+                float gkShotSpeed = ball.Velocity.Length();
+                if (gkShotSpeed > 19.0f)
+                {
+                    float edgeT = Math.Clamp((reachRatio - 0.87f) / 0.13f, 0f, 1f);
+                    float paceHardness = Math.Clamp((gkShotSpeed - 19.0f) / 14.0f, 0f, 1f);
+                    float fullSaveProb = Math.Clamp(
+                        0.72f + 0.20f * p.Attributes.GoalkeepingReflex01 - 0.28f * edgeT - 0.14f * paceHardness,
+                        0.24f, 0.90f);
+                    float fingertipProb = Math.Clamp(fullSaveProb + 0.20f, fullSaveProb, 0.96f);
+                    float gkRoll = rng.NextFloat();
+                    if (gkRoll > fingertipProb)
+                    {
+                        NoteAttempt(p, ContactRejectionReason.OutOfReach, wantedContact);
+                        continue;
+                    }
+                    if (gkRoll > fullSaveProb)
+                    {
+                        isKeeperFingertipDeflection = true;
+                    }
+                }
+            }
+            else if (isOpponentBall && !keeperMayHandle &&
+                     (((isLiveOpponentShot || isReflexShotBlock) &&
+                       (verticalDelta < 0.75f || (p.Velocity.X * p.Velocity.X + p.Velocity.Z * p.Velocity.Z) > 2.25f)) ||
+                      (!fastOpponentShot && ballSpeedXZ > 21.0f && plainTouchOnly)))
+            {
+                bool isShotLine = isLiveOpponentShot || isReflexShotBlock;
+                float shellStart = isShotLine ? 0.62f : 0.90f;
+                bool inOuterShell = reachRatio > shellStart;
+                bool lowStrideGap = isShotLine &&
+                                    !inOuterShell &&
+                                    ball.Position.Y < 0.40f &&
+                                    reachRatio > 0.50f &&
+                                    (p.Velocity.X * p.Velocity.X + p.Velocity.Z * p.Velocity.Z) > 6.25f;
+                if (inOuterShell || lowStrideGap)
+                {
+                    float baseProb = inOuterShell
+                        ? 1.0f - (isShotLine ? 0.48f : 0.25f) * Math.Clamp((reachRatio - shellStart) / MathF.Max(0.10f, 1.0f - shellStart), 0f, 1f)
+                        : 0.94f;
+                    float agilityNorm = Math.Clamp((p.Attributes.AgilityTurnRate - 7.2f) / 4.0f, 0f, 1f);
+                    float skillMod = 0.86f + 0.20f * p.Attributes.Tackling01 + 0.08f * agilityNorm;
+                    float facingMod = 0.88f + 0.12f * Math.Clamp(facingAlignment, 0f, 1f);
+                    float paceMod = Math.Clamp(1.0f - MathF.Max(0f, ballSpeedXZ - 14.5f) * 0.018f, 0.72f, 1.0f);
+                    float contactProb = Math.Clamp(baseProb * skillMod * facingMod * paceMod, 0.42f, 0.96f);
+                    float lineRoll = rng.NextFloat();
+                    if (lineRoll > contactProb)
+                    {
+                        if (lineRoll <= MathF.Min(1.0f, contactProb + 0.22f))
+                        {
+                            isGlancingDeflection = true;
+                            isReflexShotBlock = false;
+                        }
+                        else
+                        {
+                            // Ball squeezes cleanly through the gap.
+                            continue;
+                        }
+                    }
+                }
+            }
+
             float proximityScore = 1.0f - (planarDist / effectiveReach);
             float control = Math.Clamp(
                 0.45f * proximityScore + 0.35f * p.Attributes.FirstTouch01 + 0.20f * p.Balance01,
                 0.15f, 1.0f);
             p.ControlQuality01 = control;
 
-            if (!isReflexShotBlock && !p.AvailableToKick)
+            if (!isReflexShotBlock && !isGlancingDeflection && !p.AvailableToKick)
             {
                 NoteAttempt(p, ContactRejectionReason.InRecovery, wantedContact);
                 continue;
@@ -289,9 +366,9 @@ public sealed partial class FootballerExecutionSystem
                                         p.PendingDribbleMoveTouch;
             bool isBodyFeintSell = p.FeintPhase == DribbleFeintPhase.Sell &&
                                    p.ActiveDribbleMove is DribbleKind.BodyFeintLeft or DribbleKind.BodyFeintRight;
-            if (!isReflexShotBlock && !wantsImmediateStrike && isBodyFeintSell && ball.LastTouchedByPlayerId == p.Id)
+            if (!isReflexShotBlock && !isGlancingDeflection && !wantsImmediateStrike && isBodyFeintSell && ball.LastTouchedByPlayerId == p.Id)
                 continue;
-            if (!isReflexShotBlock && !wantsImmediateStrike && p.DribbleTouchTimer > 0f && ball.LastTouchedByPlayerId == p.Id)
+            if (!isReflexShotBlock && !isGlancingDeflection && !wantsImmediateStrike && p.DribbleTouchTimer > 0f && ball.LastTouchedByPlayerId == p.Id)
                 continue;
 
             // Give active tacklers a decisive +0.65 priority so defenders actually dispossess dribblers!
@@ -318,11 +395,39 @@ public sealed partial class FootballerExecutionSystem
                 ? Math.Clamp((p.Attributes.HeightMeters - FootballerState.PlayerHeight) * 0.75f, -0.18f, 0.20f)
                 : 0f;
 
+            // Phase 2 (ai97): protect an executing carrier's kick release specifically against a
+            // trailing defender reaching through their back, without weakening fair front/side tackles.
+            float rearTackleKickPenalty = 0f;
+            if (p.LastCommand.RequestTackle &&
+                currentBallOwner is not null &&
+                currentBallOwner.Id != p.Id &&
+                currentBallOwner.Team != p.Team &&
+                currentBallOwner.LastCommand.KickType != KickIntentType.None)
+            {
+                Vector2 ownerXZ = new(currentBallOwner.Position.X, currentBallOwner.Position.Z);
+                Vector2 tacklerXZ = new(p.Position.X, p.Position.Z);
+                Vector2 ballXZPos = new(ball.Position.X, ball.Position.Z);
+                bool ownerInReach = Vector2.Distance(ownerXZ, ballXZPos) <= currentBallOwner.Attributes.ReachRadius * 1.65f;
+                Vector2 dirOwnerToTackler = SimMath.SafeNormalize(tacklerXZ - ownerXZ, -currentBallOwner.FacingXZ);
+                Vector2 dirOwnerToBall = SimMath.SafeNormalize(ballXZPos - ownerXZ, currentBallOwner.FacingXZ);
+                float ownerFacingDot = Vector2.Dot(currentBallOwner.FacingXZ, dirOwnerToTackler);
+                float ownerBallSideDot = Vector2.Dot(dirOwnerToBall, dirOwnerToTackler);
+                bool closerToBall = Vector2.DistanceSquared(tacklerXZ, ballXZPos)
+                                    <= Vector2.DistanceSquared(ownerXZ, ballXZPos);
+                float effDot = closerToBall ? MathF.Max(ownerBallSideDot, 0.35f) : ownerBallSideDot;
+                if (ownerInReach && ownerFacingDot < -0.25f && effDot < -0.15f && !closerToBall)
+                {
+                    rearTackleKickPenalty = KickIntents.IsShot(currentBallOwner.LastCommand.KickType) ? 0.68f : 0.55f;
+                }
+            }
+
             float challengeScore = control
                 + (p.LastCommand.RequestTackle ? (0.42f + 0.30f * p.Attributes.Tackling01) : 0f)
                 + (isReflexShotBlock ? 0.55f : 0f)
+                + (isGlancingDeflection ? 0.35f : 0f)
                 + (keeperMayHandle ? 0.35f : 0f)
                 + (ball.LastTouchedByPlayerId == p.Id ? (0.06f + 0.08f * p.Attributes.Dribbling01) : 0f)
+                - rearTackleKickPenalty
                 + shieldAdjustment
                 + aerialHeightAdjustment
                 + rng.NextRange(-0.02f, 0.02f);
@@ -335,6 +440,8 @@ public sealed partial class FootballerExecutionSystem
                 bestChallengeScore = challengeScore;
                 bestChallenger = p;
                 bestIsReflexShotBlock = isReflexShotBlock;
+                bestIsGlancingDeflection = isGlancingDeflection;
+                bestIsKeeperFingertipDeflection = isKeeperFingertipDeflection;
             }
 
             if (!p.LastCommand.RequestTackle && challengeScore > bestNonTackleScore)
@@ -342,6 +449,8 @@ public sealed partial class FootballerExecutionSystem
                 bestNonTackleScore = challengeScore;
                 bestNonTackleFallback = p;
                 bestNonTackleIsReflexShotBlock = isReflexShotBlock;
+                bestNonTackleIsGlancingDeflection = isGlancingDeflection;
+                bestNonTackleIsKeeperFingertipDeflection = isKeeperFingertipDeflection;
             }
         }
 
@@ -353,6 +462,7 @@ public sealed partial class FootballerExecutionSystem
         {
             FootballerState? controlledCarrier = FindControlledOpponentCarrier(players, bestChallenger, ball);
             float rearClipSeverityScale = 1.0f;
+            bool isRearClipApproach = false;
 
             if (controlledCarrier is not null)
             {
@@ -378,14 +488,27 @@ public sealed partial class FootballerExecutionSystem
                     ? MathF.Max(ballSideDot, 0.35f)
                     : ballSideDot;
 
-                // Approach penalty calibrated to the 0..1 duel scale: front/ball-side has no penalty,
-                // side-on loses a moderate margin, and reaching from behind the carrier's body is hard
-                // (and nearly impossible to win cleanly if the carrier is actively shielding).
-                float approachPenalty = effectiveApproachDot >= 0.25f
-                    ? 0.00f
-                    : (effectiveApproachDot >= -0.35f ? 0.07f : 0.12f);
-                if (facingApproachDot < -0.35f && effectiveApproachDot < 0f)
-                    rearClipSeverityScale = 1.45f;
+                // Phase 2 (ai97): body-occlusion guard when the carrier's body stands directly between
+                // the tackler and the ball. Reaching straight through the carrier's back carries a
+                // steep 0.28 penalty and elevates rear-clip foul severity on high-speed lunges so
+                // reckless challenges from behind cross the 0.72 foul floor instead of snapping the ball cleanly.
+                bool rearBodyOcclusion = facingApproachDot < -0.25f &&
+                                         effectiveApproachDot < -0.15f &&
+                                         !tacklerCloserToBall;
+                float approachPenalty = rearBodyOcclusion
+                    ? 0.28f
+                    : (effectiveApproachDot >= 0.25f
+                        ? 0.00f
+                        : (effectiveApproachDot >= -0.35f ? 0.07f : 0.12f));
+                if (facingApproachDot < -0.35f && effectiveApproachDot < -0.15f && !tacklerCloserToBall)
+                {
+                    isRearClipApproach = true;
+                    rearClipSeverityScale = 1.50f;
+                }
+                else if (facingApproachDot < -0.35f && effectiveApproachDot < 0f)
+                {
+                    rearClipSeverityScale = 1.30f;
+                }
 
                 float shieldBonus = 0f;
                 if (controlledCarrier.LastCommand.ShieldBall)
@@ -464,16 +587,19 @@ public sealed partial class FootballerExecutionSystem
                     float bodyDist = Vector3.Distance(bestChallenger.Position, controlledCarrier.Position);
                     bool rearClipLunge = facingApproachDot < -0.35f &&
                                          effectiveApproachDot < 0f &&
-                                         tacklerSpeed > 4.2f;
+                                         tacklerSpeed > 5.6f;
                     bool lateBeatenLunge = margin < -0.14f &&
                                            effectiveApproachDot < 0.35f &&
                                            tacklerSpeed > 3.8f;
                     if (bodyDist < 1.35f && (rearClipLunge || lateBeatenLunge))
                     {
                         float tackleTechniqueScale = 1.20f - 0.25f * bestChallenger.Attributes.Tackling01;
+                        float controlDamp = isRearClipApproach
+                            ? MathF.Max(0.62f, 1.05f - bestChallenger.ControlQuality01 * 0.45f)
+                            : (1.05f - bestChallenger.ControlQuality01);
                         float severity = rearClipLunge
                             ? (tacklerSpeed / 8.0f)
-                              * (1.05f - bestChallenger.ControlQuality01)
+                              * controlDamp
                               * tackleTechniqueScale
                               * rearClipSeverityScale
                             : (tacklerSpeed / 7.2f)
@@ -494,8 +620,12 @@ public sealed partial class FootballerExecutionSystem
 
                     if (bestNonTackleFallback is not null && bestNonTackleFallback.Id != bestChallenger.Id)
                     {
-                        if (bestNonTackleIsReflexShotBlock)
-                            ExecuteReflexShotBlock(bestNonTackleFallback, ball, homeAttackDirX);
+                        if (bestNonTackleIsKeeperFingertipDeflection)
+                            ExecuteKeeperFingertipDeflection(bestNonTackleFallback, ball, rng);
+                        else if (bestNonTackleIsGlancingDeflection)
+                            ExecuteGlancingDeflection(bestNonTackleFallback, ball, rng);
+                        else if (bestNonTackleIsReflexShotBlock)
+                            ExecuteReflexShotBlock(bestNonTackleFallback, ball, homeAttackDirX, rng);
                         else
                             ExecuteBallContact(bestNonTackleFallback, players, ball, rng, restartCtx);
                         MarkAttemptExecuted(bestNonTackleFallback.Id);
@@ -513,12 +643,15 @@ public sealed partial class FootballerExecutionSystem
                     float tacklerSpeed = bestChallenger.Velocity.Length();
                     if (facingApproachDot < -0.35f &&
                         effectiveApproachDot < 0f &&
-                        tacklerSpeed > 5.5f &&
+                        tacklerSpeed > 6.2f &&
                         Vector3.Distance(bestChallenger.Position, controlledCarrier.Position) < 1.35f)
                     {
                         float tackleTechniqueScale = 1.20f - 0.25f * bestChallenger.Attributes.Tackling01;
+                        float controlDamp = isRearClipApproach
+                            ? MathF.Max(0.62f, 1.05f - bestChallenger.ControlQuality01 * 0.45f)
+                            : (1.05f - bestChallenger.ControlQuality01);
                         float severity = (tacklerSpeed / 8.5f)
-                                         * (1.05f - bestChallenger.ControlQuality01)
+                                         * controlDamp
                                          * tackleTechniqueScale
                                          * rearClipSeverityScale;
                         if (onTackleContactCallback?.Invoke(bestChallenger.Id, controlledCarrier.Id, controlledCarrier.Position, severity) == true)
@@ -552,7 +685,9 @@ public sealed partial class FootballerExecutionSystem
                     other.Balance01 = MathF.Max(0.25f, other.Balance01 - 0.40f);
                     float speed = bestChallenger.Velocity.Length();
                     float tackleTechniqueScale = 1.20f - 0.25f * bestChallenger.Attributes.Tackling01;
-                    float severity = (speed / 8.5f) * (1.05f - bestChallenger.ControlQuality01) * tackleTechniqueScale * rearClipSeverityScale;
+                    float controlDamp = 1.05f - bestChallenger.ControlQuality01;
+                    float cleanWinRearScale = speed > 6.5f ? rearClipSeverityScale : 1.0f;
+                    float severity = (speed / 8.5f) * controlDamp * tackleTechniqueScale * cleanWinRearScale;
                     restartTriggered |= onTackleContactCallback?.Invoke(bestChallenger.Id, other.Id, other.Position, severity) == true;
                 }
             }
@@ -566,8 +701,12 @@ public sealed partial class FootballerExecutionSystem
             return;
         }
 
-        if (bestIsReflexShotBlock)
-            ExecuteReflexShotBlock(bestChallenger, ball, homeAttackDirX);
+        if (bestIsKeeperFingertipDeflection)
+            ExecuteKeeperFingertipDeflection(bestChallenger, ball, rng);
+        else if (bestIsGlancingDeflection)
+            ExecuteGlancingDeflection(bestChallenger, ball, rng);
+        else if (bestIsReflexShotBlock)
+            ExecuteReflexShotBlock(bestChallenger, ball, homeAttackDirX, rng);
         else
             ExecuteBallContact(bestChallenger, players, ball, rng, restartCtx);
         MarkAttemptExecuted(bestChallenger.Id);
@@ -648,7 +787,7 @@ public sealed partial class FootballerExecutionSystem
         return distCarrierToBall <= carrierReach ? carrier : null;
     }
 
-    private void ExecuteReflexShotBlock(FootballerState player, BallState ball, float homeAttackDirX)
+    private void ExecuteReflexShotBlock(FootballerState player, BallState ball, float homeAttackDirX, SeededRandom rng)
     {
         float defDirX = player.Team == TeamId.Home ? homeAttackDirX : -homeAttackDirX;
         Vector2 ownGoalXZ = new(-defDirX * _pitch.HalfLength, 0f);
@@ -667,9 +806,17 @@ public sealed partial class FootballerExecutionSystem
                 awayFromOwnGoal * 0.60f + offBody * 0.45f + new Vector2(0f, lateralSign * 0.35f),
                 awayFromOwnGoal);
 
+        // Phase 2 (ai97): bounded seeded Gaussian angular jitter (±15°) and speed variance (±12%).
+        float angleJitterRad = Math.Clamp(rng.NextGaussian(0f, 7.5f), -15f, 15f) * (MathF.PI / 180f);
+        deflectDir = SimMath.SafeNormalize(RotateVector2(deflectDir, angleJitterRad), deflectDir);
+        float speedScale = Math.Clamp(1.0f + rng.NextGaussian(0f, 0.06f), 0.88f, 1.12f);
+
         float incomingSpeed = new Vector2(ball.Velocity.X, ball.Velocity.Z).Length();
-        float deflectSpeed = Math.Clamp(incomingSpeed * (glancingWideBlock ? 0.38f : 0.32f), 3.5f, glancingWideBlock ? 11.5f : 9.5f);
-        float deflectY = Math.Clamp(ball.Velocity.Y * 0.25f, 0.5f, 3.5f);
+        float deflectSpeed = Math.Clamp(
+            incomingSpeed * (glancingWideBlock ? 0.38f : 0.32f) * speedScale,
+            3.5f,
+            glancingWideBlock ? 12.0f : 10.5f);
+        float deflectY = Math.Clamp(ball.Velocity.Y * 0.25f + rng.NextRange(-0.20f, 0.35f), 0.4f, 3.8f);
 
         ball.Velocity = new Vector3(deflectDir.X * deflectSpeed, deflectY, deflectDir.Y * deflectSpeed);
         ball.AngularVelocity = Vector3.Zero;
@@ -679,6 +826,54 @@ public sealed partial class FootballerExecutionSystem
         player.KickRecoveryTimer = 0.12f;
         player.LastExecutionDiagnostic = "ReflexShotBlock";
         EmitContact(player, BallContactKind.Collection, ball);
+    }
+
+    private void ExecuteGlancingDeflection(FootballerState player, BallState ball, SeededRandom rng)
+    {
+        Vector2 incomingXZ = new(ball.Velocity.X, ball.Velocity.Z);
+        float incomingSpeed = incomingXZ.Length();
+        Vector2 incomingDir = SimMath.SafeNormalize(incomingXZ, player.FacingXZ);
+        float sideSign = rng.NextFloat() < 0.5f ? -1f : 1f;
+        float deflectAngleRad = sideSign * rng.NextRange(6f, 18f) * (MathF.PI / 180f);
+        Vector2 newDir = SimMath.SafeNormalize(RotateVector2(incomingDir, deflectAngleRad), incomingDir);
+        float retainedSpeed = incomingSpeed * rng.NextRange(0.78f, 0.92f);
+        float newY = MathF.Max(0.15f, ball.Velocity.Y * 0.85f + rng.NextRange(-0.15f, 0.45f));
+
+        ball.Velocity = new Vector3(newDir.X * retainedSpeed, newY, newDir.Y * retainedSpeed);
+        ball.AngularVelocity = new Vector3(ball.AngularVelocity.X * 0.5f, sideSign * 4.0f, ball.AngularVelocity.Z * 0.5f);
+        ball.LastTouchedByPlayerId = player.Id;
+        ball.LastTouchedByTeam = player.Team;
+        player.DribbleTouchTimer = 0.08f;
+        player.KickRecoveryTimer = 0.10f;
+        player.LastExecutionDiagnostic = "GlancingDeflection";
+        EmitContact(player, BallContactKind.Collection, ball);
+    }
+
+    private void ExecuteKeeperFingertipDeflection(FootballerState player, BallState ball, SeededRandom rng)
+    {
+        Vector2 incomingXZ = new(ball.Velocity.X, ball.Velocity.Z);
+        float incomingSpeed = incomingXZ.Length();
+        Vector2 incomingDir = SimMath.SafeNormalize(incomingXZ, -player.FacingXZ);
+        // Bias fingertip deflection slightly outward toward the near/far post side so it bends around
+        // the frame rather than straight into the centre of the goal.
+        float outwardZSign = ball.Position.Z >= player.Position.Z ? 1f : -1f;
+        float dirXSign = incomingDir.X >= 0f ? 1f : -1f;
+        float deflectAngleRad = outwardZSign * dirXSign * rng.NextRange(7f, 15f) * (MathF.PI / 180f);
+        Vector2 newDir = SimMath.SafeNormalize(RotateVector2(incomingDir, deflectAngleRad), incomingDir);
+        if (newDir.Y * outwardZSign < incomingDir.Y * outwardZSign)
+        {
+            newDir = SimMath.SafeNormalize(RotateVector2(incomingDir, -deflectAngleRad), incomingDir);
+        }
+        float retainedSpeed = incomingSpeed * rng.NextRange(0.72f, 0.86f);
+        float newY = Math.Clamp(ball.Velocity.Y * 0.90f + rng.NextRange(0.20f, 0.75f), 0.3f, 6.0f);
+
+        ball.Velocity = new Vector3(newDir.X * retainedSpeed, newY, newDir.Y * retainedSpeed);
+        ball.AngularVelocity = new Vector3(0f, outwardZSign * 5.0f, 0f);
+        ball.LastTouchedByPlayerId = player.Id;
+        ball.LastTouchedByTeam = player.Team;
+        player.KickRecoveryTimer = 0.28f;
+        player.LastExecutionDiagnostic = "GK:FingertipDeflection";
+        EmitContact(player, BallContactKind.Save, ball, isParry: true);
     }
 
     /// <summary>

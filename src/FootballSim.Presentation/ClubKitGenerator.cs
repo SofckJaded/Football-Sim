@@ -149,6 +149,21 @@ public readonly record struct MatchKitAssignment(
     ClubKitRecipe HomeGoalkeeper,
     ClubKitRecipe AwayGoalkeeper);
 
+/// <summary>Pre-match strip selection mode for a club.</summary>
+public enum KitSelectionMode : byte
+{
+    Auto = 0,
+    Home = 1,
+    Change = 2,
+    Third = 3,
+}
+
+/// <summary>The three deterministic playable outfield strips for a club (Home, Change, Third).</summary>
+public readonly record struct ClubKitOptions(
+    ClubKitRecipe Home,
+    ClubKitRecipe Change,
+    ClubKitRecipe Third);
+
 /// <summary>
 /// Pure deterministic procedural kit generator and match kit-clash resolver.
 /// Uses <c>SplitMix64(HashClubIdentity(clubId, name))</c> (mirroring <c>ClubCrestGenerator</c>) and never
@@ -242,7 +257,24 @@ public static class ClubKitGenerator
     }
 
     /// <summary>
-    /// Resolves clash-free outfield and goalkeeper kits for both clubs in a match.
+    /// Deterministically derives all three playable outfield strips (Home, Change, and Third) for a club
+    /// so pre-match kit pickers can preview exact swatches and patterns before launch.
+    /// </summary>
+    public static ClubKitOptions DeriveClubKitOptions(
+        int clubId,
+        string name,
+        KitRgb primary,
+        KitRgb secondary)
+    {
+        ClubKitRecipe home = DeriveRecipe(clubId, name, primary, secondary, isChangeStrip: false);
+        ClubKitRecipe change = DeriveRecipe(clubId, name, primary: secondary, secondary: primary, isChangeStrip: true);
+        ClubKitRecipe third = BuildThirdStrip(clubId, name, primary, secondary, referenceLuminance: primary.RelativeLuminance());
+        return new ClubKitOptions(home, change, third);
+    }
+
+    /// <summary>
+    /// Resolves outfield and goalkeeper kits for both clubs in a match, supporting Auto clash resolution
+    /// as well as single-side or dual-side manual strip overrides.
     /// </summary>
     public static MatchKitAssignment ResolveMatchKits(
         int homeClubId,
@@ -252,57 +284,38 @@ public static class ClubKitGenerator
         int awayClubId,
         string awayName,
         KitRgb awayPrimary,
-        KitRgb awaySecondary)
+        KitRgb awaySecondary,
+        KitSelectionMode homeChoice = KitSelectionMode.Auto,
+        KitSelectionMode awayChoice = KitSelectionMode.Auto)
     {
-        ClubKitRecipe homeOutfield = DeriveRecipe(homeClubId, homeName, homePrimary, homeSecondary);
-        ClubKitRecipe awayOutfield = DeriveRecipe(awayClubId, awayName, awayPrimary, awaySecondary);
+        ClubKitOptions homeOptions = DeriveClubKitOptions(homeClubId, homeName, homePrimary, homeSecondary);
+        ClubKitOptions awayOptions = DeriveClubKitOptions(awayClubId, awayName, awayPrimary, awaySecondary);
 
-        if (AreOutfieldKitsClashing(homeOutfield, awayOutfield))
+        ClubKitRecipe homeOutfield;
+        ClubKitRecipe awayOutfield;
+
+        if (homeChoice == KitSelectionMode.Auto && awayChoice == KitSelectionMode.Auto)
         {
-            // Step 1: Try away club's Change Strip (swap Secondary -> Primary, Primary -> Secondary).
-            ClubKitRecipe changeStrip = DeriveRecipe(
-                awayClubId,
-                awayName,
-                primary: awaySecondary,
-                secondary: awayPrimary,
-                isChangeStrip: true);
-
-            if (!AreOutfieldKitsClashing(homeOutfield, changeStrip))
-            {
-                awayOutfield = changeStrip;
-            }
-            else
-            {
-                // Step 2: Deterministic Third Strip (crisp white or deep charcoal) retaining club primary as accent.
-                KitRgb thirdBase = homeOutfield.JerseyPrimary.RelativeLuminance() < 0.35f
-                    ? ThirdWhite
-                    : ThirdCharcoal;
-                KitRgb thirdAccent = thirdBase.ContrastRatio(awayPrimary) >= 1.8f
-                    ? awayPrimary
-                    : EnsureTrimContrast(thirdBase, awaySecondary, 2.4f);
-
-                ClubKitRecipe thirdRaw = DeriveRecipe(
-                    awayClubId,
-                    awayName,
-                    primary: thirdBase,
-                    secondary: thirdAccent,
-                    isChangeStrip: true);
-
-                // Keep third strips clean (Solid, DiagonalSash, ChestBand, or YokeAndSleeves) so the
-                // base contrast against the home strip dominates the silhouette.
-                KitPattern thirdPattern = thirdRaw.Pattern switch
-                {
-                    KitPattern.Solid or KitPattern.DiagonalSash or KitPattern.ChestBand or KitPattern.YokeAndSleeves
-                        => thirdRaw.Pattern,
-                    _ => KitPattern.DiagonalSash
-                };
-
-                awayOutfield = thirdRaw with
-                {
-                    Pattern = thirdPattern,
-                    UsesBackPanel = PatternNeedsBackPanel(thirdPattern)
-                };
-            }
+            homeOutfield = homeOptions.Home;
+            awayOutfield = ResolveAutoStripAgainst(
+                awayOptions, homeOutfield, awayClubId, awayName, awayPrimary, awaySecondary);
+        }
+        else if (homeChoice != KitSelectionMode.Auto && awayChoice == KitSelectionMode.Auto)
+        {
+            homeOutfield = SelectStripOption(homeOptions, homeChoice);
+            awayOutfield = ResolveAutoStripAgainst(
+                awayOptions, homeOutfield, awayClubId, awayName, awayPrimary, awaySecondary);
+        }
+        else if (homeChoice == KitSelectionMode.Auto && awayChoice != KitSelectionMode.Auto)
+        {
+            awayOutfield = SelectStripOption(awayOptions, awayChoice);
+            homeOutfield = ResolveAutoStripAgainst(
+                homeOptions, awayOutfield, homeClubId, homeName, homePrimary, homeSecondary);
+        }
+        else
+        {
+            homeOutfield = SelectStripOption(homeOptions, homeChoice);
+            awayOutfield = SelectStripOption(awayOptions, awayChoice);
         }
 
         ClubKitRecipe homeGk = SelectGoalkeeperKit(
@@ -324,6 +337,86 @@ public static class ClubKitGenerator
         return new MatchKitAssignment(homeOutfield, awayOutfield, homeGk, awayGk);
     }
 
+    private static ClubKitRecipe SelectStripOption(ClubKitOptions options, KitSelectionMode mode) => mode switch
+    {
+        KitSelectionMode.Change => options.Change,
+        KitSelectionMode.Third => options.Third,
+        _ => options.Home,
+    };
+
+    private static ClubKitRecipe ResolveAutoStripAgainst(
+        ClubKitOptions candidate,
+        ClubKitRecipe opponent,
+        int clubId,
+        string name,
+        KitRgb primary,
+        KitRgb secondary)
+    {
+        if (!AreOutfieldKitsClashing(opponent, candidate.Home))
+            return candidate.Home;
+
+        if (!AreOutfieldKitsClashing(opponent, candidate.Change))
+            return candidate.Change;
+
+        // Try the club's deterministic third strip oriented against the opponent's luminance first.
+        float oppLum = opponent.JerseyPrimary.RelativeLuminance();
+        ClubKitRecipe third = BuildThirdStrip(clubId, name, primary, secondary, referenceLuminance: oppLum);
+        if (!AreOutfieldKitsClashing(opponent, third))
+            return third;
+
+        // Flip base polarity (white <-> charcoal) if the first third strip still clashed.
+        ClubKitRecipe altThird = BuildThirdStrip(
+            clubId, name, primary, secondary, referenceLuminance: oppLum < 0.35f ? 0.85f : 0.05f);
+        if (!AreOutfieldKitsClashing(opponent, altThird))
+            return altThird;
+
+        // Guaranteed high-contrast solid fallback against opponent primary & secondary.
+        KitRgb fallbackBase = oppLum < 0.35f ? ThirdWhite : ThirdCharcoal;
+        KitRgb fallbackAccent = fallbackBase.ContrastRatio(primary) >= 2.2f
+            ? primary
+            : (fallbackBase == ThirdWhite ? Charcoal : OffWhite);
+        return DeriveRecipe(clubId, name, primary: fallbackBase, secondary: fallbackAccent, isChangeStrip: true) with
+        {
+            Pattern = KitPattern.Solid,
+            UsesBackPanel = false
+        };
+    }
+
+    private static ClubKitRecipe BuildThirdStrip(
+        int clubId,
+        string name,
+        KitRgb primary,
+        KitRgb secondary,
+        float referenceLuminance)
+    {
+        KitRgb thirdBase = referenceLuminance < 0.35f ? ThirdWhite : ThirdCharcoal;
+        KitRgb thirdAccent = thirdBase.ContrastRatio(primary) >= 1.8f
+            ? primary
+            : EnsureTrimContrast(thirdBase, secondary, 2.4f);
+
+        ClubKitRecipe thirdRaw = DeriveRecipe(
+            clubId,
+            name,
+            primary: thirdBase,
+            secondary: thirdAccent,
+            isChangeStrip: true);
+
+        // Keep third strips clean (Solid, DiagonalSash, ChestBand, or YokeAndSleeves) so the
+        // base contrast against the opponent strip dominates the silhouette.
+        KitPattern thirdPattern = thirdRaw.Pattern switch
+        {
+            KitPattern.Solid or KitPattern.DiagonalSash or KitPattern.ChestBand or KitPattern.YokeAndSleeves
+                => thirdRaw.Pattern,
+            _ => KitPattern.DiagonalSash
+        };
+
+        return thirdRaw with
+        {
+            Pattern = thirdPattern,
+            UsesBackPanel = PatternNeedsBackPanel(thirdPattern)
+        };
+    }
+
     /// <summary>Default generic HOME vs AWAY kit assignment (used by Free Training and generic fixtures).</summary>
     public static MatchKitAssignment Generic() => ResolveMatchKits(
         homeClubId: -1,
@@ -336,26 +429,69 @@ public static class ClubKitGenerator
         awaySecondary: new KitRgb(235, 240, 246));
 
     /// <summary>
+    /// Returns true if a jersey colour falls inside the chromatic green family (yellow-green through teal-green)
+    /// that competes with grass turf from broadcast camera height.
+    /// </summary>
+    public static bool IsGreenFamily(KitRgb color)
+    {
+        color.ToHueSaturation(out float hue, out float sat);
+        return sat >= 0.20f && hue >= 75f && hue <= 168f;
+    }
+
+    /// <summary>
     /// Returns true if two outfield kits are visually too close to tell apart cleanly from broadcast height.
-    /// Uses both WCAG luminance contrast and perceptual hue/colour separation so identical/same-family colours
-    /// clash while distinct hues like royal blue vs crimson red stay in their primary strips.
+    /// Rejects dual-green matchups regardless of luminance, tightens same-hue-family separation, and
+    /// checks inverted primary/secondary conflicts on high-coverage patterned kits.
     /// </summary>
     public static bool AreOutfieldKitsClashing(ClubKitRecipe home, ClubKitRecipe away)
     {
-        float contrast = home.JerseyPrimary.ContrastRatio(away.JerseyPrimary);
-        float perceptual = KitRgb.PerceptualDistance01(home.JerseyPrimary, away.JerseyPrimary);
+        if (AreJerseyColorsClashing(home.JerseyPrimary, away.JerseyPrimary))
+            return true;
+
+        // High-coverage patterns (stripes, hoops, halves) present both primary and secondary at ~50/50 coverage,
+        // so green/white stripes vs white/green stripes visually collide even when primaries differ.
+        bool homeHighCov = IsHighCoveragePattern(home.Pattern);
+        bool awayHighCov = IsHighCoveragePattern(away.Pattern);
+        if (homeHighCov && awayHighCov)
+        {
+            if (AreJerseyColorsClashing(home.JerseyPrimary, away.JerseySecondary) &&
+                AreJerseyColorsClashing(home.JerseySecondary, away.JerseyPrimary))
+            {
+                return true;
+            }
+        }
+        else if (homeHighCov && IsGreenFamily(home.JerseySecondary) && IsGreenFamily(away.JerseyPrimary))
+        {
+            return true;
+        }
+        else if (awayHighCov && IsGreenFamily(away.JerseySecondary) && IsGreenFamily(home.JerseyPrimary))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool AreJerseyColorsClashing(KitRgb a, KitRgb b)
+    {
+        // Never allow two green-family strips onto green turf simultaneously, regardless of luminance ratio.
+        if (IsGreenFamily(a) && IsGreenFamily(b))
+            return true;
+
+        float contrast = a.ContrastRatio(b);
+        float perceptual = KitRgb.PerceptualDistance01(a, b);
 
         if (perceptual < 0.26f && contrast < MinOutfieldContrast)
             return true;
 
-        home.JerseyPrimary.ToHueSaturation(out _, out float satH);
-        away.JerseyPrimary.ToHueSaturation(out _, out float satA);
-        bool bothChromatic = satH >= 0.25f && satA >= 0.25f;
+        a.ToHueSaturation(out _, out float satA);
+        b.ToHueSaturation(out _, out float satB);
+        bool bothChromatic = satA >= 0.25f && satB >= 0.25f;
 
         if (bothChromatic)
         {
-            float hueDist = KitRgb.HueDistanceDegrees(home.JerseyPrimary, away.JerseyPrimary);
-            if (hueDist < 42f && contrast < 3.0f)
+            float hueDist = KitRgb.HueDistanceDegrees(a, b);
+            if (hueDist < 52f && contrast < 4.5f)
                 return true;
 
             return perceptual < 0.32f && contrast < MinOutfieldContrast;
@@ -363,6 +499,12 @@ public static class ClubKitGenerator
 
         return contrast < MinOutfieldContrast;
     }
+
+    private static bool IsHighCoveragePattern(KitPattern pattern) => pattern is
+        KitPattern.VerticalStripes3 or
+        KitPattern.VerticalStripes5 or
+        KitPattern.HorizontalHoops or
+        KitPattern.VerticalHalves;
 
     private static bool PatternNeedsBackPanel(KitPattern pattern) => pattern is
         KitPattern.VerticalStripes3 or

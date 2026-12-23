@@ -116,9 +116,17 @@ public sealed partial class FootballerExecutionSystem
                         ? MathF.Sign(incomingDir.Y)
                         : (ball.Position.Z >= player.Position.Z ? 1f : -1f);
                     Vector2 parryDir = SimMath.SafeNormalize(outward * 0.85f + new Vector2(0f, sideSign * 1.15f), outward);
+                    // Phase 2 (ai97): bounded seeded Gaussian angular jitter (±13°) and speed variance (±12%),
+                    // while preserving outward X direction away from own goal (F02 own-goal safety).
+                    float parryJitterRad = Math.Clamp(rng.NextGaussian(0f, 6.5f), -13f, 13f) * (MathF.PI / 180f);
+                    Vector2 jitteredParry = RotateVector2(parryDir, parryJitterRad);
+                    if (Vector2.Dot(jitteredParry, outward) > 0.15f)
+                        parryDir = SimMath.SafeNormalize(jitteredParry, parryDir);
 
-                    float parrySpeed = Math.Clamp(shotSpeed * 0.45f, 6.0f, 12.0f);
-                    ball.Velocity = new Vector3(parryDir.X * parrySpeed, 1.4f, parryDir.Y * parrySpeed);
+                    float parrySpeedScale = Math.Clamp(1.0f + rng.NextGaussian(0f, 0.06f), 0.88f, 1.12f);
+                    float parrySpeed = Math.Clamp(shotSpeed * 0.45f * parrySpeedScale, 5.5f, 13.0f);
+                    float parryY = Math.Clamp(1.4f + rng.NextRange(-0.25f, 0.35f), 0.9f, 2.2f);
+                    ball.Velocity = new Vector3(parryDir.X * parrySpeed, parryY, parryDir.Y * parrySpeed);
                     // Controlled rolling spin matching the new direction; incoming spin is discarded.
                     ball.AngularVelocity = new Vector3(parryDir.Y * 6f, 0f, -parryDir.X * 6f);
 

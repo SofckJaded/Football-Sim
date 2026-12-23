@@ -177,18 +177,19 @@ public sealed class HumanControlReader
         bool throughHeld = (throughKeyAllowed && Held(throughKey)) ||
                            (hasPad && pad.IsHeld(GamepadAction.ThroughPass, padId));
 
-        // Cross and Tackle share the gamepad X button by default: X crosses while the player has
-        // the ball and tackles while they do not.
+        // Cross and Tackle share the gamepad X button by default: X crosses on the ball,
+        // calls for a lofted pass when a teammate has possession, and tackles when out of possession.
         bool hasBallAtFeet = human.HasBallAtFeet;
+        bool canCrossOrCallLofted = hasBallAtFeet || human.TeamHasPossession;
         bool crossHeld = Held(bindings.Get(ControlAction.Cross)) ||
-                         (hasPad && pad.IsHeld(GamepadAction.Cross, padId) && hasBallAtFeet);
+                         (hasPad && pad.IsHeld(GamepadAction.Cross, padId) && canCrossOrCallLofted);
 
         bool shootHeld = Held(bindings.Get(ControlAction.Shoot)) ||
                          Godot.Input.IsMouseButtonPressed(MouseButton.Right) ||
                          (hasPad && pad.IsHeld(GamepadAction.Shoot, padId));
 
         bool tackleHeld = Held(bindings.Get(ControlAction.Tackle)) ||
-                          (hasPad && pad.IsHeld(GamepadAction.Tackle, padId) && !hasBallAtFeet);
+                          (hasPad && pad.IsHeld(GamepadAction.Tackle, padId) && !canCrossOrCallLofted);
 
         if (!passHeld) _suppressPassUntilRelease = false;
         if (!shootHeld) _suppressShootUntilRelease = false;

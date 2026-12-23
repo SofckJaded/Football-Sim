@@ -34,6 +34,9 @@ public sealed class MatchPauseContext
     public Action? OnSimToFullTime { get; init; }
     public Action? OnReturnToCareerHub { get; init; }
     public Action? OnResetDrill { get; init; }
+    public Action? OnRequestSubOut { get; init; }
+    public bool CanRequestSubOut { get; init; }
+    public string? RequestSubOutDisabledReason { get; init; }
 }
 
 /// <summary>
@@ -389,6 +392,30 @@ public partial class MatchPauseOverlay : Control
                 break;
 
             case PauseMode.CareerMatch:
+                if (_context.CanRequestSubOut && _context.OnRequestSubOut is not null)
+                {
+                    AddActionButton("Request Sub Out", "sub-arrows", () => OpenConfirm(
+                        "Request Substitution",
+                        "Ask the manager to substitute you off at the next stoppage?",
+                        "Request Sub Out",
+                        isDestructive: false,
+                        onConfirm: () =>
+                        {
+                            Action? requestSub = _context?.OnRequestSubOut;
+                            CloseSilent();
+                            requestSub?.Invoke();
+                        }));
+                }
+                else if (!string.IsNullOrEmpty(_context.RequestSubOutDisabledReason))
+                {
+                    Button disabledSubBtn = AddActionButton(
+                        _context.RequestSubOutDisabledReason,
+                        "sub-arrows",
+                        static () => { });
+                    disabledSubBtn.Disabled = true;
+                    disabledSubBtn.FocusMode = FocusModeEnum.None;
+                }
+
                 if (_context.OnSimToFullTime is not null)
                 {
                     AddActionButton("Sim to Full Time", "play", () => OpenConfirm(

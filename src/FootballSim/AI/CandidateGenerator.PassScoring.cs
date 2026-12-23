@@ -58,6 +58,12 @@ public sealed partial class CandidateGenerator
             ? 2.0f
             : (underHeavyPressure ? EmergencyMinPassDistanceMeters : MinPassDistanceMeters);
         bool withinRange = rawDistance >= minPassDistance && rawDistance <= MaxPassDistanceMeters;
+        if (!withinRange && isHumanCaller &&
+            _communication!.HumanCallKind == HumanPassCallKind.Lofted &&
+            rawDistance >= minPassDistance && rawDistance <= MaxAerialPassDistanceMeters)
+        {
+            withinRange = true;
+        }
         if (!withinRange && !isHumanCaller &&
             obs.SelfRole != TacticalRole.Goalkeeper &&
             rawDistance > MaxPassDistanceMeters && rawDistance <= MaxAerialPassDistanceMeters)
@@ -943,7 +949,8 @@ public sealed partial class CandidateGenerator
         in FootballerObservation obs,
         in PerceivedEntity mate,
         Vector2 ballXZ,
-        Vector2 targetXZ)
+        Vector2 targetXZ,
+        bool humanCaller = false)
     {
         float distance = Vector2.Distance(ballXZ, targetXZ);
         if (distance > MaxAerialPassDistanceMeters + 4f) return false;
@@ -954,7 +961,7 @@ public sealed partial class CandidateGenerator
             obs, mate, targetXZ, RaisedPassProfile.Lofted, lane);
         if (!terms.Feasible) return false;
 
-        if (terms.CompletionProbability01 < MinViableDeliveryCompletion01)
+        if (!humanCaller && terms.CompletionProbability01 < MinViableDeliveryCompletion01)
         {
             Reject(mate.PlayerId, RejectionLowCompletion);
             return false;
@@ -962,7 +969,7 @@ public sealed partial class CandidateGenerator
 
         // ai81: prevent long lofted balls aimed near a touchline/byline from bouncing straight out of play
         // before the receiver can bring them down (measured in live audit: 33–40 m diagonals skipping out).
-        if (distance >= 24f)
+        if (!humanCaller && distance >= 24f)
         {
             float postBounceDist = RaisedPassModel.Default.DistanceAtTime(
                 RaisedPassProfile.Lofted, terms.Power01, terms.FlightTimeSeconds + 0.55f);
@@ -987,10 +994,12 @@ public sealed partial class CandidateGenerator
                                                  MathF.Abs(targetXZ.Y - ballXZ.Y) >= 15f &&
                                                  nearestOppDist > 3.5f &&
                                                  HasOpenForwardCarryCorridor(obs, selfXZ);
-        float switchPref = unforcedLongDiagonalWithOpenCarry
+        float switchPref = !humanCaller && unforcedLongDiagonalWithOpenCarry
             ? -0.25f
             : ApplySwitchPreferences(obs, mate, terms.LandingXZ, terms.CompletionProbability01);
         float preference = PassPreference(obs, forwardMeters, effectiveLoftLane) + switchPref;
+        if (humanCaller)
+            preference += HumanCallPassBonus;
         ValueTerms valueTerms = new(
             terms.CompletionProbability01, reception.Value, loss, preference);
         float score = valueTerms.Value;

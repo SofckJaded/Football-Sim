@@ -1,6 +1,7 @@
 ﻿using System;
 using Godot;
 using FootballSim;
+using FootballSim.Presentation;
 using FootballSim.Training;
 using FootballSim.World.Bridge;
 using FootballSim.World.Career;
@@ -36,6 +37,12 @@ public static class GameSession
     /// generic balanced HOME/AWAY quick match.
     /// </summary>
     public static QuickMatchTeamSetup? PendingQuickMatchTeams { get; set; }
+
+    /// <summary>Pre-match kit selection mode for the Home side (defaults to Auto clash resolution).</summary>
+    public static KitSelectionMode PendingHomeKitMode { get; set; } = KitSelectionMode.Auto;
+
+    /// <summary>Pre-match kit selection mode for the Away side (defaults to Auto clash resolution).</summary>
+    public static KitSelectionMode PendingAwayKitMode { get; set; } = KitSelectionMode.Auto;
 
     public static string PendingDrillId { get; set; } = FreeTrainingDrill.DrillId;
 
@@ -77,6 +84,8 @@ public static class GameSession
     {
         ActiveCareer = null;
         PendingCareerMatch = null;
+        PendingHomeKitMode = KitSelectionMode.Auto;
+        PendingAwayKitMode = KitSelectionMode.Auto;
         LastCareerMatchSummary = string.Empty;
         LastCareerAdvanceEvent = null;
     }
@@ -137,6 +146,8 @@ public static class GameSession
         {
             PendingCareerMatch = null;
             PendingQuickMatchTeams = null;
+            PendingHomeKitMode = KitSelectionMode.Auto;
+            PendingAwayKitMode = KitSelectionMode.Auto;
             PendingMatch = new MatchSetupOptions
             {
                 HumanPlayerId = MatchPositions.DefaultPlayerId,

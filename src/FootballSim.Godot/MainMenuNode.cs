@@ -1569,6 +1569,8 @@ public partial class MainMenuNode : Control
     {
         GameSession.PendingCareerMatch = null;
         GameSession.PendingQuickMatchTeams = null;
+        GameSession.PendingHomeKitMode = FootballSim.Presentation.KitSelectionMode.Auto;
+        GameSession.PendingAwayKitMode = FootballSim.Presentation.KitSelectionMode.Auto;
         GameSession.PendingScenarioKey = DebugScenarios.OneTwoTightSpaceKey;
         GameSession.PendingScenarioVariant = 0;
         GetTree().ChangeSceneToFile(GameSession.MatchScene);

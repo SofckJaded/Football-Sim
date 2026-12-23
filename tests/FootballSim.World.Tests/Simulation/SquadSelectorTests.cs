@@ -307,15 +307,192 @@ public sealed class SquadSelectorTests
         Assert.Equal(club.ManagerTrustOf(player.Id), breakdown.ManagerTrust01);
 
         float expected =
-            0.50f * breakdown.RoleSuitability01 +
-            0.18f * breakdown.Form01 +
-            0.14f * breakdown.Condition01 +
-            0.10f * breakdown.Sharpness01 +
+            0.46f * breakdown.RoleSuitability01 +
+            0.24f * breakdown.Form01 +
+            0.13f * breakdown.Condition01 +
+            0.09f * breakdown.Sharpness01 +
             0.08f * breakdown.ManagerTrust01;
         Assert.True(
             MathF.Abs(breakdown.Total - expected) < 1e-4f,
             $"Total {breakdown.Total} should equal the documented weighted formula {expected}");
         Assert.Equal(breakdown.Total, SquadSelector.SelectionScore(player, role, club));
+    }
+
+    [Theory]
+    [InlineData(FormationKind.FourFourTwo)]
+    [InlineData(FormationKind.FourThreeThree)]
+    public void Select_PlacesEliteNaturalStrikerAtStriker_NeverAtCentralMidfield(FormationKind formation)
+    {
+        WorldState world = TestWorld.Create();
+        WorldClub club = TestWorld.CreateClub(world, clubNumber: 1, tier: 2, seedBase: 21_000UL, formation: formation);
+
+        WorldPlayer? striker = null;
+        foreach (PlayerId id in club.Squad)
+        {
+            WorldPlayer candidate = world.Player(id);
+            if (candidate.PrimaryPosition == PlayerPosition.ST)
+            {
+                striker = candidate;
+                break;
+            }
+        }
+
+        Assert.NotNull(striker);
+        MakeElite(striker!);
+        striker!.Form.Record(new MatchAppearance(1, 1, 90, 9.2f));
+        striker.Form.Record(new MatchAppearance(1, 2, 90, 8.9f));
+        striker.Form.Record(new MatchAppearance(1, 3, 90, 9.0f));
+        club.SetManagerTrust(striker.Id, 1.0f);
+
+        SelectedLineup lineup = SquadSelector.Select(world, club);
+        IReadOnlyList<PlayerPosition> positions = Formations.StartingPositions(lineup.Formation);
+
+        int assignedSlot = -1;
+        for (int i = 0; i < lineup.StartingXI.Count; i++)
+        {
+            if (lineup.StartingXI[i] == striker.Id)
+            {
+                assignedSlot = i;
+                break;
+            }
+        }
+
+        Assert.True(assignedSlot >= 0, "Elite natural striker must start in the XI.");
+        Assert.Equal(PlayerPosition.ST, positions[assignedSlot]);
+    }
+
+    [Fact]
+    public void Select_StrikerOnlyFlexesIntoAdjacentAttackingRole_NeverCentralMidfield()
+    {
+        WorldState world = TestWorld.Create();
+        WorldClub club = TestWorld.CreateClub(
+            world, clubNumber: 1, tier: 2, seedBase: 22_000UL, formation: FormationKind.FourThreeThree);
+
+        var strikers = new List<WorldPlayer>();
+        foreach (PlayerId id in club.Squad)
+        {
+            WorldPlayer p = world.Player(id);
+            if (p.PrimaryPosition == PlayerPosition.ST) strikers.Add(p);
+            if (p.PrimaryPosition is PlayerPosition.LW or PlayerPosition.RW) MakeLimited(p);
+        }
+
+        Assert.True(strikers.Count >= 2);
+        MakeElite(strikers[0]);
+        strikers[0].Form.Record(new MatchAppearance(1, 1, 90, 9.5f));
+        club.SetManagerTrust(strikers[0].Id, 1.0f);
+
+        // Make the second striker strong as well, with zero CM familiarity.
+        foreach (AttributeId id in AttributeMetadata.All)
+        {
+            float target = id == AttributeId.Goalkeeping ? 10f : 86f;
+            strikers[1].Attributes.SetCeiling(id, MathF.Max(target, 20f));
+            strikers[1].Attributes.SetCurrent(id, target);
+        }
+        strikers[1].Condition01 = 1f;
+        strikers[1].MatchSharpness01 = 1f;
+        strikers[1].Form.Record(new MatchAppearance(1, 1, 90, 8.2f));
+        club.SetManagerTrust(strikers[1].Id, 0.9f);
+
+        SelectedLineup lineup = SquadSelector.Select(world, club);
+        IReadOnlyList<PlayerPosition> positions = Formations.StartingPositions(lineup.Formation);
+
+        for (int i = 0; i < lineup.StartingXI.Count; i++)
+        {
+            if (lineup.StartingXI[i] == strikers[1].Id)
+            {
+                PlayerPosition assignedPos = positions[i];
+                Assert.True(
+                    assignedPos is PlayerPosition.ST or PlayerPosition.CF or PlayerPosition.LW or PlayerPosition.RW,
+                    $"Second striker should only flex into ST/CF/LW/RW, not {assignedPos}.");
+            }
+        }
+    }
+
+    [Fact]
+    public void Select_HigherFormStrikerWinsStartingStrikerSlot_OverComparableTeammate()
+    {
+        WorldState world = TestWorld.Create();
+        WorldClub club = TestWorld.CreateClub(
+            world, clubNumber: 1, tier: 2, seedBase: 23_000UL, formation: FormationKind.FourThreeThree);
+
+        var strikers = new List<WorldPlayer>();
+        foreach (PlayerId id in club.Squad)
+        {
+            WorldPlayer p = world.Player(id);
+            if (p.PrimaryPosition == PlayerPosition.ST) strikers.Add(p);
+        }
+
+        Assert.True(strikers.Count >= 2);
+        WorldPlayer hotStriker = strikers[1];
+        WorldPlayer coldStriker = strikers[0];
+
+        // Equalize attributes, condition, sharpness, and manager trust across all strikers,
+        // and limit other strikers so only hotStriker and coldStriker compete for the single ST slot.
+        for (int idx = 2; idx < strikers.Count; idx++) MakeLimited(strikers[idx]);
+
+        foreach (AttributeId id in AttributeMetadata.All)
+        {
+            float target = id == AttributeId.Goalkeeping ? 10f : 78f;
+            hotStriker.Attributes.SetCeiling(id, MathF.Max(target, 20f));
+            hotStriker.Attributes.SetCurrent(id, target);
+            coldStriker.Attributes.SetCeiling(id, MathF.Max(target, 20f));
+            coldStriker.Attributes.SetCurrent(id, target);
+        }
+
+        hotStriker.Condition01 = 0.95f;
+        hotStriker.MatchSharpness01 = 0.95f;
+        coldStriker.Condition01 = 0.95f;
+        coldStriker.MatchSharpness01 = 0.95f;
+        club.SetManagerTrust(hotStriker.Id, 0.70f);
+        club.SetManagerTrust(coldStriker.Id, 0.70f);
+
+        for (int m = 1; m <= 4; m++)
+        {
+            hotStriker.Form.Record(new MatchAppearance(1, m, 90, 8.6f));
+            coldStriker.Form.Record(new MatchAppearance(1, m, 90, 5.7f));
+        }
+
+        SelectedLineup lineup = SquadSelector.Select(world, club);
+        IReadOnlyList<PlayerPosition> positions = Formations.StartingPositions(lineup.Formation);
+
+        int stSlot = -1;
+        for (int i = 0; i < positions.Count; i++)
+        {
+            if (positions[i] == PlayerPosition.ST)
+            {
+                stSlot = i;
+                break;
+            }
+        }
+
+        Assert.True(stSlot >= 0);
+        Assert.Equal(hotStriker.Id, lineup.StartingXI[stSlot]);
+    }
+
+    [Fact]
+    public void FamiliarityFactor_AppliesSteepNonAdjacentPenalty_AndKeepsAdjacentSmooth()
+    {
+        WorldState world = TestWorld.Create();
+        WorldClub club = TestWorld.CreateClub(world, clubNumber: 1, tier: 2, seedBase: 24_000UL);
+
+        WorldPlayer? striker = null;
+        foreach (PlayerId id in club.Squad)
+        {
+            WorldPlayer p = world.Player(id);
+            if (p.PrimaryPosition == PlayerPosition.ST)
+            {
+                striker = p;
+                break;
+            }
+        }
+
+        Assert.NotNull(striker);
+        Assert.Equal(1.00f, IdentityEvaluator.FamiliarityFactor(striker!, PlayerPosition.ST), 4);
+        Assert.True(IdentityEvaluator.FamiliarityFactor(striker!, PlayerPosition.LW) >= 0.78f);
+        Assert.True(IdentityEvaluator.FamiliarityFactor(striker!, PlayerPosition.CF) >= 0.78f);
+        Assert.True(IdentityEvaluator.FamiliarityFactor(striker!, PlayerPosition.CM) < 0.50f);
+        Assert.True(IdentityEvaluator.FamiliarityFactor(striker!, PlayerPosition.CB) < 0.50f);
+        Assert.Equal(0.05f, IdentityEvaluator.FamiliarityFactor(striker!, PlayerPosition.GK), 4);
     }
 
     // =============================================================================================

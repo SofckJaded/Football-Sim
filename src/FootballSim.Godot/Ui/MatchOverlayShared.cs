@@ -4,6 +4,7 @@ using FootballSim;
 using FootballSim.Core;
 using FootballSim.GodotClient.Ui.Widgets;
 using FootballSim.Locomotion;
+using FootballSim.Presentation;
 using FootballSim.Rules;
 using FootballSim.World.Bridge;
 using FootballSim.World.Simulation;
@@ -27,7 +28,9 @@ public sealed record MatchClubIdentity(
     Color AwayPrimary,
     Color AwaySecondary,
     IReadOnlyDictionary<int, string>? PlayerSurnames,
-    string ModeBadge)
+    string ModeBadge,
+    KitSelectionMode HomeKitMode = KitSelectionMode.Auto,
+    KitSelectionMode AwayKitMode = KitSelectionMode.Auto)
 {
     /// <summary>Generic HOME vs AWAY identity used when no world club setup is active.</summary>
     public static MatchClubIdentity Generic(string modeBadge = "QUICK MATCH") => new(

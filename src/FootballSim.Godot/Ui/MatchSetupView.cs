@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using FootballSim;
 using FootballSim.GodotClient.Ui.Widgets;
+using FootballSim.Presentation;
 using Godot;
 
 namespace FootballSim.GodotClient.Ui;
@@ -26,6 +27,10 @@ public partial class MatchSetupView : VBoxContainer
         public required CycleSelector DivisionSelector { get; init; }
         public required CycleSelector ClubSelector { get; init; }
         public required Button BrowseButton { get; init; }
+        public required CycleSelector KitSelector { get; init; }
+        public required ColorRect KitSwatchPrimary { get; init; }
+        public required ColorRect KitSwatchSecondary { get; init; }
+        public required Label KitPreviewLabel { get; init; }
         public required Label TacticalPill { get; init; }
         public required StatBar CohesionBar { get; init; }
     }
@@ -38,6 +43,7 @@ public partial class MatchSetupView : VBoxContainer
     private ClubSidePanel _awayPanel = null!;
     private Button _swapButton = null!;
     private Button _randomButton = null!;
+    private Label _kitClashWarning = null!;
     private PositionZonePreview _positionPreview = null!;
     private CycleSelector _positionSelector = null!;
     private CycleSelector _halfLengthSelector = null!;
@@ -70,6 +76,14 @@ public partial class MatchSetupView : VBoxContainer
     /// <summary>Selected Away world club id, or <see cref="QuickMatchWorld.GenericClubId"/>.</summary>
     public int AwayClubId => _awayClubId;
 
+    /// <summary>Selected Home pre-match kit mode.</summary>
+    public KitSelectionMode HomeKitMode =>
+        _homePanel.KitSelector.SelectedItem?.Value is KitSelectionMode m ? m : KitSelectionMode.Auto;
+
+    /// <summary>Selected Away pre-match kit mode.</summary>
+    public KitSelectionMode AwayKitMode =>
+        _awayPanel.KitSelector.SelectedItem?.Value is KitSelectionMode m ? m : KitSelectionMode.Auto;
+
     /// <summary>Selected position index in <see cref="MatchPositions.All"/>.</summary>
     public int SelectedPositionIndex => Math.Clamp(_positionSelector.SelectedIndex, 0, MatchPositions.All.Count - 1);
 
@@ -88,9 +102,11 @@ public partial class MatchSetupView : VBoxContainer
     internal CycleSelector HomeDivisionSelector => _homePanel.DivisionSelector;
     internal CycleSelector HomeClubSelector => _homePanel.ClubSelector;
     internal Button HomeBrowseButton => _homePanel.BrowseButton;
+    internal CycleSelector HomeKitSelector => _homePanel.KitSelector;
     internal CycleSelector AwayDivisionSelector => _awayPanel.DivisionSelector;
     internal CycleSelector AwayClubSelector => _awayPanel.ClubSelector;
     internal Button AwayBrowseButton => _awayPanel.BrowseButton;
+    internal CycleSelector AwayKitSelector => _awayPanel.KitSelector;
     internal Button SwapSidesButton => _swapButton;
     internal Button RandomizeButton => _randomButton;
     internal CycleSelector PositionSelector => _positionSelector;
@@ -113,6 +129,7 @@ public partial class MatchSetupView : VBoxContainer
         BuildLayout();
         ApplySideSelection(_homePanel, _homeClubId, syncSelectors: true);
         ApplySideSelection(_awayPanel, _awayClubId, syncSelectors: true);
+        RefreshKitPreviews();
         UpdatePositionPreview();
         EmitClubTints();
     }
@@ -144,6 +161,7 @@ public partial class MatchSetupView : VBoxContainer
     {
         _homeClubId = _worldReady ? NormalizeClubId(clubId) : QuickMatchWorld.GenericClubId;
         ApplySideSelection(_homePanel, _homeClubId, syncSelectors: true);
+        RefreshKitPreviews();
         UpdatePositionPreview();
         EmitClubTints();
     }
@@ -153,6 +171,7 @@ public partial class MatchSetupView : VBoxContainer
     {
         _awayClubId = _worldReady ? NormalizeClubId(clubId) : QuickMatchWorld.GenericClubId;
         ApplySideSelection(_awayPanel, _awayClubId, syncSelectors: true);
+        RefreshKitPreviews();
         EmitClubTints();
     }
 
@@ -160,8 +179,13 @@ public partial class MatchSetupView : VBoxContainer
     public void SwapSides()
     {
         (_homeClubId, _awayClubId) = (_awayClubId, _homeClubId);
+        int homeKitIdx = _homePanel.KitSelector.SelectedIndex;
+        int awayKitIdx = _awayPanel.KitSelector.SelectedIndex;
+        _homePanel.KitSelector.Select(awayKitIdx, notify: false);
+        _awayPanel.KitSelector.Select(homeKitIdx, notify: false);
         ApplySideSelection(_homePanel, _homeClubId, syncSelectors: true);
         ApplySideSelection(_awayPanel, _awayClubId, syncSelectors: true);
+        RefreshKitPreviews();
         UpdatePositionPreview();
         EmitClubTints();
     }
@@ -178,8 +202,11 @@ public partial class MatchSetupView : VBoxContainer
 
         _homeClubId = all[homeIdx].ClubId;
         _awayClubId = all[awayIdx].ClubId;
+        _homePanel.KitSelector.Select(0, notify: false);
+        _awayPanel.KitSelector.Select(0, notify: false);
         ApplySideSelection(_homePanel, _homeClubId, syncSelectors: true);
         ApplySideSelection(_awayPanel, _awayClubId, syncSelectors: true);
+        RefreshKitPreviews();
         UpdatePositionPreview();
         EmitClubTints();
     }
@@ -434,6 +461,63 @@ public partial class MatchSetupView : VBoxContainer
         UiTheme.ApplySecondaryButton(browseBtn);
         stack.AddChild(browseBtn);
 
+        // Pre-match Kit Selection row (Auto / Home / Change / Third) + live colour swatch preview.
+        var kitRow = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        kitRow.AddThemeConstantOverride("separation", 8);
+        stack.AddChild(kitRow);
+
+        var kitSelector = new CycleSelector
+        {
+            Caption = "Kit",
+            CustomMinimumSize = new Vector2(0f, 38f),
+            SizeFlagsHorizontal = SizeFlags.ExpandFill
+        };
+        PopulateKitSelector(kitSelector);
+        kitRow.AddChild(kitSelector);
+
+        var swatchBox = new VBoxContainer
+        {
+            CustomMinimumSize = new Vector2(84f, 38f),
+            SizeFlagsVertical = SizeFlags.ShrinkCenter,
+            Alignment = BoxContainer.AlignmentMode.Center
+        };
+        swatchBox.AddThemeConstantOverride("separation", 3);
+        kitRow.AddChild(swatchBox);
+
+        var swatchStrip = new HBoxContainer
+        {
+            CustomMinimumSize = new Vector2(84f, 16f),
+            SizeFlagsHorizontal = SizeFlags.ExpandFill
+        };
+        swatchStrip.AddThemeConstantOverride("separation", 2);
+        swatchBox.AddChild(swatchStrip);
+
+        var kitSwatchPrimary = new ColorRect
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill,
+            CustomMinimumSize = new Vector2(40f, 16f)
+        };
+        var kitSwatchSecondary = new ColorRect
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill,
+            CustomMinimumSize = new Vector2(24f, 16f)
+        };
+        swatchStrip.AddChild(kitSwatchPrimary);
+        swatchStrip.AddChild(kitSwatchSecondary);
+
+        var kitPreviewLabel = new Label
+        {
+            Text = "AUTO",
+            HorizontalAlignment = HorizontalAlignment.Center,
+            ClipText = true
+        };
+        kitPreviewLabel.AddThemeFontOverride("font", UiTheme.BodyMedium);
+        kitPreviewLabel.AddThemeFontSizeOverride("font_size", 10);
+        kitPreviewLabel.AddThemeColorOverride("font_color", UiPalette.TextSecondary);
+        swatchBox.AddChild(kitPreviewLabel);
+
         var panel = new ClubSidePanel
         {
             IsHome = isHome,
@@ -446,6 +530,10 @@ public partial class MatchSetupView : VBoxContainer
             DivisionSelector = divisionSelector,
             ClubSelector = clubSelector,
             BrowseButton = browseBtn,
+            KitSelector = kitSelector,
+            KitSwatchPrimary = kitSwatchPrimary,
+            KitSwatchSecondary = kitSwatchSecondary,
+            KitPreviewLabel = kitPreviewLabel,
             TacticalPill = tacticalPill,
             CohesionBar = cohesionBar
         };
@@ -454,6 +542,7 @@ public partial class MatchSetupView : VBoxContainer
         clubSelector.SelectedIndexChanged += _ => OnClubSelectorChanged(panel);
         clubSelector.PickerRequested += () => RequestClubBrowser(panel);
         browseBtn.Pressed += () => RequestClubBrowser(panel);
+        kitSelector.SelectedIndexChanged += _ => RefreshKitPreviews();
 
         return panel;
     }
@@ -516,6 +605,17 @@ public partial class MatchSetupView : VBoxContainer
         UiTheme.ApplySecondaryButton(_randomButton);
         _randomButton.Pressed += RandomizeMatchup;
         col.AddChild(_randomButton);
+
+        _kitClashWarning = new Label
+        {
+            Text = "KIT CLASH",
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Visible = false
+        };
+        _kitClashWarning.AddThemeFontOverride("font", UiTheme.BodySemiBold);
+        _kitClashWarning.AddThemeFontSizeOverride("font_size", 11);
+        _kitClashWarning.AddThemeColorOverride("font_color", UiPalette.SemanticWarn);
+        col.AddChild(_kitClashWarning);
 
         return col;
     }
@@ -664,11 +764,18 @@ public partial class MatchSetupView : VBoxContainer
             _randomButton.FocusNeighborTop = _randomButton.GetPathTo(_swapButton);
             _randomButton.FocusNeighborBottom = _randomButton.GetPathTo(_positionSelector);
 
-            _homePanel.BrowseButton.FocusNeighborBottom = _homePanel.BrowseButton.GetPathTo(_positionSelector);
-            _awayPanel.BrowseButton.FocusNeighborBottom = _awayPanel.BrowseButton.GetPathTo(_halfLengthSelector);
+            _homePanel.BrowseButton.FocusNeighborBottom = _homePanel.BrowseButton.GetPathTo(_homePanel.KitSelector);
+            _homePanel.KitSelector.FocusNeighborTop = _homePanel.KitSelector.GetPathTo(_homePanel.BrowseButton);
+            _homePanel.KitSelector.FocusNeighborRight = _homePanel.KitSelector.GetPathTo(_randomButton);
+            _homePanel.KitSelector.FocusNeighborBottom = _homePanel.KitSelector.GetPathTo(_positionSelector);
 
-            _positionSelector.FocusNeighborTop = _positionSelector.GetPathTo(_homePanel.BrowseButton);
-            _halfLengthSelector.FocusNeighborTop = _halfLengthSelector.GetPathTo(_awayPanel.BrowseButton);
+            _awayPanel.BrowseButton.FocusNeighborBottom = _awayPanel.BrowseButton.GetPathTo(_awayPanel.KitSelector);
+            _awayPanel.KitSelector.FocusNeighborTop = _awayPanel.KitSelector.GetPathTo(_awayPanel.BrowseButton);
+            _awayPanel.KitSelector.FocusNeighborLeft = _awayPanel.KitSelector.GetPathTo(_randomButton);
+            _awayPanel.KitSelector.FocusNeighborBottom = _awayPanel.KitSelector.GetPathTo(_halfLengthSelector);
+
+            _positionSelector.FocusNeighborTop = _positionSelector.GetPathTo(_homePanel.KitSelector);
+            _halfLengthSelector.FocusNeighborTop = _halfLengthSelector.GetPathTo(_awayPanel.KitSelector);
         }
 
         Control bottomRuleControl = _debugSelector ?? _halfLengthSelector;
@@ -765,6 +872,7 @@ public partial class MatchSetupView : VBoxContainer
         else _awayClubId = newClubId;
 
         ApplySideSelection(panel, newClubId, syncSelectors: true);
+        RefreshKitPreviews();
         if (panel.IsHome) UpdatePositionPreview();
         EmitClubTints();
     }
@@ -778,9 +886,58 @@ public partial class MatchSetupView : VBoxContainer
         else _awayClubId = clubId;
 
         ApplySideSelection(panel, clubId, syncSelectors: false);
+        RefreshKitPreviews();
         if (panel.IsHome) UpdatePositionPreview();
         EmitClubTints();
     }
+
+    private static void PopulateKitSelector(CycleSelector selector)
+    {
+        selector.SetItems(new[]
+        {
+            new CycleOption("Auto", KitSelectionMode.Auto),
+            new CycleOption("Home", KitSelectionMode.Home),
+            new CycleOption("Change", KitSelectionMode.Change),
+            new CycleOption("Third", KitSelectionMode.Third),
+        }, 0);
+    }
+
+    private void RefreshKitPreviews()
+    {
+        QuickMatchSideSummary home = QuickMatchWorld.GetSideSummary(_homeClubId, isHome: true);
+        QuickMatchSideSummary away = QuickMatchWorld.GetSideSummary(_awayClubId, isHome: false);
+
+        MatchKitAssignment resolved = ClubKitGenerator.ResolveMatchKits(
+            homeClubId: home.IsGeneric ? -1 : home.ClubId,
+            homeName: home.Name,
+            homePrimary: new KitRgb(home.PrimaryColor.R, home.PrimaryColor.G, home.PrimaryColor.B),
+            homeSecondary: new KitRgb(home.SecondaryColor.R, home.SecondaryColor.G, home.SecondaryColor.B),
+            awayClubId: away.IsGeneric ? -2 : away.ClubId,
+            awayName: away.Name,
+            awayPrimary: new KitRgb(away.PrimaryColor.R, away.PrimaryColor.G, away.PrimaryColor.B),
+            awaySecondary: new KitRgb(away.SecondaryColor.R, away.SecondaryColor.G, away.SecondaryColor.B),
+            homeChoice: HomeKitMode,
+            awayChoice: AwayKitMode);
+
+        ApplyKitPreview(_homePanel, resolved.HomeOutfield, HomeKitMode);
+        ApplyKitPreview(_awayPanel, resolved.AwayOutfield, AwayKitMode);
+
+        _kitClashWarning.Visible = ClubKitGenerator.AreOutfieldKitsClashing(
+            resolved.HomeOutfield,
+            resolved.AwayOutfield);
+    }
+
+    private static void ApplyKitPreview(ClubSidePanel panel, ClubKitRecipe recipe, KitSelectionMode mode)
+    {
+        panel.KitSwatchPrimary.Color = ToGodotColor(recipe.JerseyPrimary);
+        panel.KitSwatchSecondary.Color = ToGodotColor(recipe.JerseySecondary);
+        string resolvedTag = mode == KitSelectionMode.Auto
+            ? (recipe.IsChangeStrip ? "AUTO · ALT" : "AUTO · HOME")
+            : mode.ToString().ToUpperInvariant();
+        panel.KitPreviewLabel.Text = resolvedTag;
+    }
+
+    private static Color ToGodotColor(KitRgb c) => new(c.R / 255f, c.G / 255f, c.B / 255f);
 
     private void RequestClubBrowser(ClubSidePanel panel)
     {

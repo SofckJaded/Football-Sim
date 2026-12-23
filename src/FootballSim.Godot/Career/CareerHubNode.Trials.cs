@@ -176,6 +176,8 @@ public partial class CareerHubNode
         {
             WorldMatchSetup setup = _session.PrepareHumanTrialMatchSetup(TrialMatchHalfSeconds);
             GameSession.PendingCareerMatch = setup;
+            GameSession.PendingHomeKitMode = FootballSim.Presentation.KitSelectionMode.Auto;
+            GameSession.PendingAwayKitMode = FootballSim.Presentation.KitSelectionMode.Auto;
             GetTree().ChangeSceneToFile(GameSession.MatchScene);
         }
         catch (InvalidOperationException exception)

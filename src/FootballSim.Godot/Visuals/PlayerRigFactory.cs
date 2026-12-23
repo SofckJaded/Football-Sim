@@ -230,7 +230,9 @@ public sealed class PlayerRigFactory
             awayClubId: awayIsGeneric ? -2 : identity.AwayClubId,
             awayName: identity.AwayName,
             awayPrimary: KitTextureBaker.FromGodotColor(identity.AwayPrimary),
-            awaySecondary: KitTextureBaker.FromGodotColor(identity.AwaySecondary));
+            awaySecondary: KitTextureBaker.FromGodotColor(identity.AwaySecondary),
+            homeChoice: identity.HomeKitMode,
+            awayChoice: identity.AwayKitMode);
 
         Image? homeCrestImage = LoadCrestImage(
             homeIsGeneric, isAway: false,

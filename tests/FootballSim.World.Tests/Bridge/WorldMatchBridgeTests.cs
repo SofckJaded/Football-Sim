@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using FootballSim;
@@ -404,6 +404,67 @@ public sealed class WorldMatchBridgeTests
         Assert.Equal(home.SecondaryColor, trial.HomeSecondaryColor);
         Assert.Equal(home.SecondaryColor, trial.AwayPrimaryColor);
         Assert.Equal(home.PrimaryColor, trial.AwaySecondaryColor);
+    }
+
+    [Fact]
+    public void PrepareMatch_PreservesSelectedStrikerOnEngineStrikerShirt()
+    {
+        WorldState world = CreateWorld();
+        WorldFixture fixture = FirstLeagueFixture(world);
+        WorldClub home = world.Clubs[fixture.HomeClubId];
+
+        WorldPlayer? striker = null;
+        foreach (PlayerId id in home.Squad)
+        {
+            WorldPlayer candidate = world.Players[id];
+            if (candidate.PrimaryPosition == PlayerPosition.ST)
+            {
+                striker = candidate;
+                break;
+            }
+        }
+
+        Assert.NotNull(striker);
+        WorldPlayer bestStriker = striker!;
+        foreach (AttributeId attr in AttributeMetadata.All)
+        {
+            float target = attr == AttributeId.Goalkeeping ? 10f : 96f;
+            bestStriker.Attributes.SetCeiling(attr, MathF.Max(target, 20f));
+            bestStriker.Attributes.SetCurrent(attr, target);
+        }
+        bestStriker.Condition01 = 1f;
+        bestStriker.MatchSharpness01 = 1f;
+        bestStriker.Form.Record(new MatchAppearance(1, 1, 90, 9.1f));
+        home.SetManagerTrust(bestStriker.Id, 1.0f);
+
+        SelectedLineup homeLineup = SquadSelector.Select(world, home);
+        IReadOnlyList<PlayerPosition> homePositions = Formations.StartingPositions(homeLineup.Formation);
+
+        int selectedSlot = -1;
+        for (int i = 0; i < homeLineup.StartingXI.Count; i++)
+        {
+            if (homeLineup.StartingXI[i] == bestStriker.Id)
+            {
+                selectedSlot = i;
+                break;
+            }
+        }
+
+        Assert.True(selectedSlot >= 0);
+        Assert.Equal(PlayerPosition.ST, homePositions[selectedSlot]);
+
+        WorldMatchSetup setup = WorldMatchBridge.PrepareMatch(
+            world, fixture, homeLineup, SquadSelector.Select(world, world.Clubs[fixture.AwayClubId]),
+            humanPlayerId: bestStriker.Id, halfDurationSeconds: ShortHalfSeconds);
+
+        // Engine shirt #9 (index 8) is the Striker shirt in TeamTacticalCoordinator.
+        Assert.Equal(bestStriker.Id, setup.HomeShirtPlayers[8]);
+        Assert.Equal(TacticalRole.Striker, setup.Config.HomeLineup![8].Role);
+        Assert.Equal(9, setup.HumanEnginePlayerId);
+
+        WorldClubMatchSide clubSide = WorldMatchBridge.PrepareClubSide(world, home.Id);
+        Assert.Equal(bestStriker.Id, clubSide.ShirtPlayers[8]);
+        Assert.Equal(TacticalRole.Striker, clubSide.Lineup[8].Role);
     }
 
     private static WorldState CreateWorld(ulong seed = 20261127UL)

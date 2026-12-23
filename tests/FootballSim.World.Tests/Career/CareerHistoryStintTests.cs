@@ -167,17 +167,40 @@ public sealed class CareerHistoryStintTests
             StartingPosition = PlayerPosition.CB
         });
 
-        // Advance to first human matchday and commit a 1-0 clean-sheet win with 90 mins.
-        CareerAdvanceResult matchday = CareerTestHarness.AdvanceUntil(
-            session, ev => ev.Kind == CareerEventKind.HumanMatchday, CareerTestHarness.ResponsePolicy.StayPut);
-        Assert.Equal(CareerEventKind.HumanMatchday, matchday.Kind);
+        // Advance to a single-fixture human matchday where the human is in the matchday squad
+        // (skipping double-fixture League+Cup weeks whose second fixture would quick-sim alongside
+        // the committed live report) and commit a 1-0 clean-sheet win with 90 mins.
+        CareerMatchContext ctx;
+        while (true)
+        {
+            CareerAdvanceResult matchday = CareerTestHarness.AdvanceUntil(
+                session, ev => ev.Kind == CareerEventKind.HumanMatchday, CareerTestHarness.ResponsePolicy.StayPut);
+            Assert.Equal(CareerEventKind.HumanMatchday, matchday.Kind);
 
-        CareerMatchContext ctx = session.PrepareHumanLiveMatch();
+            bool singleFixtureWeek = session.HumanFixturesThisWeek().Count == 1;
+            CareerMatchContext candidate = session.PrepareHumanLiveMatch();
+            bool inSquad =
+                Contains(candidate.HomeLineup.StartingXI, session.HumanPlayerId) ||
+                Contains(candidate.HomeLineup.Bench, session.HumanPlayerId) ||
+                Contains(candidate.AwayLineup.StartingXI, session.HumanPlayerId) ||
+                Contains(candidate.AwayLineup.Bench, session.HumanPlayerId);
+            if (singleFixtureWeek && inSquad)
+            {
+                ctx = candidate;
+                break;
+            }
+
+            session.DiscardLiveMatch();
+            session.ResolveHumanMatchViaQuickSim();
+        }
+
+        int cleanSheetsBefore = session.HumanPlayer.CurrentSeason.CleanSheets;
+        int shotsOnTargetBefore = session.HumanPlayer.CurrentSeason.ShotsOnTarget;
         bool humanIsHome = ctx.HomeClubId == session.HumanPlayer.ClubId;
         LiveMatchReport cleanSheetReport = BuildCustomReport(
             ctx,
             session.HumanPlayerId,
-            homeGoals: humanIsHome ? 1 : 0,
+            homeGoals: ctx.Competition == CompetitionKind.Cup ? (humanIsHome ? 1 : 0) : (humanIsHome ? 1 : 0),
             awayGoals: humanIsHome ? 0 : 1,
             humanMinutes: 90,
             humanShots: 2,
@@ -187,13 +210,13 @@ public sealed class CareerHistoryStintTests
         session.AdvanceToNextEventOrMatchday();
 
         CareerStintRecord liveAfterCleanSheet = session.CurrentStintSnapshot();
-        Assert.Equal(1, session.HumanPlayer.CurrentSeason.CleanSheets);
-        Assert.Equal(1, liveAfterCleanSheet.CleanSheets);
-        Assert.Equal(1, session.HumanPlayer.CurrentSeason.ShotsOnTarget);
-        Assert.Equal(1, liveAfterCleanSheet.ShotsOnTarget);
+        Assert.Equal(cleanSheetsBefore + 1, session.HumanPlayer.CurrentSeason.CleanSheets);
+        Assert.Equal(cleanSheetsBefore + 1, liveAfterCleanSheet.CleanSheets);
+        Assert.Equal(shotsOnTargetBefore + 1, session.HumanPlayer.CurrentSeason.ShotsOnTarget);
+        Assert.Equal(shotsOnTargetBefore + 1, liveAfterCleanSheet.ShotsOnTarget);
 
-        // Next matchday where the human is in the matchday squad: 0 goals conceded for human side,
-        // but human only plays 45 mins -> no clean sheet.
+        // Next single-fixture matchday where the human is in the matchday squad: 0 goals conceded
+        // for human side, but human only plays 45 mins -> no clean sheet.
         CareerMatchContext ctx2;
         while (true)
         {
@@ -201,30 +224,24 @@ public sealed class CareerHistoryStintTests
                 session, ev => ev.Kind == CareerEventKind.HumanMatchday, CareerTestHarness.ResponsePolicy.StayPut);
             Assert.Equal(CareerEventKind.HumanMatchday, nextMatchday.Kind);
 
+            bool singleFixtureWeek = session.HumanFixturesThisWeek().Count == 1;
             CareerMatchContext candidate = session.PrepareHumanLiveMatch();
             bool inSquad =
                 Contains(candidate.HomeLineup.StartingXI, session.HumanPlayerId) ||
                 Contains(candidate.HomeLineup.Bench, session.HumanPlayerId) ||
                 Contains(candidate.AwayLineup.StartingXI, session.HumanPlayerId) ||
                 Contains(candidate.AwayLineup.Bench, session.HumanPlayerId);
-            if (inSquad)
+            if (singleFixtureWeek && inSquad)
             {
                 ctx2 = candidate;
                 break;
             }
 
-            // Not selected this matchday: commit a normal 0-0 / quick-simmed report and advance.
-            LiveMatchReport unused = BuildCustomReport(
-                candidate,
-                session.HumanPlayerId,
-                homeGoals: candidate.Competition == CompetitionKind.Cup ? 1 : 0,
-                awayGoals: 0,
-                humanMinutes: 0,
-                humanShots: 0,
-                humanShotsOnTarget: 0);
-            session.CommitHumanLiveMatchResult(unused);
-            session.AdvanceToNextEventOrMatchday();
+            session.DiscardLiveMatch();
+            session.ResolveHumanMatchViaQuickSim();
         }
+        int cleanSheetsBeforeCameo = session.HumanPlayer.CurrentSeason.CleanSheets;
+        int shotsOnTargetBeforeCameo = session.HumanPlayer.CurrentSeason.ShotsOnTarget;
         bool humanIsHome2 = ctx2.HomeClubId == session.HumanPlayer.ClubId;
         LiveMatchReport shortCameoReport = BuildCustomReport(
             ctx2,
@@ -239,10 +256,10 @@ public sealed class CareerHistoryStintTests
         session.AdvanceToNextEventOrMatchday();
 
         CareerStintRecord liveAfterCameo = session.CurrentStintSnapshot();
-        Assert.Equal(1, session.HumanPlayer.CurrentSeason.CleanSheets);
-        Assert.Equal(1, liveAfterCameo.CleanSheets);
-        Assert.Equal(3, session.HumanPlayer.CurrentSeason.ShotsOnTarget);
-        Assert.Equal(3, liveAfterCameo.ShotsOnTarget);
+        Assert.Equal(cleanSheetsBeforeCameo, session.HumanPlayer.CurrentSeason.CleanSheets);
+        Assert.Equal(cleanSheetsBeforeCameo, liveAfterCameo.CleanSheets);
+        Assert.Equal(shotsOnTargetBeforeCameo + 2, session.HumanPlayer.CurrentSeason.ShotsOnTarget);
+        Assert.Equal(shotsOnTargetBeforeCameo + 2, liveAfterCameo.ShotsOnTarget);
     }
 
     [Fact]

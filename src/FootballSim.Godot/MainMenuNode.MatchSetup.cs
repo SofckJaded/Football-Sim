@@ -121,6 +121,8 @@ public partial class MainMenuNode
         GameSession.PendingScenarioKey = null;
         GameSession.PendingCareerMatch = null;
         GameSession.PendingQuickMatchTeams = _matchSetupView.BuildTeamSetup();
+        GameSession.PendingHomeKitMode = _matchSetupView.HomeKitMode;
+        GameSession.PendingAwayKitMode = _matchSetupView.AwayKitMode;
         GameSession.PendingMatch = GameSettings.BuildMatchSetup();
 
         GetTree().ChangeSceneToFile(GameSession.MatchScene);

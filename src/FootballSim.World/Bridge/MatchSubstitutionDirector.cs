@@ -33,6 +33,9 @@ public sealed class MatchSubstitutionDirector
     private readonly Dictionary<int, PlayerId> _engineIdToWorldId = new();
     private int _nextWindowIndex;
 
+    /// <summary>True once a substitution for the human player has been queued on the engine.</summary>
+    public bool IsHumanSubOutQueued { get; private set; }
+
     public MatchSubstitutionDirector(WorldState world, WorldMatchSetup setup)
     {
         _world = world ?? throw new ArgumentNullException(nameof(world));
@@ -85,6 +88,202 @@ public sealed class MatchSubstitutionDirector
         return Math.Clamp((engine.Rules.MatchClockSeconds / fullDurationSeconds) * 90f, 0f, 95f);
     }
 
+    /// <summary>
+    /// Checks whether the human player can currently request to be substituted off at the next stoppage.
+    /// </summary>
+    public bool CanRequestHumanSubOut(MatchSimulationEngine engine, out string? disabledReason)
+    {
+        ArgumentNullException.ThrowIfNull(engine);
+
+        if (_setup.IsTrialMatch)
+        {
+            disabledReason = "Unavailable in Trial Matches";
+            return false;
+        }
+
+        if (engine.Rules.Phase == MatchPhase.FullTime)
+        {
+            disabledReason = "Match Ended";
+            return false;
+        }
+
+        if (IsHumanSubOutQueued)
+        {
+            disabledReason = "Sub Queued (Next Stoppage)";
+            return false;
+        }
+
+        FootballerState? human = FindActiveHumanPlayer(engine);
+        if (human is null)
+        {
+            disabledReason = "Not On Pitch";
+            return false;
+        }
+
+        if (human.Role == TacticalRole.Goalkeeper)
+        {
+            disabledReason = "Goalkeeper Cannot Sub Out";
+            return false;
+        }
+
+        TeamId humanTeam = human.Team;
+        HashSet<int> replacedShirts = humanTeam == TeamId.Home
+            ? _pendingOrReplacedHomeShirts
+            : _pendingOrReplacedAwayShirts;
+
+        if (replacedShirts.Contains(human.ShirtNumber))
+        {
+            disabledReason = "Sub Queued (Next Stoppage)";
+            return false;
+        }
+
+        int usedOrPending = Math.Max(engine.SubstitutionsUsed(humanTeam), replacedShirts.Count);
+        if (usedOrPending >= MatchSimulationEngine.MaxSubstitutionsPerTeam)
+        {
+            disabledReason = "No Substitutions Remaining";
+            return false;
+        }
+
+        if (!HasUnusedOutfieldBenchPlayer(humanTeam))
+        {
+            disabledReason = "No Outfield Substitutes Available";
+            return false;
+        }
+
+        disabledReason = null;
+        return true;
+    }
+
+    /// <summary>
+    /// Queues an immediate substitution for the active human player on the next dead-ball stoppage.
+    /// </summary>
+    public bool TryRequestHumanSubOut(MatchSimulationEngine engine, out string statusMessage)
+    {
+        ArgumentNullException.ThrowIfNull(engine);
+
+        if (!CanRequestHumanSubOut(engine, out string? disabledReason))
+        {
+            statusMessage = disabledReason ?? "Cannot request substitution.";
+            return false;
+        }
+
+        FootballerState? human = FindActiveHumanPlayer(engine);
+        if (human is null)
+        {
+            statusMessage = "Not On Pitch";
+            return false;
+        }
+
+        TeamId humanTeam = human.Team;
+        IReadOnlyList<PlayerId> benchPlayers = humanTeam == TeamId.Home ? _setup.HomeBenchPlayers : _setup.AwayBenchPlayers;
+        IReadOnlyList<MatchPlayerSpec> benchSpecs = humanTeam == TeamId.Home ? _setup.HomeBenchSpecs : _setup.AwayBenchSpecs;
+        bool[] benchUsed = humanTeam == TeamId.Home ? _homeBenchUsed : _awayBenchUsed;
+        HashSet<int> replacedShirts = humanTeam == TeamId.Home ? _pendingOrReplacedHomeShirts : _pendingOrReplacedAwayShirts;
+
+        ClubId clubId = humanTeam == TeamId.Home ? _setup.HomeClubId : _setup.AwayClubId;
+        if (!_world.Clubs.TryGet(clubId, out WorldClub? club) || club is null)
+        {
+            statusMessage = "Club Data Unavailable";
+            return false;
+        }
+
+        int canonicalMinute = (int)MathF.Floor(CanonicalMinuteOf(engine));
+        int bestBenchIdx = PickBenchReplacement(
+            club,
+            benchPlayers,
+            benchUsed,
+            human.Role,
+            canonicalMinute,
+            chasingAttackSwap: false,
+            subOutUrgency: 1.0f);
+
+        // Relaxed fallback: if every remaining outfield bench player had fit < 0.30f, still honor
+        // the user's explicit request by picking the highest-fit unused outfield substitute.
+        if (bestBenchIdx < 0)
+        {
+            bestBenchIdx = PickFallbackOutfieldBenchReplacement(club, benchPlayers, benchSpecs.Count, benchUsed, human.Role);
+        }
+
+        if (bestBenchIdx < 0 || bestBenchIdx >= benchSpecs.Count)
+        {
+            statusMessage = "No Outfield Substitutes Available";
+            return false;
+        }
+
+        if (!engine.QueueSubstitution(humanTeam, human.ShirtNumber, benchSpecs[bestBenchIdx]))
+        {
+            statusMessage = "No Substitutions Remaining";
+            return false;
+        }
+
+        benchUsed[bestBenchIdx] = true;
+        replacedShirts.Add(human.ShirtNumber);
+        IsHumanSubOutQueued = true;
+        statusMessage = "SUB REQUESTED — NEXT STOPPAGE";
+        return true;
+    }
+
+    private static FootballerState? FindActiveHumanPlayer(MatchSimulationEngine engine)
+    {
+        if (engine.ActiveHumanPlayerId is not int humanId) return null;
+        IReadOnlyList<FootballerState> players = engine.Players;
+        for (int i = 0; i < players.Count; i++)
+        {
+            FootballerState p = players[i];
+            if (p.Id == humanId && p.IsActiveOnPitch) return p;
+        }
+        return null;
+    }
+
+    private bool HasUnusedOutfieldBenchPlayer(TeamId team)
+    {
+        IReadOnlyList<PlayerId> benchPlayers = team == TeamId.Home ? _setup.HomeBenchPlayers : _setup.AwayBenchPlayers;
+        IReadOnlyList<MatchPlayerSpec> benchSpecs = team == TeamId.Home ? _setup.HomeBenchSpecs : _setup.AwayBenchSpecs;
+        bool[] benchUsed = team == TeamId.Home ? _homeBenchUsed : _awayBenchUsed;
+        int limit = Math.Min(benchPlayers.Count, benchSpecs.Count);
+
+        for (int i = 0; i < limit; i++)
+        {
+            if (benchUsed[i]) continue;
+            if (!_world.Players.TryGet(benchPlayers[i], out WorldPlayer? candidate) || candidate is null) continue;
+            if (candidate.PrimaryPosition == PlayerPosition.GK) continue;
+            return true;
+        }
+
+        return false;
+    }
+
+    private int PickFallbackOutfieldBenchReplacement(
+        WorldClub club,
+        IReadOnlyList<PlayerId> benchPlayers,
+        int specCount,
+        bool[] benchUsed,
+        TacticalRole outgoingRole)
+    {
+        PlayerPosition targetPos = DefaultPositionForRole(outgoingRole);
+        int limit = Math.Min(benchPlayers.Count, specCount);
+        int bestIdx = -1;
+        float bestScore = float.NegativeInfinity;
+
+        for (int i = 0; i < limit; i++)
+        {
+            if (benchUsed[i]) continue;
+            if (!_world.Players.TryGet(benchPlayers[i], out WorldPlayer? candidate) || candidate is null) continue;
+            if (candidate.PrimaryPosition == PlayerPosition.GK) continue;
+
+            float fit = PositionFitScore(candidate, outgoingRole, targetPos);
+            float selection = SquadSelector.SelectionScore(candidate, targetPos, club);
+            float score = fit * 0.65f + selection * 0.35f;
+            if (score > bestScore)
+            {
+                bestScore = score;
+                bestIdx = i;
+            }
+        }
+
+        return bestIdx;
+    }
+
     private void EvaluateTeam(MatchSimulationEngine engine, TeamId team, int canonicalMinute)
     {
         IReadOnlyList<PlayerId> benchPlayers = team == TeamId.Home ? _setup.HomeBenchPlayers : _setup.AwayBenchPlayers;
@@ -94,7 +293,7 @@ public sealed class MatchSubstitutionDirector
 
         if (benchPlayers.Count == 0 || benchSpecs.Count == 0) return;
 
-        int subsAlready = engine.SubstitutionsUsed(team);
+        int subsAlready = Math.Max(engine.SubstitutionsUsed(team), replacedShirts.Count);
         if (subsAlready >= MatchSimulationEngine.MaxSubstitutionsPerTeam) return;
 
         ClubId clubId = team == TeamId.Home ? _setup.HomeClubId : _setup.AwayClubId;
@@ -158,6 +357,10 @@ public sealed class MatchSubstitutionDirector
             {
                 benchUsed[bestBenchIdx] = true;
                 replacedShirts.Add(bestOutgoing.ShirtNumber);
+                if (engine.ActiveHumanPlayerId == bestOutgoing.Id)
+                {
+                    IsHumanSubOutQueued = true;
+                }
                 queuedThisWindow++;
             }
             else

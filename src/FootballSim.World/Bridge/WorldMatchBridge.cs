@@ -234,16 +234,15 @@ public static class WorldMatchBridge
         TeamTacticalProfile homeProfile = ManagerProfileOf(world, home);
         TeamTacticalProfile awayProfile = ManagerProfileOf(world, away);
 
-        PlayerId[] homeShirts = AssignShirts(world, homeLineup.StartingXI);
-        PlayerId[] awayShirts = AssignShirts(world, awayLineup.StartingXI);
+        PlayerId[] homeShirts = AssignShirts(world, homeLineup);
+        PlayerId[] awayShirts = AssignShirts(world, awayLineup);
 
         var homeSpecs = new MatchPlayerSpec[PlayersPerTeam];
         var awaySpecs = new MatchPlayerSpec[PlayersPerTeam];
         for (int shirt = 1; shirt <= PlayersPerTeam; shirt++)
         {
-            TacticalRole role = FormationRoleOf(shirt);
-            homeSpecs[shirt - 1] = BuildSpec(world, homeShirts[shirt - 1], role);
-            awaySpecs[shirt - 1] = BuildSpec(world, awayShirts[shirt - 1], role);
+            homeSpecs[shirt - 1] = BuildSpec(world, homeShirts[shirt - 1], ResolveShirtRole(homeLineup, homeShirts[shirt - 1], shirt));
+            awaySpecs[shirt - 1] = BuildSpec(world, awayShirts[shirt - 1], ResolveShirtRole(awayLineup, awayShirts[shirt - 1], shirt));
         }
 
         PlayerId[] homeBench = CopyPlayers(homeLineup.Bench);
@@ -381,11 +380,11 @@ public static class WorldMatchBridge
                 $"Club '{club.Name}' selected {selected.StartingXI.Count} starters; expected {PlayersPerTeam}.");
         }
 
-        PlayerId[] shirts = AssignShirts(world, selected.StartingXI);
+        PlayerId[] shirts = AssignShirts(world, selected);
         var specs = new MatchPlayerSpec[PlayersPerTeam];
         for (int shirt = 1; shirt <= PlayersPerTeam; shirt++)
         {
-            specs[shirt - 1] = BuildSpec(world, shirts[shirt - 1], FormationRoleOf(shirt));
+            specs[shirt - 1] = BuildSpec(world, shirts[shirt - 1], ResolveShirtRole(selected, shirts[shirt - 1], shirt));
         }
 
         return new WorldClubMatchSide
@@ -529,7 +528,7 @@ public static class WorldMatchBridge
 
         // Home side: club's best XI with the human triallist placed in the shirt closest to PrimaryPosition.
         SelectedLineup clubLineup = SquadSelector.Select(world, club);
-        PlayerId[] homeShirts = AssignShirts(world, clubLineup.StartingXI);
+        PlayerId[] homeShirts = AssignShirts(world, clubLineup);
 
         int humanShirtIndex = PreferredShirtIndexForPosition(human.PrimaryPosition);
         // Ensure we don't duplicate the human if somehow already in the club's squad.
@@ -776,6 +775,25 @@ public static class WorldMatchBridge
     public static TacticalRole FormationRoleOf(int shirtNumber) =>
         FootballSim.Tactics.TeamTacticalCoordinator.GetFormationRoleAndSlot(shirtNumber, PlayersPerTeam).Role;
 
+    private static TacticalRole ResolveShirtRole(SelectedLineup lineup, PlayerId playerId, int shirtNumber)
+    {
+        TacticalRole defaultRole = FormationRoleOf(shirtNumber);
+        if (lineup.Formation == FormationKind.FourFourTwo && defaultRole == TacticalRole.CentralMidfielder)
+        {
+            IReadOnlyList<PlayerPosition> selectedPositions = Formations.StartingPositions(lineup.Formation);
+            for (int i = 0; i < lineup.StartingXI.Count && i < selectedPositions.Count; i++)
+            {
+                if (lineup.StartingXI[i] == playerId &&
+                    selectedPositions[i] is PlayerPosition.ST or PlayerPosition.CF)
+                {
+                    return TacticalRole.Striker;
+                }
+            }
+        }
+
+        return defaultRole;
+    }
+
     // ---------------------------------------------------------------------------------------------
     // Lineup assignment.
     // ---------------------------------------------------------------------------------------------
@@ -785,6 +803,82 @@ public static class WorldMatchBridge
     /// each later shirt takes the best remaining player for that engine role (ties by lower player id).
     /// Deterministic and total, because a squad always has eleven players and each is used once.
     /// </summary>
+    /// <summary>
+    /// Maps a <see cref="SelectedLineup"/> onto engine formation shirts (1..11), preserving each
+    /// player's selected formation slot (<see cref="Formations.StartingPositions"/>) directly onto the
+    /// matching engine shirt (<see cref="FormationPositionOf"/>) and using optimal bipartite matching
+    /// only to absorb any formation-shape delta (such as 4-4-2's second striker against the 11-shirt
+    /// engine template).
+    /// </summary>
+    internal static PlayerId[] AssignShirts(WorldState world, SelectedLineup lineup)
+    {
+        IReadOnlyList<PlayerId> startingXI = lineup.StartingXI;
+        int count = startingXI.Count;
+        if (count != PlayersPerTeam)
+        {
+            return AssignShirts(world, startingXI);
+        }
+
+        IReadOnlyList<PlayerPosition> selectedPositions = Formations.StartingPositions(lineup.Formation);
+        var assigned = new PlayerId[count];
+
+        // Slot 0 is always the goalkeeper chosen by SquadSelector; preserve it on shirt #1 directly.
+        assigned[0] = startingXI[0];
+
+        int outfieldCount = count - 1;
+        var cost = new double[outfieldCount, outfieldCount];
+        for (int r = 0; r < outfieldCount; r++)
+        {
+            PlayerPosition shirtPos = FormationPositionOf(r + 2);
+            WorldRole shirtRole = PositionGraph.ToWorldRole(shirtPos);
+
+            for (int c = 0; c < outfieldCount; c++)
+            {
+                PlayerPosition selectedPos = selectedPositions[c + 1];
+                WorldPlayer player = world.Players[startingXI[c + 1]];
+
+                double affinity = ComputeShirtAffinity(selectedPos, shirtPos, shirtRole);
+                double suitability = IdentityEvaluator.Suitability(player, shirtPos) * 0.1;
+
+                // SquadSelector orders identical-position slots (e.g., two STs in 4-4-2) by
+                // descending SelectionScore; reward earlier selected slots on exact-position shirts
+                // so the primary striker always claims shirt #9.
+                double slotPriority = selectedPos == shirtPos ? (outfieldCount - c) * 1.5 : 0.0;
+                double idTieBreak = player.Id.Value * 1e-11;
+
+                cost[r, c] = -(affinity + suitability + slotPriority) + idTieBreak;
+            }
+        }
+
+        int[] assignment = SquadSelector.SolveMinCostAssignment(cost, outfieldCount, outfieldCount);
+        for (int r = 0; r < outfieldCount; r++)
+        {
+            assigned[r + 1] = startingXI[assignment[r] + 1];
+        }
+
+        return assigned;
+    }
+
+    private static double ComputeShirtAffinity(
+        PlayerPosition selectedPos, PlayerPosition shirtPos, WorldRole shirtRole)
+    {
+        if (selectedPos == shirtPos) return 200.0;
+
+        bool sameRole = PositionGraph.ToWorldRole(selectedPos) == shirtRole;
+        bool adjacent = PositionGraph.CanRetrain(selectedPos, shirtPos);
+        if (sameRole && adjacent) return 160.0;
+        if (sameRole) return 140.0;
+        if (adjacent) return 120.0;
+
+        // Allow a 1-line shift (e.g. second striker into attacking CM) over a deep 2-line shift (ST -> CDM/CB).
+        if ((selectedPos is PlayerPosition.ST or PlayerPosition.CF) && shirtPos == PlayerPosition.CM)
+        {
+            return 40.0;
+        }
+
+        return -200.0;
+    }
+
     private static PlayerId[] AssignShirts(WorldState world, IReadOnlyList<PlayerId> startingXI)
     {
         int count = startingXI.Count;

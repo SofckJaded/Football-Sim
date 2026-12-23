@@ -52,6 +52,12 @@ public partial class MatchHud : Control
     /// <summary>When true, hides the static center-screen FULL TIME HUD banner (used when <see cref="PostMatchOverlay"/> is open).</summary>
     public bool SuppressFullTimeBanner { get; set; }
 
+    /// <summary>When true, displays a persistent top-center status pill indicating a queued human substitution.</summary>
+    public bool SubRequestedActive { get; set; }
+
+    private string? _statusToastText;
+    private float _statusToastRemainingSeconds;
+
     // --- Cached fonts & styles -------------------------------------------------------------------
     private Font _displayFont = null!;
     private Font _displaySemiBold = null!;
@@ -224,6 +230,25 @@ public partial class MatchHud : Control
     {
         if (_wipeTimer <= 0f) return;
         _wipeTimer = Mathf.Max(0f, _wipeTimer - Mathf.Max(0f, deltaSeconds));
+        QueueRedraw();
+    }
+
+    public void ShowStatusToast(string message, float durationSeconds = 4.5f)
+    {
+        if (string.IsNullOrWhiteSpace(message)) return;
+        _statusToastText = message;
+        _statusToastRemainingSeconds = Mathf.Max(0.5f, durationSeconds);
+        QueueRedraw();
+    }
+
+    public void AdvanceStatusToast(float deltaSeconds)
+    {
+        if (_statusToastRemainingSeconds <= 0f) return;
+        _statusToastRemainingSeconds = Mathf.Max(0f, _statusToastRemainingSeconds - Mathf.Max(0f, deltaSeconds));
+        if (_statusToastRemainingSeconds <= 0f)
+        {
+            _statusToastText = null;
+        }
         QueueRedraw();
     }
 
@@ -417,6 +442,7 @@ public partial class MatchHud : Control
 
         DrawMatchBanner(viewport, scale);
         DrawStoppageOverlay(viewport, cardY, scale);
+        DrawStatusPill(viewport, scale);
         DrawBroadcastWipe(viewport);
     }
 
@@ -908,6 +934,45 @@ public partial class MatchHud : Control
         float textW = rect.End.X - textLeft - MathF.Round(12f * scale);
         DrawTextCentered(_displayFont, title, new Vector2(textLeft, rect.Position.Y + MathF.Round(7f * scale)), textW, titleFont, UiPalette.TextPrimary);
         DrawTextCentered(_bodySemiBold, subtitle, new Vector2(textLeft, rect.Position.Y + MathF.Round(26f * scale)), textW, subFont, UiPalette.TextSecondary);
+    }
+
+    private void DrawStatusPill(Vector2 viewport, float scale)
+    {
+        string? label = _statusToastRemainingSeconds > 0f && !string.IsNullOrEmpty(_statusToastText)
+            ? _statusToastText
+            : SubRequestedActive
+                ? "SUB REQUESTED — NEXT STOPPAGE"
+                : null;
+        if (string.IsNullOrEmpty(label)) return;
+
+        int fontSize = (int)MathF.Round(11f * scale);
+        float textW = _displayFont.GetStringSize(label, HorizontalAlignment.Left, -1f, fontSize).X;
+        float padX = MathF.Round(16f * scale);
+        float pillW = MathF.Round(MathF.Max(190f * scale, textW + padX * 2f));
+        float pillH = MathF.Round(28f * scale);
+
+        float topY = _stoppageSubPhase != StoppageSubPhase.None
+            ? MathF.Round((BaseEdgeMargin + 54f) * scale)
+            : MathF.Round(BaseEdgeMargin * scale);
+
+        Rect2 rect = new(
+            MathF.Round((viewport.X - pillW) * 0.5f),
+            topY,
+            pillW,
+            pillH);
+
+        DrawStyleBox(_panelStyle, rect);
+        DrawTopBevel(rect);
+        DrawRect(
+            new Rect2(rect.Position.X + 1f, rect.Position.Y + 1f, pillW - 2f, MathF.Round(2.5f * scale)),
+            UiPalette.SemanticWarn);
+        DrawTextCentered(
+            _displayFont,
+            label,
+            new Vector2(rect.Position.X, rect.Position.Y + MathF.Round(7f * scale)),
+            pillW,
+            fontSize,
+            UiPalette.TextPrimary);
     }
 
     private void DrawDynamicPromptBar(Vector2 viewport, float cardY, float scale)
